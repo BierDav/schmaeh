@@ -9,15 +9,22 @@
     "url": "git+https://github.com/BierDav/schmaeh.git",
     "directory": "packages/client"
   },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "schmaeh-extract-heller": "./dist/extract-heller.js"
+  },
   "files": ["dist"],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./extract-heller": "./dist/extract-heller.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && cp ../../LICENSE dist/LICENSE",
+    "build": "tsc -p tsconfig.build.json && bun build ../../scripts/extract-heller.ts --target=node --outfile=dist/extract-heller.js --banner=\"#!/usr/bin/env node\" && cp ../../LICENSE dist/LICENSE",
     "prepack": "bun run build"
   },
   "dependencies": {

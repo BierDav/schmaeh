@@ -1,0 +1,145 @@
+name: Release
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: npm release channel (version is computed)
+        type: choice
+        options: [stable, alpha, beta, rc, nightly]
+        default: stable
+      retry_last_release:
+        description: Retry the latest reservation on this channel at its original commit
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Reserve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      release: ${{ steps.reserve.outputs.release }}
+      version: ${{ steps.reserve.outputs.version }}
+      revision: ${{ steps.reserve.outputs.revision }}
+      tag: ${{ steps.reserve.outputs.tag }}
+    steps:
+      - name: Require the default branch
+        if: github.ref_name != github.event.repository.default_branch
+        run: exit 1
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Reserve the version and source revision
+        id: reserve
+        env:
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          RETRY: ${{ inputs.retry_last_release || false }}
+        run: |
+          set -euo pipefail
+          args=(--channel "$CHANNEL" --reserve)
+          if [[ "$RETRY" == true ]]; then args+=(--retry); fi
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then args+=(--scheduled); fi
+          reservation="$(bun scripts/release.ts "${args[@]}")"
+          jq -r 'to_entries[] | "\(.key)=\(.value)"' <<<"$reservation" >>"$GITHUB_OUTPUT"
+
+  check:
+    name: Check and pack
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run check && bun test && bun run build
+      - name: Pack the reserved version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          bun -e 'const path="packages/client/package.json"; const data=await Bun.file(path).json(); data.version=process.env.VERSION; await Bun.write(path,JSON.stringify(data,null,2)+"\n");'
+          mkdir -p "$RUNNER_TEMP/npm"
+          cd packages/client
+          bun pm pack --destination "$RUNNER_TEMP/npm" --filename schmaeh-client.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-client
+          path: ${{ runner.temp }}/npm/schmaeh-client.tgz
+          if-no-files-found: error
+
+  publish:
+    name: Publish to npm
+    needs: [version, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-client
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Publish the checked tarball
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          DIST_TAG: ${{ needs.version.outputs.tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if existing="$(env -u NODE_AUTH_TOKEN npm view "@schmaeh/client@$VERSION" dist.integrity --json)"; then
+            expected="sha512-$(openssl dgst -sha512 -binary schmaeh-client.tgz | openssl base64 -A)"
+            [ "$(jq -r '.' <<<"$existing")" = "$expected" ]
+          else
+            npm publish ./schmaeh-client.tgz --provenance --access public --tag "$DIST_TAG"
+          fi
+
+  release:
+    name: Create GitHub release
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-client
+      - name: Publish release notes and tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          REVISION: ${{ needs.version.outputs.revision }}
+          DIST_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          flags=(--latest=false)
+          if [[ "$DIST_TAG" == latest ]]; then flags=(--latest); else flags+=(--prerelease); fi
+          gh release create "$tag" "schmaeh-client.tgz#npm package" --target "$REVISION" \
+            --title "$tag" --generate-notes "${flags[@]}"

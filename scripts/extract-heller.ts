@@ -1,6 +1,9 @@
 import { parse } from "@babel/parser";
 import { inspectIcu, type IcuArgument, type IcuEntry } from "../packages/client/src/icu";
-import { posix } from "node:path";
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
+import { posix, relative, resolve as resolvePath, isAbsolute } from "node:path";
+import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { canonical, placeholders, record, safePart, type Catalog } from "../packages/client/src/protocol";
 
@@ -11,27 +14,46 @@ const { values } = parseArgs({
     entry: { type: "string", default: "src/i18n/en/index.ts" },
     functions: { type: "string" },
     format: { type: "string", default: "import" },
+    "working-tree": { type: "boolean" },
   },
 });
-if (!values.repo) throw new Error("Usage: bun run extract:heller --repo PATH [--ref GIT_REF]");
+const repo = realpathSync(values.repo ?? ".");
+if (values["working-tree"] && (values.ref !== "HEAD" || values.format === "import")) {
+  throw new Error("--working-tree supports local runtime, digest, and bindings output only; imports require a Git commit");
+}
 
 function git(args: string[]) {
-  return Bun.spawnSync(["git", "-C", values.repo!, ...args], { stderr: "pipe" });
+  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 }
-const ref = git(["rev-parse", "--verify", "--end-of-options", values.ref + "^{commit}"]);
-const gitCommit = ref.stdout.toString().trim();
-if (ref.exitCode || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(gitCommit)) {
-  throw new Error("Ref must resolve to a Git commit");
+
+let gitCommit: string | undefined;
+if (!values["working-tree"]) {
+  const ref = git(["rev-parse", "--verify", "--end-of-options", values.ref + "^{commit}"]);
+  gitCommit = ref.stdout?.trim();
+  if (ref.status || !gitCommit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(gitCommit)) {
+    throw new Error("Ref must resolve to a Git commit");
+  }
 }
+
 const files = new Map<string, string>();
 function read(path: string) {
-  if (files.has(path)) return files.get(path)!;
   const name = posix.normalize(path);
-  if (name.startsWith("../") || name.startsWith("/") || name.includes(":")) throw new Error("Invalid repository path");
-  const result = git(["show", `${gitCommit}:${name}`]);
-  if (result.exitCode) throw new Error(`Missing ${path} at ${gitCommit}`);
-  const content = result.stdout.toString();
-  files.set(path, content);
+  if (files.has(name)) return files.get(name)!;
+  if (name.startsWith("../") || name.startsWith("/") || name.includes(":") || name.includes("\\")) {
+    throw new Error("Invalid repository path");
+  }
+  let content: string;
+  if (gitCommit) {
+    const result = git(["show", `${gitCommit}:${name}`]);
+    if (result.status || result.error) throw new Error(`Missing ${name} at ${gitCommit}`);
+    content = result.stdout;
+  } else {
+    const file = realpathSync(resolvePath(repo, name));
+    const within = relative(repo, file);
+    if (within.startsWith("..") || isAbsolute(within)) throw new Error("Dictionary file is outside the repository");
+    content = readFileSync(file, "utf8");
+  }
+  files.set(name, content);
   return content;
 }
 
@@ -334,9 +356,12 @@ if (!root) throw new Error("Expected an exported en dictionary");
 visit(root.file, root.node, []);
 for (const key of explicit.keys()) if (!applied.has(key)) throw new Error(`ICU bridge ${key} does not name a function`);
 const catalog: Catalog = { v: 1, sourceLocale: "en", entries };
+const catalogDigest = () => createHash("sha256").update(canonical(catalog)).digest("hex");
+const bindings = () => Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry.kind === "icu"));
 switch (values.format) {
   case "import": console.log(canonical({ gitCommit, catalog })); break;
-  case "digest": console.log(new Bun.CryptoHasher("sha256").update(canonical(catalog)).digest("hex")); break;
-  case "bindings": console.log(canonical(Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry.kind === "icu")))); break;
-  default: throw new Error("Expected --format import, digest, or bindings");
+  case "digest": console.log(catalogDigest()); break;
+  case "bindings": console.log(canonical(bindings())); break;
+  case "runtime": console.log(canonical({ catalog: catalogDigest(), functions: bindings() })); break;
+  default: throw new Error("Expected --format import, digest, bindings, or runtime");
 }
