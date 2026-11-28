@@ -13,12 +13,20 @@ All hashes below are lowercase SHA-256 hex of the UTF-8 bytes of [RFC 8785 canon
   "entries": {
     "demo.title": {"kind": "text", "source": "Files"},
     "demo.owner": {"kind": "template", "source": "Owned by {{ name }}"},
-    "demo.count": {"kind": "local"}
+    "demo.files": {"kind": "icu", "source": "{count, plural, one {# file} other {# files}}", "args": [{"name": "count", "type": "number"}]},
+    "demo.localOnly": {"kind": "local"}
   }
 }
 ```
 
 A dotted key names a leaf; each segment matches `[A-Za-z0-9_$-]+` and cannot be `__proto__`, `constructor`, or `prototype`. Keys cannot be a prefix of other keys at a segment boundary. `text` is verbatim display text. `template` recognizes named `{{ name }}` slots; names match `[A-Za-z0-9_]+`. Translations may reorder or repeat a slot and must retain the set of names. Render static fragments as text. Rich slots refer to caller-supplied UI elements; the bundle supplies no markup or executable behavior. `local` marks an app-owned function and is never published. Its implementation can change independently of the catalog.
+
+### ICU functions
+
+`icu` entries are strings in a portable subset of ICU MessageFormat 1. `args` declares named `string` or `number` values and their positional order for the default adapter. A non-positional application can supply its own mapping. The bundle stores only the translated pattern. Clients format using the locale of the bundle that provided the pattern.
+
+The subset supports plain arguments, string `select`, cardinal `plural`, `selectordinal`, and `#`. Every selector needs `other`. A translation preserves the argument names and selector types, explicit string choices and exact integer plural matches, but can use different language-specific plural categories. Standard ICU apostrophe escaping applies. Markup, date and number styles, custom formatters and plural offsets are unsupported. App-specific formatting and rendering stay in the application. Invalid data, missing arguments or a failed formatting call fall back to the app's original function.
+
 
 For translation memory, the server hashes `{key, sourceLocale, entry}`. Identical entries across revisions can reuse reviewed text as a new draft. Changed text or slots receive a different signature. Clients in this draft use exact catalog matching; cross-catalog reuse is a publication-side operation.
 
@@ -58,4 +66,4 @@ Use `Authorization: Bearer $SCHMAEH_ADMIN_TOKEN`. API requests with bodies are J
 
 The admin token can write to all projects in an instance. Host the admin endpoints behind HTTPS and restrict access to trusted operators. Import and review data are private. The published messages are public, including prior immutable bundles.
 
-Before calling this contract stable, define and test a portable ICU MessageFormat profile with shared fixtures across JavaScript, Kotlin, and Rust. Migrated positional calls need an explicit local mapping to named ICU arguments. Common fixtures should cover plural categories, exact matches, select, apostrophe escaping, `#`, and reordered rich slots. Arbitrary Heller functions can continue to fall back to the app without migration.
+Before freezing this contract, run shared ICU and locale fixtures in Kotlin and Rust as well as JavaScript. The draft fixes the data model; cross-runtime gates must cover plural rules, exact matches, selection, apostrophe escaping, `#`, and reordered rich slots.

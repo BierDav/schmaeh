@@ -1,8 +1,8 @@
-# Schmaeh
+# Schmäh
 
-Schmaeh reads translation dictionaries from Git and serves published translations to running applications. Its first integration is Heller (Paperless), which uses Solid and `@solid-primitives/i18n`.
+Schmäh reads translation dictionaries from Git and serves published translations to running applications. Its first integration is Heller (Paperless), which uses Solid and `@solid-primitives/i18n`.
 
-Schmaeh uses Solid.js 2.0, Bun, and PostgreSQL. It is licensed under the [Apache License, Version 2.0](LICENSE).
+Schmäh uses Solid.js 2.0, Bun, and PostgreSQL. It is licensed under the [Apache License, Version 2.0](LICENSE).
 
 ## Develop
 
@@ -26,12 +26,14 @@ umask 077
 bun run extract:heller --repo ../heller --ref HEAD > /tmp/heller-catalog.json
 ```
 
-Open the Schmaeh workspace, import the generated file, and choose a target locale. Save a translation as a draft or approve it. The publish action makes approved entries available to the application. Keep the catalog file private. The extractor reads the specified Git commit rather than uncommitted changes and does not execute code from the repository.
+Open the Schmäh workspace, import the generated file, and choose a target locale. Save a translation as a draft or approve it. The publish action makes approved entries available to the application. Keep the catalog file private. The extractor reads the specified Git commit rather than uncommitted changes and does not execute code from the repository.
+
+Common positional function messages, including plural branches, become ICU patterns automatically. For an app-specific function, commit a portable ICU pattern and map its arguments or rich output in the app. See [function bindings](packages/client/README.md#function-messages).
 
 The [npm client workspace](packages/client/README.md) explains how to consume published translations while keeping Heller's existing `t`, `tx`, and design-system locale signal. The [draft protocol](docs/protocol.md) defines client and admin APIs so future Kotlin and Rust SDKs can use the same data.
 
 ## AI drafts
 
-Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to generate drafts. CLIProxyAPI's management key grants administrative access; use it in CLIProxyAPI to provision a client key. Schmaeh sends the client key only to the configured inference endpoint. With no inference configuration you can still import, edit, review and publish manually.
+Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to generate drafts. CLIProxyAPI's management key grants administrative access; use it in CLIProxyAPI to provision a client key. Schmäh sends the client key only to the configured inference endpoint. With no inference configuration you can still import, edit, review and publish manually.
 
-Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmaeh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.
+Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmäh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.

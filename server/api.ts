@@ -1,5 +1,6 @@
 import type { SQL } from "bun";
 import type { makeTranslator } from "./ai";
+import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { timingSafeEqual } from "node:crypto";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release } from "../packages/client/src/protocol";
 
@@ -43,6 +44,14 @@ function readCatalog(input: unknown): Catalog | undefined {
       if (entryKeys.has(path.join("."))) return;
     }
     if (entry.kind === "local" && Object.keys(entry).length === 1) entries[key] = { kind: "local" };
+    else if (entry.kind === "icu" && Object.keys(entry).length === 3 && text(entry.source) &&
+        Array.isArray(entry.args) && entry.args.length <= 32) {
+      if (entry.args.some(arg => !record(arg) || Object.keys(arg).length !== 2 ||
+          typeof arg.name !== "string" || (arg.type !== "string" && arg.type !== "number"))) return;
+      const args = entry.args as IcuArgument[];
+      try { inspectIcu(entry.source, args); } catch { return; }
+      entries[key] = { kind: "icu", source: entry.source, args };
+    }
     else if ((entry.kind === "text" || entry.kind === "template") && Object.keys(entry).length === 2 && text(entry.source)) {
       const hasArgs = placeholders(entry.source).length > 0;
       if (hasArgs !== (entry.kind === "template") || hasArgs && !compatible({ kind: "template", source: entry.source }, entry.source)) return;
@@ -177,7 +186,9 @@ export function createApi(db: SQL | undefined, adminToken: string | undefined, t
         const inputs = novel.map(key => {
           const entry = catalog.entries[key]!;
           if (entry.kind === "local") throw new Error("Unexpected local function");
-          return { key, source: entry.source, placeholders: placeholders(entry.source) };
+          return entry.kind === "icu"
+            ? { key, source: entry.source, format: "icu" as const, args: entry.args }
+            : { key, source: entry.source, format: entry.kind, placeholders: placeholders(entry.source) };
         });
         if (inputs.reduce((total, entry) => total + entry.key.length + entry.source.length, 0) > 20_000) {
           return fail("Batch is too large; choose fewer keys");
