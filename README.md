@@ -34,6 +34,6 @@ The [npm client workspace](packages/client/README.md) explains how to consume pu
 
 ## AI drafts
 
-Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to generate drafts. CLIProxyAPI's management key grants administrative access; use it in CLIProxyAPI to provision a client key. Schmäh sends the client key only to the configured inference endpoint. With no inference configuration you can still import, edit, review and publish manually.
+Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to generate drafts. [CLIProxyAPI's management key](https://help.router-for.me/management/apiv8) grants administrative access; use it in CLIProxyAPI to provision a client key. Schmäh sends the client key only to the configured inference endpoint. With no inference configuration you can still import, edit, review and publish manually.
 
 Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmäh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.

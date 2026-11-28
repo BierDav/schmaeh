@@ -64,6 +64,8 @@ Use `Authorization: Bearer $SCHMAEH_ADMIN_TOKEN`. API requests with bodies are J
 | `POST …/{catalog}/generate/{locale}` | `{keys: ["demo.title"]}`; reuses existing work or requests new drafts |
 | `POST …/{catalog}/publish/{locale}` | `{channel: "stable", inheritFrom?: "<previous catalog digest>"}`; snapshots reviewed entries and can inherit unchanged published translations |
 
-The admin token can write to all projects in an instance. Host the admin endpoints behind HTTPS and restrict access to trusted operators. Import and review data are private. The published messages are public, including prior immutable bundles.
+Publication returns `{bundle, published, inherited}`. `bundle` is the digest, `published` is the total number of live messages, and `inherited` counts messages newly carried forward by that request. Publishing identical content keeps the digest unchanged. The server returns `409` if there is nothing to publish or if the requested previous catalog has no live release for that channel and locale.
+
+The pilot can replace live translations. It does not support removing a live key or revoking a bundle URL. Review is an explicit operator action and does not enforce separate reviewer and publisher roles. The admin token can write to all projects in an instance. Host the admin endpoints behind HTTPS and restrict access to trusted operators. Import and review data are private. The published messages are public, including prior immutable bundles.
 
 Before freezing this contract, run shared ICU and locale fixtures in Kotlin and Rust as well as JavaScript. The draft fixes the data model; cross-runtime gates must cover plural rules, exact matches, selection, apostrophe escaping, `#`, and reordered rich slots.
