@@ -10,6 +10,10 @@ on:
         type: choice
         options: [stable, alpha, beta, rc, nightly]
         default: stable
+      archive_only:
+        description: Publish the checked tarball on GitHub only (for npm bootstrap)
+        type: boolean
+        default: false
       retry_last_release:
         description: Retry the latest reservation on this channel at its original commit
         type: boolean
@@ -90,6 +94,7 @@ jobs:
   publish:
     name: Publish to npm
     needs: [version, check]
+    if: '!inputs.archive_only'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -119,7 +124,11 @@ jobs:
 
   release:
     name: Create GitHub release
-    needs: [version, publish]
+    needs: [version, check, publish]
+    if: >-
+      always() && !cancelled() && needs.version.result == 'success' &&
+      needs.version.outputs.release == 'true' && needs.check.result == 'success' &&
+      (needs.publish.result == 'success' || inputs.archive_only)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -134,12 +143,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.version }}
           REVISION: ${{ needs.version.outputs.revision }}
+          ARCHIVE_ONLY: ${{ inputs.archive_only || false }}
           DIST_TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if [[ "$DIST_TAG" == latest && "$ARCHIVE_ONLY" != true ]]; then gh release edit "$tag" --latest; fi
+            exit 0
+          fi
           flags=(--latest=false)
-          if [[ "$DIST_TAG" == latest ]]; then flags=(--latest); else flags+=(--prerelease); fi
+          if [[ "$DIST_TAG" != latest ]]; then flags+=(--prerelease)
+          elif [[ "$ARCHIVE_ONLY" != true ]]; then flags=(--latest)
+          fi
           gh release create "$tag" "schmaeh-client.tgz#npm package" --target "$REVISION" \
             --title "$tag" --generate-notes "${flags[@]}"
