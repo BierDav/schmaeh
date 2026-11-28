@@ -1,6 +1,6 @@
 # Schmäh
 
-Schmäh reads translation dictionaries from Git and serves published translations to running applications. Its first integration is Heller (Paperless), which uses Solid and `@solid-primitives/i18n`.
+Schmäh reads translation dictionaries from Git and serves published translations to running applications. Its first integration is Heller, which uses Solid and `@solid-primitives/i18n`.
 
 Schmäh uses Solid.js 2.0, Bun, and PostgreSQL. It is licensed under the [Apache License, Version 2.0](LICENSE).
 
