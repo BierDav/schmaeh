@@ -23,7 +23,7 @@ Set `SCHMAEH_ADMIN_TOKEN` in `.env` to a strong, random value for the workspace 
 
 ```sh
 umask 077
-bun run extract:heller --repo ../heller --ref HEAD > /tmp/heller-catalog.json
+bun run extract:heller --repo ../heller --ref HEAD --functions src/i18n/functions.json > /tmp/heller-catalog.json
 ```
 
 Open the Schmäh workspace, import the generated file, and choose a target locale. Save a translation as a draft or approve it. The publish action makes approved entries available to the application. Keep the catalog file private. The extractor reads the specified Git commit rather than uncommitted changes and does not execute code from the repository.
@@ -37,3 +37,10 @@ The [npm client workspace](packages/client/README.md) explains how to consume pu
 Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to generate drafts. [CLIProxyAPI's management key](https://help.router-for.me/management/apiv8) grants administrative access; use it in CLIProxyAPI to provision a client key. Schmäh sends the client key only to the configured inference endpoint. With no inference configuration you can still import, edit, review and publish manually.
 
 Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmäh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.
+
+
+## npm releases
+
+Run the GitHub **Release** workflow on `main` and pick a channel. It reserves the version and source commit, builds and checks that commit, publishes the exact tarball to npm, and attaches it to a GitHub release. The stable channel uses npm's `latest` tag. Once a release exists, the nightly schedule skips revisions without SDK changes. Use **Retry the latest reservation** to recover a failed release without changing its source or version.
+
+For first publication, configure a scoped npm publishing token in the repository's `NPM_TOKEN` Actions secret. For later releases you can configure npm Trusted Publishing for `BierDav/schmaeh` and `release.yml`, then remove the token.

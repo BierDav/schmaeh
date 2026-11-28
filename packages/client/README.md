@@ -73,5 +73,9 @@ const functions = {
 
 A binding can also provide `render(translated, args, fallback)` to construct a rich result using app-owned elements and logic. The original function handles offline or invalid data. Function source, projection and rendering code never travel over the delivery API.
 
-Pack this workspace with `bun pm pack` from `packages/client`. The package is
-not yet published to npm.
+The distribution includes the `schmaeh-extract-heller` command. Use
+`--format runtime --working-tree` to generate a build's digest and function
+bindings in one pass; export the private import from a committed tree with the
+same function definitions. The app build and the import must use the same
+extractor version. Pack the workspace locally with `bun pm pack` from
+`packages/client`.
