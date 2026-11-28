@@ -64,3 +64,49 @@ test("client uses exact catalog, layers locale parents and retains only verified
   damaged = true;
   expect(await createClient(config).load("de-AT")).toEqual({});
 });
+
+test("positional ICU functions keep t call sites and select the bundle locale's plural rules", () => {
+  const source = {
+    app: {
+      files: (count: number) => `${count} files`,
+      range: (count: number) => `${count} approved`,
+    },
+  };
+  const functions = {
+    "app.files": { kind: "icu", source: "{count, plural, one {# file} other {# files}}", args: [{ name: "count", type: "number" }] },
+    "app.range": { kind: "icu", source: "{count, plural, =0 {None} one {# approved} other {# approved}}", args: [{ name: "count", type: "number" }] },
+  } as const;
+  const dictionary = overlayDictionary(source, [{
+    locale: "pl",
+    messages: {
+      "app.files": "{count, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "app.range": "{count, plural, one {# zaakceptowany} other {# zaakceptowanych}}",
+    },
+  }, {
+    locale: "pl-PL",
+    messages: { "app.files": "{unknown, plural, one {Incorrect} other {Wrong}}" },
+  }], { functions });
+  const t = translator(() => flatten(dictionary), resolveTemplate);
+  expect(t("app.files", 1)).toBe("1 plik");
+  expect(t("app.files", 2)).toBe("2 pliki");
+  expect(t("app.files", 5)).toBe("5 plików");
+  expect(t("app.range", 0)).toBe("0 approved");
+});
+
+test("explicit function binding adapts object arguments and keeps a local rich result type", () => {
+  const link = { kind: "link", href: "/help" };
+  const source = { app: { details: (options: { label?: string }) => [options.label ?? "Default", link] } };
+  const dictionary = overlayDictionary(source, [{
+    locale: "de",
+    messages: { "app.details": "Informationen: {label}" },
+  }], { functions: {
+    "app.details": {
+      entry: { kind: "icu", source: "Details: {label}", args: [{ name: "label", type: "string" }] },
+      project: ([raw]) => ({ label: (raw as { label?: string }).label ?? "Standard" }),
+      render: (translated, _args, fallback) => [translated, (fallback() as (string | typeof link)[])[1]],
+    },
+  } });
+  const t = translator(() => flatten(dictionary), resolveTemplate);
+  expect(t("app.details", { label: "Ada" })).toEqual(["Informationen: Ada", link]);
+  expect(t("app.details", {})).toEqual(["Informationen: Standard", link]);
+});

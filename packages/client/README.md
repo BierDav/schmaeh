@@ -29,5 +29,49 @@ locale signal. Existing `t`, `tx`, source function calls and key types still
 work. Missing entries use the original bundled dictionary. An optional
 `storage` argument supports previously verified bundles across reloads.
 
+## Function messages
+
+The Heller extractor emits portable ICU patterns for supported positional string and plural functions. From a committed Heller checkout, use the same Git ref for the import, catalog digest and function bindings:
+
+```sh
+bun run extract:heller --repo ../heller --ref HEAD --format digest
+bun run extract:heller --repo ../heller --ref HEAD --format bindings
+```
+
+Bundle the bindings output privately with the application. Pass it to the SDK along with locale layers:
+
+```ts
+const translations = await client.loadLayers(locale, { signal });
+const localized = overlayDictionary(english, translations, {
+  functions: generatedFunctionBindings,
+});
+// Use localized in both the app and design-system dictionaries.
+```
+
+For an app-specific function, commit a JSON map of `{source, args}` specs and pass its repo-relative path via `--functions` with each extraction. For example, the file can describe a function whose first argument is an object:
+
+```json
+{
+  "demo.files": {
+    "source": "{count, plural, one {# file} other {# files}}",
+    "args": [{"name": "count", "type": "number"}]
+  }
+}
+```
+
+Override that key's binding locally to adapt arguments without changing existing `t("demo.files", { count })` calls:
+
+```ts
+const functions = {
+  ...generatedFunctionBindings,
+  "demo.files": {
+    entry: generatedFunctionBindings["demo.files"],
+    project: ([input]) => ({ count: (input as { count: number }).count }),
+  } satisfies FunctionBinding,
+};
+```
+
+A binding can also provide `render(translated, args, fallback)` to construct a rich result using app-owned elements and logic. The original function handles offline or invalid data. Function source, projection and rendering code never travel over the delivery API.
+
 Pack this workspace with `bun pm pack` from `packages/client`. The package is
 not yet published to npm.

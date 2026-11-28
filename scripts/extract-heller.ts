@@ -1,4 +1,5 @@
 import { parse } from "@babel/parser";
+import { inspectIcu, type IcuArgument, type IcuEntry } from "../packages/client/src/icu";
 import { posix } from "node:path";
 import { parseArgs } from "node:util";
 import { canonical, placeholders, record, safePart, type Catalog } from "../packages/client/src/protocol";
@@ -8,6 +9,8 @@ const { values } = parseArgs({
     repo: { type: "string" },
     ref: { type: "string", default: "HEAD" },
     entry: { type: "string", default: "src/i18n/en/index.ts" },
+    functions: { type: "string" },
+    format: { type: "string", default: "import" },
   },
 });
 if (!values.repo) throw new Error("Usage: bun run extract:heller --repo PATH [--ref GIT_REF]");
@@ -35,7 +38,7 @@ function read(path: string) {
 type Node = {
   type: string;
   name?: string;
-  value?: string | Node;
+  value?: string | number | Node;
   id?: Node;
   init?: Node;
   key?: Node;
@@ -47,6 +50,20 @@ type Node = {
   properties?: Node[];
   quasis?: { value: { cooked: string | null } }[];
   expressions?: Node[];
+  params?: Node[];
+  typeAnnotation?: Node;
+  body?: Node | Node[];
+  operator?: string;
+  left?: Node;
+  right?: Node;
+  test?: Node;
+  consequent?: Node;
+  alternate?: Node;
+  object?: Node;
+  property?: Node;
+  async?: boolean;
+  generator?: boolean;
+  optional?: boolean;
   loc?: { start: { line: number; column: number } };
 };
 type Binding = { file: string; node: Node };
@@ -110,6 +127,162 @@ function fail(file: string, node: Node, reason: string): never {
   throw new Error(`${file}:${node.loc?.start.line ?? "?"}:${node.loc?.start.column ?? "?"}: ${reason}`);
 }
 
+const explicit = new Map<string, IcuEntry>();
+if (values.functions) {
+  const specs: unknown = JSON.parse(read(values.functions));
+  if (!record(specs)) throw new Error("Expected a map of function specs");
+  for (const [key, spec] of Object.entries(specs)) {
+    if (!record(spec) || typeof spec.source !== "string" || !Array.isArray(spec.args) ||
+        spec.args.some(arg => !record(arg) || typeof arg.name !== "string" || !["string", "number"].includes(String(arg.type)))) {
+      throw new Error(`Invalid ICU bridge for ${key}`);
+    }
+    const args = spec.args.map(arg => ({ name: arg.name, type: arg.type })) as IcuArgument[];
+    inspectIcu(spec.source, args);
+    explicit.set(key, { kind: "icu", source: spec.source, args });
+  }
+}
+const applied = new Set<string>();
+
+function stringValue(node: Node | undefined): string | undefined {
+  if (node?.type === "StringLiteral" && typeof node.value === "string") return node.value;
+  if (node?.type === "TemplateLiteral" && !node.expressions?.length) return node.quasis?.[0]?.value.cooked ?? undefined;
+}
+
+function argument(node: Node | undefined) {
+  return node?.type === "Identifier" ? node.name : undefined;
+}
+
+function returned(node: Node): Node | undefined {
+  if (!node.body || Array.isArray(node.body)) return;
+  if (node.body.type !== "BlockStatement") return node.body;
+  const list = node.body.body;
+  return Array.isArray(list) && list.length === 1 && list[0]?.type === "ReturnStatement" ? list[0].argument : undefined;
+}
+
+function numberValue(node: Node | undefined): number | undefined {
+  if (node?.type === "NumericLiteral" && typeof node.value === "number" && Number.isSafeInteger(node.value)) return node.value;
+}
+
+function exact(test: Node | undefined): { name: string; value: number } | undefined {
+  if (test?.type !== "BinaryExpression" || test.operator !== "===") return;
+  for (const [id, num] of [[test.left, test.right], [test.right, test.left]] as const) {
+    const name = argument(id);
+    const value = numberValue(num);
+    if (name && value !== undefined) return { name, value };
+  }
+}
+
+const quoteIcu = (literal: string, plural = false) => literal
+  .replace(/'/g, "''").replace(plural ? /[{}#<>]+/g : /[{}<>]+/g, part => "'" + part + "'");
+
+function convertFunction(file: string, node: Node): IcuEntry | undefined {
+  if (node.async || node.generator) return;
+  const args: IcuArgument[] = [];
+  for (const param of node.params ?? []) {
+    const type = param.typeAnnotation?.typeAnnotation?.type;
+    if (param.type !== "Identifier" || !param.name || param.optional ||
+        (type !== "TSStringKeyword" && type !== "TSNumberKeyword")) return;
+    args.push({ name: param.name, type: type === "TSStringKeyword" ? "string" : "number" });
+  }
+  const types = new Map(args.map(arg => [arg.name, arg.type]));
+
+  function literal(n: Node | undefined, plural?: string): string | undefined {
+    const str = stringValue(n);
+    if (str !== undefined) return quoteIcu(str, plural !== undefined);
+    if (n?.type === "BinaryExpression" && n.operator === "+" &&
+        (stringValue(n.left) !== undefined || stringValue(n.right) !== undefined)) {
+      const left = literal(n.left, plural);
+      const right = literal(n.right, plural);
+      if (left !== undefined && right !== undefined) return left + right;
+    }
+    if (n?.type === "TemplateLiteral" && n.quasis?.length) {
+      let pattern = quoteIcu(n.quasis[0]!.value.cooked ?? "", plural !== undefined);
+      for (const [i, expr] of (n.expressions ?? []).entries()) {
+        const name = argument(expr);
+        let value: string;
+        if (name && types.has(name)) value = name === plural ? "#" : `{${name}}`;
+        else {
+          const condition = expr.type === "ConditionalExpression" ? exact(expr.test) : undefined;
+          if (!condition || types.get(condition.name) !== "number") return;
+          const yes = literal(expr.consequent, condition.name);
+          const no = literal(expr.alternate, condition.name);
+          if (yes === undefined || no === undefined) return;
+          value = `{${condition.name}, plural, ${condition.value === 1 ? "one" : "=" + condition.value} {${yes}} other {${no}}}`;
+        }
+        pattern += value + quoteIcu(n.quasis[i + 1]!.value.cooked ?? "", plural !== undefined);
+      }
+      return pattern;
+    }
+  }
+
+  function pluralHelper(n: Node | undefined, selector?: string): { name: string; one: string; other: string } | undefined {
+    if (n?.type !== "CallExpression" || n.arguments?.length !== 3) return;
+    const [count, singular, multiple] = n.arguments;
+    const name = argument(count);
+    const one = name && literal(singular, name);
+    const many = stringValue(multiple);
+    const id = argument(n.callee);
+    if (!name || types.get(name) !== "number" || one === undefined || many === undefined ||
+        !id || selector && name !== selector) return;
+    const helper = load(file).get(id)?.node;
+    if (helper?.type !== "ArrowFunctionExpression" || helper.params?.length !== 3 || helper.async) return;
+    const [counter, singularParameter, multipleParameter] = helper.params.map(argument);
+    if (!counter || !singularParameter || !multipleParameter) return;
+    const body = returned(helper);
+    if (body?.type !== "ConditionalExpression" || exact(body.test)?.name !== counter ||
+        exact(body.test)?.value !== 1 || argument(body.consequent) !== singularParameter) return;
+    const replace = body.alternate;
+    const member = replace?.callee;
+    if (replace?.type !== "CallExpression" || replace.arguments?.length !== 2 ||
+        member?.type !== "MemberExpression" || member.computed || argument(member.object) !== multipleParameter ||
+        argument(member.property) !== "replace") return;
+    const [marker, substitution] = replace.arguments;
+    const token = stringValue(marker);
+    if (!token || substitution?.type !== "CallExpression" || argument(substitution.callee) !== "String" ||
+        load(file).has("String") || substitution.arguments?.length !== 1 ||
+        argument(substitution.arguments[0]) !== counter) return;
+    const i = many.indexOf(token);
+    const other = i < 0 ? quoteIcu(many, true) : quoteIcu(many.slice(0, i), true) + "#" + quoteIcu(many.slice(i + token.length), true);
+    return { name, one, other };
+  }
+
+  function expression(n: Node | undefined): string | undefined {
+    const simple = literal(n);
+    if (simple !== undefined) return simple;
+    const helper = pluralHelper(n);
+    if (helper) return `{${helper.name}, plural, one {${helper.one}} other {${helper.other}}}`;
+    if (n?.type !== "ConditionalExpression") return;
+    const first = exact(n.test);
+    const truthy = argument(n.test);
+    const name = first?.name ?? truthy;
+    if (!name || types.get(name) !== "number") return;
+    if (truthy) {
+      const many = pluralHelper(n.consequent, name);
+      const zero = literal(n.alternate, name);
+      if (many && zero !== undefined) return `{${name}, plural, =0 {${zero}} one {${many.one}} other {${many.other}}}`;
+      return;
+    }
+    let branch: Node | undefined = n;
+    const options: string[] = [];
+    const seen = new Set<number>();
+    while (branch?.type === "ConditionalExpression") {
+      const condition = exact(branch.test);
+      const value = literal(branch.consequent, name);
+      if (condition?.name !== name || value === undefined || seen.has(condition.value)) return;
+      seen.add(condition.value);
+      options.push(`${condition.value === 1 ? "one" : "=" + condition.value} {${value}}`);
+      branch = branch.alternate;
+    }
+    const other = literal(branch, name);
+    return other === undefined ? undefined : `{${name}, plural, ${options.join(" ")} other {${other}}}`;
+  }
+
+  const source = expression(returned(node));
+  if (!source?.length) return;
+  try { inspectIcu(source, args); } catch { return; }
+  return { kind: "icu", source, args };
+}
+
 const entries: Catalog["entries"] = Object.create(null);
 const visiting = new Set<Node>();
 function visit(file: string, node: Node, path: string[]) {
@@ -138,7 +311,9 @@ function visit(file: string, node: Node, path: string[]) {
     if (!path.length) fail(file, node, "Expected a dictionary object");
     const key = path.join(".");
     if (["ArrowFunctionExpression", "FunctionExpression"].includes(node.type)) {
-      entries[key] = { kind: "local" };
+      const spec = explicit.get(key);
+      if (spec) applied.add(key);
+      entries[key] = spec ?? convertFunction(file, node) ?? { kind: "local" };
       return;
     }
     const template = node.type === "CallExpression" &&
@@ -157,5 +332,11 @@ const file = values.entry;
 const root = load(file).get("en");
 if (!root) throw new Error("Expected an exported en dictionary");
 visit(root.file, root.node, []);
+for (const key of explicit.keys()) if (!applied.has(key)) throw new Error(`ICU bridge ${key} does not name a function`);
 const catalog: Catalog = { v: 1, sourceLocale: "en", entries };
-console.log(canonical({ gitCommit, catalog }));
+switch (values.format) {
+  case "import": console.log(canonical({ gitCommit, catalog })); break;
+  case "digest": console.log(new Bun.CryptoHasher("sha256").update(canonical(catalog)).digest("hex")); break;
+  case "bindings": console.log(canonical(Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry.kind === "icu")))); break;
+  default: throw new Error("Expected --format import, digest, or bindings");
+}

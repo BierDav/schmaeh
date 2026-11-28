@@ -1,6 +1,10 @@
+import { localizedFunction, type FunctionBinding } from "./icu.js";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, type Bundle, type Entry, type Messages } from "./protocol.js";
 
+export type { FunctionBinding, IcuArgument, IcuEntry } from "./icu.js";
 export type { Bundle, Catalog, Entry, Messages, Release } from "./protocol.js";
+
+export type LocaleLayer = { locale: string; messages: Messages };
 
 export type ClientOptions = {
   baseUrl: string;
@@ -83,21 +87,27 @@ export function createClient(options: ClientOptions) {
     }
   }
 
+  async function loadLayers(locale: string, { signal }: { signal?: AbortSignal } = {}): Promise<LocaleLayer[]> {
+    const active = signal ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000);
+    // RFC 4647 lookup for the base locale; extensions are never bundle addresses.
+    const parts = new Intl.Locale(locale).baseName.split("-");
+    const chain: string[] = [];
+    while (parts.length) {
+      chain.unshift(localeTag(parts.join("-")));
+      parts.pop();
+    }
+    const release = await loadRelease(active);
+    signal?.throwIfAborted();
+    const layers = await Promise.all(chain.map(async tag => ({ locale: tag, messages: await loadLocale(tag, release, active) })));
+    signal?.throwIfAborted();
+    return layers;
+  }
+
   return {
-    async load(locale: string, { signal }: { signal?: AbortSignal } = {}): Promise<Messages> {
-      const active = signal ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000);
-      // RFC 4647 lookup for the base locale; extensions are never bundle addresses.
-      const parts = new Intl.Locale(locale).baseName.split("-");
-      const chain: string[] = [];
-      while (parts.length) {
-        chain.unshift(localeTag(parts.join("-")));
-        parts.pop();
-      }
-      const release = await loadRelease(active);
-      signal?.throwIfAborted();
-      const layers = await Promise.all(chain.map(tag => loadLocale(tag, release, active)));
-      signal?.throwIfAborted();
-      return Object.assign(Object.create(null) as Messages, ...layers);
+    loadLayers,
+    async load(locale: string, options?: { signal?: AbortSignal }): Promise<Messages> {
+      const layers = await loadLayers(locale, options);
+      return Object.assign(Object.create(null) as Messages, ...layers.map(layer => layer.messages));
     },
   };
 }
@@ -106,12 +116,26 @@ export function createClient(options: ClientOptions) {
  * Overlay data onto a nested @solid-primitives/i18n dictionary. Feed the result back through
  * flatten() and the existing t/tx; source functions and the dictionary's TS type are retained.
  */
-export function overlayDictionary<T extends object>(source: T, messages: Messages): T {
+export function overlayDictionary<T extends object>(
+  source: T,
+  translations: Messages | readonly LocaleLayer[],
+  options: { functions?: Record<string, Entry | FunctionBinding>; locale?: string } = {},
+): T {
+  const layers = Array.isArray(translations)
+    ? [...translations].reverse() as LocaleLayer[]
+    : [{ locale: options.locale, messages: translations as Messages }];
   function apply(node: unknown, path: string): unknown {
-    if (typeof node === "string" && Object.hasOwn(messages, path)) {
-      const entry: Entry = { kind: placeholders(node).length ? "template" : "text", source: node };
-      const candidate = messages[path];
-      return compatible(entry, candidate) ? candidate : node;
+    const binding = options.functions && Object.hasOwn(options.functions, path) ? options.functions[path] : undefined;
+    for (const { locale, messages } of layers) {
+      if (!Object.hasOwn(messages, path)) continue;
+      const candidate = messages[path]!;
+      if (typeof node === "string") {
+        const entry: Entry = { kind: placeholders(node).length ? "template" : "text", source: node };
+        if (compatible(entry, candidate)) return candidate;
+      } else if (typeof node === "function" && locale && binding && ("entry" in binding || binding.kind === "icu")) {
+        const translated = localizedFunction(binding, candidate, locale, node as (...args: unknown[]) => unknown);
+        if (translated) return translated;
+      }
     }
     if (!record(node)) return node;
     return Object.fromEntries(Object.entries(node).map(([key, child]) => [

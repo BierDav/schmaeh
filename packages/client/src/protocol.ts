@@ -1,5 +1,7 @@
+import { compatibleIcu, type IcuEntry } from "./icu.js";
+
 export type Messages = Record<string, string>;
-export type Entry = { kind: "text" | "template"; source: string } | { kind: "local" };
+export type Entry = { kind: "text" | "template"; source: string } | { kind: "local" } | IcuEntry;
 export type Catalog = { v: 1; sourceLocale: string; entries: Record<string, Entry> };
 export type Bundle = { v: 1; catalog: string; locale: string; messages: Messages };
 export type Release = { v: 1; catalog: string; bundles: Record<string, string> };
@@ -32,6 +34,7 @@ export const wellFormed = (value: string) => !/[\uD800-\uDFFF]/u.test(value);
 
 export function compatible(entry: Entry, value: unknown): value is string {
   if (entry.kind === "local" || typeof value !== "string" || !value.length || !wellFormed(value)) return false;
+  if (entry.kind === "icu") return compatibleIcu(entry, value);
   if (entry.kind === "text") return !placeholders(value).length;
   const candidate = placeholders(value);
   return !/[{}]/.test(value.replace(/\{\{\s*\w+\s*\}\}/g, "")) &&

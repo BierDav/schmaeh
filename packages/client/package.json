@@ -19,5 +19,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && cp ../../LICENSE dist/LICENSE",
     "prepack": "bun run build"
+  },
+  "dependencies": {
+    "@formatjs/icu-messageformat-parser": "3.5.23",
+    "intl-messageformat": "12.2.1"
   }
 }
