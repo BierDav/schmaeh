@@ -282,3 +282,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   .seg.approved, .seg.draft { background: CanvasText; }
   .seg.draft { opacity: .5; }
 }
+
+.message-key { min-width: 0; }
+.message-format { display: inline-block; margin: 0 .55em; font-size: .72rem; opacity: .8; }

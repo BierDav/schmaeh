@@ -28,7 +28,7 @@ A dotted key names a leaf; each segment matches `[A-Za-z0-9_$-]+` and cannot be 
 The subset supports plain arguments, string `select`, cardinal `plural`, `selectordinal`, and `#`. Every selector needs `other`. A translation preserves the argument names and selector types, explicit string choices and exact integer plural matches, but can use different language-specific plural categories. Standard ICU apostrophe escaping applies. Markup, date and number styles, custom formatters and plural offsets are unsupported. App-specific formatting and rendering stay in the application. Invalid data, missing arguments or a failed formatting call fall back to the app's original function.
 
 
-For translation memory, the server hashes `{key, sourceLocale, entry}`. Identical entries across revisions can reuse reviewed text as a new draft. Changed text or slots receive a different signature. Clients in this draft use exact catalog matching; cross-catalog reuse is a publication-side operation.
+For translation memory, the server hashes `{key, sourceLocale, entry}`. Identical entries across revisions can reuse reviewed text as a new draft. Changed text or slots receive a different signature. Clients use exact catalog matching. When rolling out a new catalog, the publishing request can name a previous catalog to inherit from. The server carries forward only messages already published for the same project, channel, and locale, and only where their source signature is identical. Current approved translations take precedence. Publishing again keeps the channel's existing live translations until reviewers approve replacements. Changed and newly added keys fall back to the shipped source. An import alone never publishes anything.
 
 ## Public release and bundle
 
@@ -45,7 +45,7 @@ GET /v1/projects/{project}/channels/{channel}/catalogs/{catalog}/locales/{locale
 {"v":1,"catalog":"<catalog digest>","locale":"de-AT","messages":{"demo.owner":"{{ name }} ist verantwortlich"}}
 ```
 
-A release pointer is mutable and returned only after an explicit publication. Each bundle is sparse and immutable. Publication snapshots the approved entries for one locale and updates its release pointer in a transaction. Corrections generate a new bundle digest. Retain previous bundle URLs while deployments may still use them.
+A release pointer is mutable and returned only after an explicit publication. Each bundle is sparse and immutable. Publication applies approved entries for one locale and updates its release pointer in a transaction. Corrections generate a new bundle digest. Retain previous bundle URLs while deployments may still use them.
 
 Both responses expose a strong `ETag` over the canonical bytes, return `304` for a matching `If-None-Match`, and allow anonymous cross-origin reads. Release pointers cache for 60 seconds and must revalidate. Bundles cache for one year with `immutable`. A missing release or bundle returns `404`.
 
@@ -62,7 +62,7 @@ Use `Authorization: Bearer $SCHMAEH_ADMIN_TOKEN`. API requests with bodies are J
 | `GET …/{catalog}/drafts/{locale}` | List current drafts and review state |
 | `PUT …/{catalog}/drafts/{locale}` | `{messages: {key: translation}, reviewed: boolean}` |
 | `POST …/{catalog}/generate/{locale}` | `{keys: ["demo.title"]}`; reuses existing work or requests new drafts |
-| `POST …/{catalog}/publish/{locale}` | `{channel: "stable"}`; snapshots reviewed entries |
+| `POST …/{catalog}/publish/{locale}` | `{channel: "stable", inheritFrom?: "<previous catalog digest>"}`; snapshots reviewed entries and can inherit unchanged published translations |
 
 The admin token can write to all projects in an instance. Host the admin endpoints behind HTTPS and restrict access to trusted operators. Import and review data are private. The published messages are public, including prior immutable bundles.
 

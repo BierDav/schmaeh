@@ -81,6 +81,16 @@ try {
   const reused = await (await expectStatus(await request(`${catalogs}/${next.catalog}/generate/de-AT`, "POST", { keys: ["app.greet"] }), 200)).json();
   assert.equal(reused.reused, 1);
   assert.equal(calls, 1);
+  const inherited = await (await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", {
+    channel: "stable", inheritFrom: catalog,
+  }), 201)).json();
+  assert.equal(inherited.inherited, 2);
+  const kept = await (await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "stable" }), 201)).json();
+  assert.equal(kept.bundle, inherited.bundle);
+  await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "preview" }), 409);
+  await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", {
+    channel: "preview", inheritFrom: catalog,
+  }), 409);
   await expectStatus(await request(`${path}/drafts/de-AT`, "PUT", { messages: { "app.greet": "Grüß dich {{ person }}" }, reviewed: true }), 200);
   const second = await (await expectStatus(await request(publish, "POST", { channel: "stable" }), 201)).json();
   assert.notEqual(second.bundle, first.bundle);
