@@ -1,0 +1,14 @@
+:root {
+  font-family: system-ui, sans-serif;
+  background: #f4f2e9;
+  color: #1d2722;
+  color-scheme: light;
+}
+
+body { margin: 0; }
+main { max-width: 62rem; margin: auto; padding: 0 1.5rem; }
+header { padding: 1.3rem 0; border-bottom: 1px solid #cdd1c4; font-weight: 750; }
+header span { float: right; font-size: .85rem; font-weight: 500; }
+section { padding: clamp(3rem, 10vw, 8rem) 0; }
+h1 { max-width: 15ch; font-size: clamp(2.5rem, 7vw, 5rem); line-height: .99; margin: .4em 0; }
+.eyebrow { color: #3d6551; text-transform: uppercase; letter-spacing: .13em; font-weight: 700; font-size: .8rem; }
