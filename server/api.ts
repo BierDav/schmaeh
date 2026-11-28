@@ -224,12 +224,47 @@ export function createApi(db: SQL | undefined, adminToken: string | undefined, t
         const value = await body(request);
         if (!record(value) || typeof value.channel !== "string" || !slug.test(value.channel)) return fail("Expected a channel");
         const channel = value.channel;
+        const inheritFrom = value.inheritFrom;
+        if (inheritFrom !== undefined && (typeof inheritFrom !== "string" || !digest.test(inheritFrom) || inheritFrom === revision)) {
+          return fail("inheritFrom must be a different catalog digest");
+        }
+        const previous = inheritFrom ? await lookup(db, project, inheritFrom) : undefined;
+        if (inheritFrom && !previous) return fail("Previous catalog not found", 404);
         return await db.begin(async tx => {
           await tx`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([project, channel, revision, locale])}::text, 0))`;
           const approved = await tx`SELECT key, value FROM drafts
             WHERE project = ${project} AND catalog = ${revision} AND locale = ${locale} AND reviewed`;
-          if (!approved.length) return fail("No reviewed translations to publish", 409);
-          const messages: Messages = Object.fromEntries(approved.map((row: { key: string; value: string }) => [row.key, row.value]));
+          const messages: Messages = Object.create(null);
+          const carried = new Set<string>();
+          async function releasedMessages(sourceCatalog: string) {
+            const [released] = await tx`SELECT b.body FROM bundles b JOIN releases r
+              USING (project, channel, catalog, locale, digest)
+              WHERE project = ${project} AND channel = ${channel} AND catalog = ${sourceCatalog} AND locale = ${locale}`;
+            return released ? (JSON.parse(released.body) as Bundle).messages : undefined;
+          }
+          if (previous && inheritFrom) {
+            const prior = await releasedMessages(inheritFrom);
+            if (!prior) return fail("Previous catalog has no release on this channel for this locale", 409);
+            for (const [key, translated] of Object.entries(prior)) {
+              const entry = Object.hasOwn(catalog.entries, key) ? catalog.entries[key] : undefined;
+              if (entry && Object.hasOwn(previous.entries, key) &&
+                  entrySignature(catalog, key) === entrySignature(previous, key) && compatible(entry, translated)) {
+                messages[key] = translated;
+                carried.add(key);
+              }
+            }
+          }
+          const current = await releasedMessages(revision);
+          for (const [key, translated] of Object.entries(current ?? {})) {
+            messages[key] = translated;
+            carried.delete(key);
+          }
+          for (const { key, value: translated } of approved as { key: string; value: string }[]) {
+            messages[key] = translated;
+            carried.delete(key);
+          }
+          const count = Object.keys(messages).length;
+          if (!count) return fail("No reviewed translations to publish", 409);
           const bundle: Bundle = { v: 1, catalog: revision, locale, messages };
           const serialized = canonical(bundle);
           const bundleId = sha(serialized);
@@ -238,7 +273,7 @@ export function createApi(db: SQL | undefined, adminToken: string | undefined, t
           await tx`INSERT INTO releases (project, channel, catalog, locale, digest)
             VALUES (${project}, ${channel}, ${revision}, ${locale}, ${bundleId})
             ON CONFLICT (project, channel, catalog, locale) DO UPDATE SET digest = excluded.digest`;
-          return data({ bundle: bundleId, published: approved.length }, 201);
+          return data({ bundle: bundleId, published: count, inherited: carried.size }, 201);
         });
       }
       return fail("Method not allowed", 405);

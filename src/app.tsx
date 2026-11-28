@@ -1,12 +1,12 @@
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import type { Catalog } from "../packages/client/src/protocol";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import type { Catalog, Entry } from "../packages/client/src/protocol";
 import { compatible, placeholders, wellFormed } from "../packages/client/src/protocol";
 import mark from "./assets/mark.svg";
 
 type Draft = { key: string; value: string; reviewed: boolean };
 type Workspace = { project: string; channel: string; catalog: string; locale: string; token: string };
 type ImportResult = { catalog: string; entries: number };
-type Item = { key: string; kind: "text" | "template"; source: string };
+type Item = { key: string } & Exclude<Entry, { kind: "local" }>;
 type State = "missing" | "draft" | "approved";
 type Filter = State | "all";
 const pageSize = 20;
@@ -39,6 +39,10 @@ function problemWith(item: Item, value: string): string {
   if (!value) return "";
   if (!wellFormed(value)) return "Remove the broken character from this translation.";
   if (compatible(item, value)) return "";
+  if (item.kind === "icu") {
+    const names = item.args.map(arg => arg.name).join(", ");
+    return `Use a valid ICU pattern and keep the source's choices${names ? ` and arguments (${names})` : ""}.`;
+  }
   const expected = item.kind === "template" ? placeholders(item.source) : [];
   const found = placeholders(value);
   const missing = expected.filter(name => !found.includes(name));
@@ -94,7 +98,10 @@ function Row(props: {
     <li class="row" data-key={props.item.key} data-state={state()} data-dirty={dirty() ? "" : undefined}>
       <form ref={form} onSubmit={submit}>
         <div class="row-head">
-          <code class="key">{props.item.key}</code>
+          <div class="message-key">
+            <code class="key">{props.item.key}</code>
+            <Show when={props.item.kind === "icu"}><span class="message-format">ICU function</span></Show>
+          </div>
           <span class="state">
             <span class="pip" aria-hidden="true" />
             {stateLabel[state()]}
@@ -209,7 +216,8 @@ export function App() {
   }
 
   const items = createMemo(() => Object.entries(catalog()?.entries ?? {}).flatMap(([key, entry]): Item[] =>
-    entry.kind === "local" ? [] : [{ key, kind: entry.kind, source: entry.source }]));
+    entry.kind === "local" ? [] : [{ key, ...entry }]));
+  const unbound = () => Object.keys(catalog()?.entries ?? {}).length - items().length;
   const counts = createMemo(() => {
     const result: Record<State, number> = { missing: 0, draft: 0, approved: 0 };
     for (const item of items()) result[stateOf(drafts()[item.key])]++;
@@ -223,6 +231,7 @@ export function App() {
       (!query || item.key.toLowerCase().includes(query) || item.source.toLowerCase().includes(query)));
   });
   const pages = () => Math.max(1, Math.ceil(filtered().length / pageSize));
+  createEffect(pages, total => { setPage(current => Math.min(current, total - 1)); });
   const visible = createMemo(() => filtered().slice(page() * pageSize, (page() + 1) * pageSize));
   const reviewedCount = createMemo(() => Object.values(drafts()).filter(draft => draft.reviewed).length);
   const draftCandidates = () => visible().filter(entry => !Object.hasOwn(drafts(), entry.key)).map(entry => entry.key);
@@ -341,6 +350,7 @@ export function App() {
                   <span class="seg draft" style={{ width: share(counts().draft) }} />
                 </div>
                 <p><strong>{counts().approved}</strong> of {items().length} approved</p>
+                <Show when={unbound()}><p class="hint">{unbound()} functions need a source definition before review.</p></Show>
               </section>
 
               <section class="publish">
