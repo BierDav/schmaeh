@@ -41,7 +41,7 @@ Generate drafts for the current page to reuse matching reviewed translations fro
 
 ## npm releases
 
-Run the GitHub **Release** workflow on `main` and pick a channel. It reserves the version and source commit, builds and checks that commit, publishes the exact tarball to npm, and attaches it to a GitHub release. The stable channel uses npm's `latest` tag. Once a release exists, the nightly schedule skips revisions without SDK changes. Use **Retry the latest reservation** to recover a failed release without changing its source or version.
+Run the GitHub **Release** workflow on `main` and pick a channel. It reserves the version and source commit, builds and checks that commit, publishes the exact tarball to npm, and attaches it to a GitHub release. The stable channel uses npm's `latest` tag. Enable scheduled nightlies by setting the Actions repository variable `NPM_PUBLISH_ENABLED=true`. Nightlies skip revisions without SDK changes. Use **Retry the latest reservation** to recover a failed release without changing its source or version.
 
 If registry credentials are still being set up, **Archive only** makes the checked tarball available on GitHub. Use **Retry the latest reservation** later to publish that same version to npm.
 
