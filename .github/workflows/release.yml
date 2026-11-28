@@ -136,6 +136,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.revision }}
       - uses: actions/download-artifact@v4
         with:
           name: npm-client
@@ -154,9 +157,17 @@ jobs:
             if [[ "$DIST_TAG" == latest && "$ARCHIVE_ONLY" != true ]]; then gh release edit "$tag" --latest; fi
             exit 0
           fi
+          remote_tag="$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)"
+          if [[ -z "$remote_tag" ]]; then
+            git tag "$tag" "$REVISION"
+            git push origin "refs/tags/$tag"
+          elif [[ "$remote_tag" != "$REVISION" ]]; then
+            echo "::error::$tag does not point to the reserved commit."
+            exit 1
+          fi
           flags=(--latest=false)
           if [[ "$DIST_TAG" != latest ]]; then flags+=(--prerelease)
           elif [[ "$ARCHIVE_ONLY" != true ]]; then flags=(--latest)
           fi
-          gh release create "$tag" "schmaeh-client.tgz#npm package" --target "$REVISION" \
+          gh release create "$tag" "schmaeh-client.tgz#npm package" --verify-tag \
             --title "$tag" --generate-notes "${flags[@]}"
