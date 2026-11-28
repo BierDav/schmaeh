@@ -1,28 +1,32 @@
 import { SQL } from "bun";
+import { createApi } from "./api";
+import { makeTranslator, proxyOptions } from "./ai";
 
 const db = Bun.env.DATABASE_URL ? new SQL(Bun.env.DATABASE_URL) : undefined;
 const dist = new URL("../dist/", import.meta.url);
 const index = Bun.file(new URL("index.html", dist));
 
-export async function health() {
-  try {
-    if (!db) throw new Error("DATABASE_URL is missing");
-    await db`SELECT 1`;
-    return Response.json({ status: "ok" });
-  } catch {
-    return Response.json({ status: "unavailable" }, { status: 503 });
-  }
-}
+const proxy = proxyOptions(Bun.env);
+const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, proxy && makeTranslator(proxy));
 
-Bun.serve({
+const server = Bun.serve({
+  maxRequestBodySize: 8 * 1024 * 1024,
   hostname: Bun.env.HOST ?? "127.0.0.1",
   port: Number(Bun.env.PORT ?? "3000"),
-  async fetch(request) {
+  async fetch(request, activeServer) {
     const path = new URL(request.url).pathname;
+    if (path.startsWith("/api/")) {
+      activeServer.timeout(request, 60);
+      return api(request, path);
+    }
+    if (path.startsWith("/v1/")) {
+      const response = await api(request, path);
+      response.headers.set("Access-Control-Allow-Origin", "*");
+      return response;
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
     }
-    if (path === "/api/health") return health();
     const asset = /^\/assets\/[a-zA-Z0-9_.-]+$/.test(path) ? Bun.file(new URL(`.${path}`, dist)) : undefined;
     if (asset && await asset.exists()) {
       return new Response(asset, { headers: { "Cache-Control": "public, max-age=31536000, immutable" } });
@@ -33,3 +37,5 @@ Bun.serve({
     return new Response(null, { status: 404 });
   },
 });
+
+console.log(`Schmaeh listening on ${server.url}`);

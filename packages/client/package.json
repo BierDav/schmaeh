@@ -1,0 +1,23 @@
+{
+  "name": "@schmaeh/client",
+  "version": "0.1.0",
+  "description": "Fetch and apply Schmaeh translation bundles",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BierDav/schmaeh.git",
+    "directory": "packages/client"
+  },
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && cp ../../LICENSE dist/LICENSE",
+    "prepack": "bun run build"
+  }
+}
