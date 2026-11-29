@@ -34,6 +34,12 @@ export type OAuthProviderConfig = {
   redirectUri?: string;
   giteaUrl: string;
   sessionSecret: string;
+  m2m?: {
+    clientId: string;
+    clientSecret: string;
+    resource: string;
+    apiBase: string;
+  };
 };
 
 type OidcDiscovery = {
@@ -69,6 +75,10 @@ export function oauthConfig(env: Record<string, string | undefined>): OAuthProvi
   const redirectUri = (env.OAUTH_REDIRECT_URI ?? "").trim() || undefined;
   const giteaUrl = (env.GITEA_URL ?? DEFAULT_GITEA_URL).trim().replace(/\/+$/, "");
   const sessionSecret = (env.OAUTH_SESSION_SECRET ?? env.SESSION_SECRET ?? env.SCHMAEH_ADMIN_TOKEN ?? clientSecret ?? clientId).trim();
+  const m2mClientId = (env.LOGTO_M2M_CLIENT_ID ?? "").trim();
+  const m2mClientSecret = (env.LOGTO_M2M_CLIENT_SECRET ?? "").trim();
+  const m2mResource = (env.LOGTO_API_RESOURCE ?? "https://default.logto.app/api").trim();
+  const m2mApiBase = (env.LOGTO_API_BASE ?? new URL(issuer).origin).trim().replace(/\/+$/, "");
 
   return {
     id: quickmeIssuer ? "quickme-logto" : "oidc",
@@ -80,6 +90,9 @@ export function oauthConfig(env: Record<string, string | undefined>): OAuthProvi
     redirectUri,
     giteaUrl,
     sessionSecret,
+    ...(m2mClientId && m2mClientSecret
+      ? { m2m: { clientId: m2mClientId, clientSecret: m2mClientSecret, resource: m2mResource, apiBase: m2mApiBase } }
+      : {}),
   };
 }
 
@@ -401,6 +414,59 @@ export async function getSessionUser(
   if (!sessionId) return undefined;
   const [row] = await db`SELECT profile FROM sessions WHERE id = ${sessionId} AND expires_at > now()`;
   return row?.profile as SessionUser | undefined;
+}
+
+const m2mTokenCache = new Map<string, { token: string; expiresAt: number }>();
+
+async function getM2mAccessToken(
+  config: OAuthProviderConfig,
+  fetcher: typeof fetch = fetch,
+): Promise<string | undefined> {
+  const m2m = config.m2m;
+  if (!m2m) return undefined;
+  const cacheKey = `${config.issuer}|${m2m.clientId}|${m2m.resource}`;
+  const cached = m2mTokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() + 30_000) return cached.token;
+
+  const discovery = await discoverOidc(config.issuer, fetcher);
+  const basic = Buffer.from(`${m2m.clientId}:${m2m.clientSecret}`).toString("base64");
+  const res = await fetcher(discovery.token_endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${basic}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+    },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      resource: m2m.resource,
+      scope: "all",
+    }).toString(),
+  });
+  if (!res.ok) return undefined;
+  const data = (await res.json()) as { access_token?: string; expires_in?: number };
+  if (!data.access_token) return undefined;
+  const ttlMs = (typeof data.expires_in === "number" ? data.expires_in : 3600) * 1000;
+  m2mTokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + ttlMs });
+  return data.access_token;
+}
+
+export async function getFederatedAccessToken(
+  config: OAuthProviderConfig | undefined,
+  userId: string,
+  target: string,
+  fetcher: typeof fetch = fetch,
+): Promise<string | undefined> {
+  if (!config?.m2m || !userId || !target) return undefined;
+  const m2mToken = await getM2mAccessToken(config, fetcher);
+  if (!m2mToken) return undefined;
+  const url = `${config.m2m.apiBase}/api/users/${encodeURIComponent(userId)}/identities/${encodeURIComponent(target)}/access-token`;
+  const res = await fetcher(url, {
+    headers: { Authorization: `Bearer ${m2mToken}`, Accept: "application/json" },
+  });
+  if (!res.ok) return undefined;
+  const data = (await res.json()) as { accessToken?: string; access_token?: string };
+  return asString(data.accessToken) ?? asString(data.access_token);
 }
 
 export async function logoutSession(
