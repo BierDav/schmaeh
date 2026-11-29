@@ -7,16 +7,19 @@ import english from "./en.json";
 
 declare const __SCHMAEH_CATALOG__: string;
 export const buildCatalog = __SCHMAEH_CATALOG__;
-export const languages = { en: "English", "de-AT": "Deutsch (Österreich)" } as const;
-type Language = keyof typeof languages;
+const defaultLanguages: Record<string, string> = {
+  en: "English",
+  "de-AT": "Deutsch (Österreich)",
+};
 type Key = keyof typeof english;
 export type Message = [key: Key, args?: Record<string, string | number>];
 
 const preference = "schmaeh.uiLocale";
 const writes = { ownedWrite: true };
 const [dictionary, setDictionary] = createSignal(english, writes);
-const [locale, setSelectedLocale] = createSignal<Language>(sourceLocale, writes);
-export { locale };
+const [locale, setSelectedLocale] = createSignal<string>(sourceLocale, writes);
+const [languages, setLanguages] = createSignal<Record<string, string>>(defaultLanguages, writes);
+export { locale, languages };
 
 const storage = (() => {
   try { return window.localStorage; } catch { return undefined; }
@@ -32,31 +35,44 @@ export function tx(key: Key, args: Record<string, JSX.Element>) {
   return resolveRichTemplate(template<typeof args>(dictionary()[key]), args);
 }
 
+export async function refreshUiLanguages() {
+  try {
+    const res = await fetch(`/v1/projects/${encodeURIComponent(project)}/locales`);
+    if (!res.ok) return;
+    const data = await res.json() as { locales?: { locale: string; name: string }[] };
+    const merged: Record<string, string> = { ...defaultLanguages };
+    for (const item of data.locales ?? []) {
+      if (item.locale && item.name) merged[item.locale] = item.name;
+    }
+    setLanguages(merged);
+  } catch { /* Ignore if offline or unconfigured. */ }
+}
+
 export async function setLocale(value: string) {
-  if (!Object.hasOwn(languages, value)) return;
-  const selected = value as Language;
+  if (!value) return;
   request?.abort();
-  setSelectedLocale(selected);
+  setSelectedLocale(value);
   setDictionary(english);
   document.documentElement.lang = sourceLocale;
-  try { storage?.setItem(preference, selected); } catch { /* Storage is optional. */ }
-  if (selected === sourceLocale) return;
+  try { storage?.setItem(preference, value); } catch { /* Storage is optional. */ }
+  if (value === sourceLocale) return;
 
   const active = new AbortController();
   request = active;
   try {
-    const layers = await client.loadLayers(selected, { signal: active.signal });
+    const layers = await client.loadLayers(value, { signal: active.signal });
     if (active.signal.aborted || !layers.some(layer => Object.keys(layer.messages).length)) return;
     setDictionary(overlayDictionary(english, layers));
-    document.documentElement.lang = selected;
+    document.documentElement.lang = value;
   } catch { /* The bundled dictionary covers unavailable translations. */ }
   finally { if (request === active) request = undefined; }
 }
 
-export function initLocale() {
+export async function initLocale() {
+  await refreshUiLanguages();
   try {
     const saved = storage?.getItem(preference);
-    if (saved && Object.hasOwn(languages, saved)) return setLocale(saved);
+    if (saved) return setLocale(saved);
   } catch { /* Storage is optional. */ }
   return setLocale(navigator.language.toLowerCase().split("-")[0] === "de" ? "de-AT" : sourceLocale);
 }

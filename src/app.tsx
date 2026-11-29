@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from "so
 import type { Catalog, Entry } from "../packages/client/src/protocol";
 import { compatible, placeholders, wellFormed } from "../packages/client/src/protocol";
 import mark from "./assets/mark.svg";
-import { initLocale, languages, locale, setLocale, t, tx, type Message } from "./i18n";
+import { initLocale, languages, locale, refreshUiLanguages, setLocale, t, tx, type Message } from "./i18n";
 import { apiRequest, connectProjectStream, dismissToast, inFlight, liveConnected, pushToast, toasts, traces } from "./live";
 import { ConnectionWizard, type AuthConfig, type ProjectConnection } from "./wizard";
 
@@ -575,6 +575,7 @@ export function App() {
     if (!project) return;
     return connectProjectStream(project, evt => {
       void loadOverview(project);
+      if (project === "schmaeh") void refreshUiLanguages();
       if (tab() === "agents") void loadAllJobs(project);
       if (evt.type === "drafts" && tab() === "translations" && evt.locale && evt.locale === activeLocale()) {
         const digest = overview()?.latest?.catalog;
@@ -892,7 +893,7 @@ export function App() {
                 {src => <img class="avatar-img" src={src()} alt="" width="28" height="28" />}
               </Show>
               <span class="profile-name">
-                {auth().user ? (auth().user?.name || auth().user?.username || auth().user?.email) : (auth().enabled ? t("signInWith", { provider: auth().providerName ?? "Quickme" }) : languages[locale()])}
+                {auth().user ? (auth().user?.name || auth().user?.username || auth().user?.email) : (auth().enabled ? t("signInWith", { provider: auth().providerName ?? "Quickme" }) : (languages()[locale()] ?? locale()))}
               </span>
               <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
@@ -910,7 +911,7 @@ export function App() {
               <div class="profile-lang">
                 <span class="profile-section-label">{t("language")}</span>
                 <div class="lang-options" role="radiogroup" aria-label={t("language")}>
-                  <For each={Object.entries(languages)}>{([tag, name]) => (
+                  <For each={Object.entries(languages())}>{([tag, name]) => (
                     <button
                       type="button"
                       role="radio"
