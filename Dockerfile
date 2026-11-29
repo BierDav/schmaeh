@@ -15,6 +15,7 @@ ENV HOST=0.0.0.0 PORT=3000
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/runtime ./server
 COPY server/schema.sql ./server/schema.sql
+COPY LICENSE ./LICENSE
 USER bun
 EXPOSE 3000
 CMD ["bun", "server/index.js"]
