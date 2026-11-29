@@ -143,15 +143,10 @@ function Row(props: {
 }
 
 export function App() {
-  const [health, setHealth] = createSignal<"healthChecking" | "healthConnected" | "healthDatabaseUnavailable" | "healthServerUnavailable">("healthChecking", writes);
   const [auth, setAuth] = createSignal<AuthConfig>({ enabled: false, giteaUrl: "https://gitea.quickme.at", user: null }, writes);
   const [connections, setConnections] = createSignal<ProjectConnection[]>([], writes);
   const [wizardOpen, setWizardOpen] = createSignal(false, writes);
-  const [formProject, setFormProject] = createSignal("heller", writes);
-  const [formLocale, setFormLocale] = createSignal("de-AT", writes);
-  const [formChannel, setFormChannel] = createSignal("stable", writes);
   const [workspace, setWorkspace] = createSignal<Workspace | undefined>(undefined, writes);
-  const [catalogId, setCatalogId] = createSignal("", writes);
   const [catalog, setCatalog] = createSignal<Catalog | undefined>(undefined, writes);
   const [drafts, setDrafts] = createSignal<Record<string, Draft>>({}, writes);
   const [search, setSearch] = createSignal("", writes);
@@ -183,10 +178,6 @@ export function App() {
       window.history.replaceState({}, "", clean ? `/?${clean}` : "/");
     }
     const controller = new AbortController();
-    void fetch("/api/health", { signal: controller.signal }).then(
-      response => { setHealth(response.ok ? "healthConnected" : "healthDatabaseUnavailable"); },
-      () => { if (!controller.signal.aborted) setHealth("healthServerUnavailable"); },
-    );
     void fetch("/api/auth/config", { signal: controller.signal, credentials: "same-origin" })
       .then(res => (res.ok ? res.json() : undefined))
       .then((cfg: AuthConfig | undefined) => {
@@ -222,24 +213,20 @@ export function App() {
     setDrafts(Object.fromEntries(result.drafts.map(draft => [draft.key, draft])));
   }
 
-  function connect(event: SubmitEvent) {
-    event.preventDefault();
-    const formElement = event.currentTarget as HTMLFormElement;
-    const input = new FormData(formElement);
-    const ws: Workspace = {
-      project: String(input.get("project")).trim(), channel: String(input.get("channel")).trim(),
-      catalog: String(input.get("catalog")).trim(), locale: String(input.get("locale")).trim(),
-      token: String(input.get("token") ?? ""),
-    };
-    const file = input.get("file");
+  function openProject(conn: ProjectConnection) {
     void work(async () => {
-      if (file instanceof File && file.size) {
-        const imported = await request<ImportResult>(`/api/projects/${encodeURIComponent(ws.project)}/catalogs`, ws.token, "POST", JSON.parse(await file.text()));
-        ws.catalog = imported.catalog;
-        setCatalogId(ws.catalog);
+      const catalogDigest = conn.project === selfProject ? buildCatalog : "";
+      if (!catalogDigest) {
+        setNotice([["connectionSaved", { project: conn.project, repo: `${conn.owner}/${conn.repo}` }]]);
+        return;
       }
-      if (!ws.catalog && ws.project === selfProject) ws.catalog = buildCatalog;
-      if (!ws.catalog) throw new Error(t("catalogRequired"));
+      const ws: Workspace = {
+        project: conn.project,
+        channel: conn.default_channel,
+        catalog: catalogDigest,
+        locale: conn.default_locale,
+        token: "",
+      };
       const source = await request<Catalog>(base(ws), ws.token);
       await refresh(ws);
       setWorkspace(ws);
@@ -248,7 +235,6 @@ export function App() {
       setFilter("all");
       setPage(0);
       setNotice([["workspaceOpened", { project: ws.project, locale: ws.locale }]]);
-      formElement.closest("details")?.removeAttribute("open");
     });
   }
 
@@ -332,34 +318,8 @@ export function App() {
     setAuth(current => ({ ...current, user: null }));
     setConnections([]);
     setWizardOpen(false);
+    setWorkspace(undefined);
   }
-
-  function applyConnection(conn: ProjectConnection) {
-    setFormProject(conn.project);
-    setFormLocale(conn.default_locale);
-    setFormChannel(conn.default_channel);
-  }
-
-  const connectForm = () => (
-    <form class="connect" onSubmit={connect}>
-      <label>{t("project")}<input name="project" value={workspace()?.project ?? formProject()} onInput={e => setFormProject(e.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
-      <div class="pair-fields">
-        <label>{t("targetLocale")}<input name="locale" value={workspace()?.locale ?? formLocale()} onInput={e => setFormLocale(e.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
-        <label>{t("channel")}<input name="channel" value={workspace()?.channel ?? formChannel()} onInput={e => setFormChannel(e.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
-      </div>
-      <Show when={!auth().user}>
-        <label>{t("adminToken")}<input name="token" type="password" value={workspace()?.token ?? ""} autocomplete="off" required /></label>
-      </Show>
-      <fieldset class="source-choice">
-        <legend>{t("catalog")}</legend>
-        <label>{t("importFile")}<input name="file" type="file" accept=".json,application/json" /></label>
-        <label>{t("openByDigest")}
-          <input name="catalog" class="mono" placeholder={t("digestPlaceholder")} value={catalogId()} autocomplete="off" spellcheck={false} />
-        </label>
-      </fieldset>
-      <button type="submit" class="primary" disabled={busy()}>{t("openWorkspace")}</button>
-    </form>
-  );
 
   return (
     <div class="app">
@@ -452,7 +412,7 @@ export function App() {
                   <ul class="connection-list">
                     <For each={connections()}>{conn => (
                       <li>
-                        <button type="button" class="connection-item" onClick={() => applyConnection(conn)}>
+                        <button type="button" class="connection-item" onClick={() => openProject(conn)}>
                           <strong>{conn.project}</strong>
                           <span class="connection-meta">{conn.provider} · {conn.owner}/{conn.repo} ({conn.branch})</span>
                           <span class="connection-meta">{conn.default_locale} · {conn.default_channel}</span>
@@ -462,10 +422,6 @@ export function App() {
                   </ul>
                 </Show>
               </Show>
-              <details class="switch">
-                <summary>{t("manualCatalog")}</summary>
-                {connectForm()}
-              </details>
             </section>
           }>{ws =>
             <>
@@ -499,10 +455,7 @@ export function App() {
                 <p class="hint">{t("publishHint")}</p>
               </section>
 
-              <details class="switch">
-                <summary>{t("changeWorkspace")}</summary>
-                {connectForm()}
-              </details>
+              <button type="button" class="quiet" onClick={() => setWorkspace(undefined)}>{t("projectsTitle")}</button>
             </>
           }</Show>
           <div class="feedback" aria-live="polite">
@@ -591,7 +544,6 @@ export function App() {
               onClose={() => setWizardOpen(false)}
               onSaved={conn => {
                 setWizardOpen(false);
-                applyConnection(conn);
                 setNotice([["connectionSaved", { project: conn.project, repo: `${conn.owner}/${conn.repo}` }]]);
                 void loadConnections(workspace()?.token ?? "");
               }}
