@@ -4,6 +4,8 @@ import { getFederatedAccessToken, type GitProvider, type OAuthProviderConfig, ty
 import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
 import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Messages } from "../packages/client/src/protocol";
+import { createCatalog, channel as selfChannel, project as selfProject } from "../src/i18n/catalog";
+import selfEnglish from "../src/i18n/en.json";
 
 const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
 const activeJobControllers = new Map<string, AbortController>();
@@ -480,4 +482,48 @@ export function startMaintenanceScheduler(
   };
   const timer = setInterval(() => { void tick(); }, 60_000);
   timer.unref();
+}
+
+/**
+ * Ensures Schmäh's own built-in catalog is registered in Postgres on startup,
+ * carries over existing translations from earlier catalogs, publishes them for
+ * the current build digest, and translates any newly added keys on the fly.
+ */
+export async function syncSelfCatalog(
+  db: SQL | undefined,
+  translate?: ReturnType<typeof makeTranslator>,
+) {
+  if (!db) return;
+  try {
+    const catalog = createCatalog(selfEnglish);
+    const serialized = canonical(catalog);
+    const catalogId = sha(serialized);
+    await db`INSERT INTO catalogs (project, digest, data) VALUES (${selfProject}, ${catalogId}, ${serialized}::text::jsonb)
+      ON CONFLICT DO NOTHING`;
+
+    const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
+      FROM project_locales WHERE project = ${selfProject} ORDER BY locale ASC` as {
+        locale: string;
+        name: string;
+        parent_locale: string;
+        instructions: string;
+        glossary: Record<string, string>;
+      }[];
+
+    const draftLocales = await db`SELECT DISTINCT locale FROM drafts WHERE project = ${selfProject}` as { locale: string }[];
+    const allLocales = new Map(locales.map(l => [l.locale, l]));
+    for (const row of draftLocales) {
+      if (!allLocales.has(row.locale)) {
+        allLocales.set(row.locale, { locale: row.locale, name: row.locale, parent_locale: "", instructions: "", glossary: {} });
+      }
+    }
+
+    for (const loc of allLocales.values()) {
+      if (loc.locale === catalog.sourceLocale) continue;
+      // Carry over all compatible translations from previous catalogs immediately
+      await translateSingleLocale(db, selfProject, selfChannel, catalog, catalogId, loc, translate);
+    }
+  } catch (err) {
+    console.error("Self catalog sync failed:", err instanceof Error ? err.message : err);
+  }
 }
