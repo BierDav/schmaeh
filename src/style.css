@@ -129,7 +129,10 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 .connections { display: grid; gap: .45rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .connections h2 { font-size: var(--step--1); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.connection-list { list-style: none; display: grid; gap: .35rem; }
+.projects-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.projects-head button { font-size: var(--step--1); padding: .4rem .75rem; }
+.projects-empty { display: grid; gap: .75rem; justify-items: start; padding: .75rem 0; }
+.connection-list { list-style: none; display: grid; gap: .45rem; }
 .connection-item {
   width: 100%; text-align: left; display: grid; gap: .15rem; padding: .5rem .65rem;
   background: var(--sunk); border: 1px solid var(--line); border-radius: .375rem;

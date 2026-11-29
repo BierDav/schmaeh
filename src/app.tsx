@@ -403,27 +403,51 @@ export function App() {
         <aside class="rail" aria-label={t("workspace")}>
           <Show when={workspace()} fallback={
             <section class="setup">
-              <h1>{t("openCatalog")}</h1>
-              <p class="lede">{t("openDescription")}</p>
-              {connectForm()}
-              <Show when={auth().user || connections().length > 0}>
-                <div class="connections">
-                  <button type="button" class="quiet" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
-                  <Show when={connections().length > 0}>
-                    <h2>{t("savedConnections")}</h2>
-                    <ul class="connection-list">
-                      <For each={connections()}>{conn => (
-                        <li>
-                          <button type="button" class="connection-item" onClick={() => applyConnection(conn)}>
-                            <strong>{conn.project}</strong>
-                            <span class="connection-meta">{conn.provider} · {conn.owner}/{conn.repo} ({conn.branch})</span>
-                          </button>
-                        </li>
-                      )}</For>
-                    </ul>
-                  </Show>
-                </div>
+              <div class="projects-head">
+                <h1>{t("projectsTitle")}</h1>
+                <Show when={auth().user}>
+                  <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
+                </Show>
+              </div>
+              <Show
+                when={auth().user || !auth().enabled}
+                fallback={
+                  <div class="projects-empty">
+                    <p class="lede">{t("projectsSignInHint")}</p>
+                    <a class="auth-link" href="/api/auth/login">
+                      {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
+                    </a>
+                  </div>
+                }
+              >
+                <Show
+                  when={connections().length > 0}
+                  fallback={
+                    <div class="projects-empty">
+                      <p class="lede">{t("projectsEmpty")}</p>
+                      <Show when={!auth().user}>
+                        <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
+                      </Show>
+                    </div>
+                  }
+                >
+                  <ul class="connection-list">
+                    <For each={connections()}>{conn => (
+                      <li>
+                        <button type="button" class="connection-item" onClick={() => applyConnection(conn)}>
+                          <strong>{conn.project}</strong>
+                          <span class="connection-meta">{conn.provider} · {conn.owner}/{conn.repo} ({conn.branch})</span>
+                          <span class="connection-meta">{conn.default_locale} · {conn.default_channel}</span>
+                        </button>
+                      </li>
+                    )}</For>
+                  </ul>
+                </Show>
               </Show>
+              <details class="switch">
+                <summary>{t("manualCatalog")}</summary>
+                {connectForm()}
+              </details>
             </section>
           }>{ws =>
             <>
