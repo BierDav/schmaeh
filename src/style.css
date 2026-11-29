@@ -121,11 +121,36 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .auth-bar { display: flex; align-items: center; gap: .5rem; }
 .auth-user { font-size: var(--step--1); color: var(--muted); font-weight: 600; }
 .auth-link {
-  display: inline-flex; align-items: center; text-decoration: none;
-  padding: .35rem .75rem; border-radius: .375rem; font-size: var(--step--1); font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  padding: .4rem .75rem; border-radius: .375rem; font-size: var(--step--1); font-weight: 600;
   background: var(--ink); color: var(--ground);
 }
-.auth-signout { font-size: var(--step--1); padding: .3rem .65rem; }
+.profile-menu { position: relative; }
+.profile-trigger {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: .5rem;
+  padding: .25rem .65rem .25rem .3rem; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--sunk); font-size: var(--step--1); font-weight: 600;
+}
+.profile-trigger::-webkit-details-marker { display: none; }
+.profile-trigger:hover { border-color: var(--line-strong); background: var(--surface); }
+.avatar, .avatar-img {
+  width: 1.75rem; height: 1.75rem; border-radius: 50%; flex: none;
+}
+.avatar {
+  display: inline-grid; place-items: center; background: var(--ink); color: var(--ground);
+  font-size: .8rem; font-weight: 700;
+}
+.avatar-img { object-fit: cover; display: block; }
+.profile-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-popover {
+  position: absolute; right: 0; top: calc(100% + .45rem); z-index: 20;
+  min-width: 15rem; padding: .85rem; display: grid; gap: .75rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: .5rem;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .12);
+}
+.profile-info { display: grid; gap: .1rem; padding-bottom: .65rem; border-bottom: 1px solid var(--line); }
+.profile-lang select { width: 100%; }
+.profile-action { width: 100%; }
 
 .connections { display: grid; gap: .45rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .connections h2 { font-size: var(--step--1); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
