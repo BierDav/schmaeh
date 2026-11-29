@@ -2,6 +2,8 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from "so
 import type { Catalog, Entry } from "../packages/client/src/protocol";
 import { compatible, placeholders, wellFormed } from "../packages/client/src/protocol";
 import mark from "./assets/mark.svg";
+import { buildCatalog, initLocale, languages, locale, setLocale, t, tx, type Message } from "./i18n";
+import { project as selfProject } from "./i18n/catalog";
 
 type Draft = { key: string; value: string; reviewed: boolean };
 type Workspace = { project: string; channel: string; catalog: string; locale: string; token: string };
@@ -20,7 +22,7 @@ async function request<T>(url: string, token: string, method = "GET", data?: unk
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? `Request failed (${response.status})`);
+  if (!response.ok) throw new Error(result.error ?? t("requestFailed", { status: response.status }));
   return result;
 }
 
@@ -32,24 +34,22 @@ function stateOf(draft: Draft | undefined): State {
   return draft?.reviewed ? "approved" : draft ? "draft" : "missing";
 }
 
-const stateLabel: Record<State, string> = { missing: "Missing", draft: "Draft", approved: "Approved" };
-
 /** Mirrors the server's placeholder rules so a reviewer sees a rejection before saving. */
 function problemWith(item: Item, value: string): string {
   if (!value) return "";
-  if (!wellFormed(value)) return "Remove the broken character from this translation.";
+  if (!wellFormed(value)) return t("brokenCharacter");
   if (compatible(item, value)) return "";
   if (item.kind === "icu") {
     const names = item.args.map(arg => arg.name).join(", ");
-    return `Use a valid ICU pattern and keep the source's choices${names ? ` and arguments (${names})` : ""}.`;
+    return names ? t("icuArguments", { names }) : t("icuChoices");
   }
   const expected = item.kind === "template" ? placeholders(item.source) : [];
   const found = placeholders(value);
   const missing = expected.filter(name => !found.includes(name));
   const extra = found.filter(name => !expected.includes(name));
-  if (missing.length) return `Keep ${missing.map(name => `{{${name}}}`).join(", ")} from the source.`;
-  if (extra.length) return `Remove ${extra.map(name => `{{${name}}}`).join(", ")}; the source has no such placeholder.`;
-  return "Use double braces only for placeholders that appear in the source.";
+  if (missing.length) return t("keepPlaceholders", { placeholders: missing.map(name => `{{${name}}}`).join(", ") });
+  if (extra.length) return t("removePlaceholders", { placeholders: extra.map(name => `{{${name}}}`).join(", ") });
+  return t("doubleBraces");
 }
 
 function Marked(props: { text: string; template: boolean }) {
@@ -100,12 +100,12 @@ function Row(props: {
         <div class="row-head">
           <div class="message-key">
             <code class="key">{props.item.key}</code>
-            <Show when={props.item.kind === "icu"}><span class="message-format">ICU function</span></Show>
+            <Show when={props.item.kind === "icu"}><span class="message-format">{t("icuFunction")}</span></Show>
           </div>
           <span class="state">
             <span class="pip" aria-hidden="true" />
-            {stateLabel[state()]}
-            <Show when={dirty()}><span class="unsaved">, unsaved changes</span></Show>
+            {t(state())}
+            <Show when={dirty()}><span class="unsaved">{t("unsaved")}</span></Show>
           </span>
         </div>
         <div class="pair">
@@ -117,10 +117,10 @@ function Row(props: {
             <span class="side-locale" aria-hidden="true">{props.locale}</span>
             <textarea
               name="translation" lang={props.locale} rows={2} required
-              aria-label={`Translation of ${props.item.key} into ${props.locale}`}
+              aria-label={t("translationOf", { key: props.item.key, locale: props.locale })}
               aria-describedby={`${id()}-source${problem() ? ` ${id()}-problem` : ""}`}
               aria-invalid={problem() ? "true" : undefined}
-              placeholder={state() === "missing" ? "Write the translation" : undefined}
+              placeholder={state() === "missing" ? t("writeTranslation") : undefined}
               value={value()}
               onInput={event => setEdited(event.currentTarget.value)}
               onKeyDown={keys}
@@ -129,8 +129,8 @@ function Row(props: {
           </div>
         </div>
         <div class="row-actions">
-          <button type="submit" class="quiet" value="draft" disabled={props.busy || !value() || !!problem()}>Save draft</button>
-          <button type="submit" class="approve" value="review" disabled={props.busy || !value() || !!problem()}>Approve</button>
+          <button type="submit" class="quiet" value="draft" disabled={props.busy || !value() || !!problem()}>{t("saveDraft")}</button>
+          <button type="submit" class="approve" value="review" disabled={props.busy || !value() || !!problem()}>{t("approveVerb")}</button>
         </div>
       </form>
     </li>
@@ -138,8 +138,7 @@ function Row(props: {
 }
 
 export function App() {
-  const [health, setHealth] = createSignal("Checking connection…", writes);
-  const [healthy, setHealthy] = createSignal<boolean | undefined>(undefined, writes);
+  const [health, setHealth] = createSignal<"healthChecking" | "healthConnected" | "healthDatabaseUnavailable" | "healthServerUnavailable">("healthChecking", writes);
   const [workspace, setWorkspace] = createSignal<Workspace | undefined>(undefined, writes);
   const [catalogId, setCatalogId] = createSignal("", writes);
   const [catalog, setCatalog] = createSignal<Catalog | undefined>(undefined, writes);
@@ -148,16 +147,17 @@ export function App() {
   const [filter, setFilter] = createSignal<Filter>("all", writes);
   const [page, setPage] = createSignal(0, writes);
   const [busy, setBusy] = createSignal(false, writes);
-  const [notice, setNotice] = createSignal("", writes);
+  const [notice, setNotice] = createSignal<Message[]>([], writes);
   const [error, setError] = createSignal("", writes);
   let running = false;
   let searchField: HTMLInputElement | undefined;
 
   onSettled(() => {
+    void initLocale();
     const controller = new AbortController();
     void fetch("/api/health", { signal: controller.signal }).then(
-      response => { setHealthy(response.ok); setHealth(response.ok ? "PostgreSQL connected" : "PostgreSQL unavailable"); },
-      () => { if (!controller.signal.aborted) { setHealthy(false); setHealth("Server unavailable"); } },
+      response => { setHealth(response.ok ? "healthConnected" : "healthDatabaseUnavailable"); },
+      () => { if (!controller.signal.aborted) setHealth("healthServerUnavailable"); },
     );
     const slash = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -175,9 +175,9 @@ export function App() {
     running = true;
     setBusy(true);
     setError("");
-    setNotice("");
+    setNotice([]);
     try { await task(); return true; }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Request failed"); return false; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t("unexpectedError")); return false; }
     finally { running = false; setBusy(false); }
   }
 
@@ -202,7 +202,8 @@ export function App() {
         ws.catalog = imported.catalog;
         setCatalogId(ws.catalog);
       }
-      if (!ws.catalog) throw new Error("Choose a catalog file or enter a catalog digest.");
+      if (!ws.catalog && ws.project === selfProject) ws.catalog = buildCatalog;
+      if (!ws.catalog) throw new Error(t("catalogRequired"));
       const source = await request<Catalog>(base(ws), ws.token);
       await refresh(ws);
       setWorkspace(ws);
@@ -210,7 +211,7 @@ export function App() {
       setSearch("");
       setFilter("all");
       setPage(0);
-      setNotice(`Opened ${ws.project} for ${ws.locale}.`);
+      setNotice([["workspaceOpened", { project: ws.project, locale: ws.locale }]]);
       formElement.closest("details")?.removeAttribute("open");
     });
   }
@@ -254,7 +255,7 @@ export function App() {
       await request(`${base(ws)}/drafts/${encodeURIComponent(ws.locale)}`, ws.token, "PUT",
         { messages: { [key]: value }, reviewed });
       await refresh(ws);
-      setNotice(reviewed ? `Approved ${key}.` : `Saved draft for ${key}.`);
+      setNotice([[reviewed ? "approvedKey" : "savedKey", { key }]]);
       if (advance) focusRow(keys[index + 1], filter() === "all" ? index + 1 : index);
     });
   }
@@ -268,8 +269,9 @@ export function App() {
       const result = await request<{ saved: string[]; rejected: string[]; reused: number; error?: string }>(
         `${base(ws)}/generate/${encodeURIComponent(ws.locale)}`, ws.token, "POST", { keys });
       await refresh(ws);
-      const rest = result.rejected.length ? ` ${result.rejected.length} still need a translation.` : "";
-      setNotice(`Saved ${result.saved.length} AI drafts, ${result.reused} reused from earlier reviews. Review them before approving.${rest}`);
+      const messages: Message[] = [["generated", { saved: result.saved.length, reused: result.reused }]];
+      if (result.rejected.length) messages.push(["generateRejected", { count: result.rejected.length }]);
+      setNotice(messages);
       if (result.error) setError(result.error);
     });
   }
@@ -280,7 +282,7 @@ export function App() {
     void work(async () => {
       const result = await request<{ published: number }>(`${base(ws)}/publish/${encodeURIComponent(ws.locale)}`, ws.token,
         "POST", { channel: ws.channel });
-      setNotice(`Published ${result.published} approved translations to ${ws.channel}.`);
+      setNotice([["published", { count: result.published, channel: ws.channel }]]);
     });
   }
 
@@ -291,20 +293,20 @@ export function App() {
 
   const connectForm = () => (
     <form class="connect" onSubmit={connect}>
-      <label>Project<input name="project" value={workspace()?.project ?? "heller"} required autocomplete="off" spellcheck={false} /></label>
+      <label>{t("project")}<input name="project" value={workspace()?.project ?? "heller"} required autocomplete="off" spellcheck={false} /></label>
       <div class="pair-fields">
-        <label>Target locale<input name="locale" value={workspace()?.locale ?? "de-AT"} required autocomplete="off" spellcheck={false} /></label>
-        <label>Channel<input name="channel" value={workspace()?.channel ?? "stable"} required autocomplete="off" spellcheck={false} /></label>
+        <label>{t("targetLocale")}<input name="locale" value={workspace()?.locale ?? "de-AT"} required autocomplete="off" spellcheck={false} /></label>
+        <label>{t("channel")}<input name="channel" value={workspace()?.channel ?? "stable"} required autocomplete="off" spellcheck={false} /></label>
       </div>
-      <label>Admin token<input name="token" type="password" value={workspace()?.token ?? ""} autocomplete="off" required /></label>
+      <label>{t("adminToken")}<input name="token" type="password" value={workspace()?.token ?? ""} autocomplete="off" required /></label>
       <fieldset class="source-choice">
-        <legend>Catalog</legend>
-        <label>Import a catalog file<input name="file" type="file" accept=".json,application/json" /></label>
-        <label>Or open an imported catalog by digest
-          <input name="catalog" class="mono" placeholder="64-character digest" value={catalogId()} autocomplete="off" spellcheck={false} />
+        <legend>{t("catalog")}</legend>
+        <label>{t("importFile")}<input name="file" type="file" accept=".json,application/json" /></label>
+        <label>{t("openByDigest")}
+          <input name="catalog" class="mono" placeholder={t("digestPlaceholder")} value={catalogId()} autocomplete="off" spellcheck={false} />
         </label>
       </fieldset>
-      <button type="submit" class="primary" disabled={busy()}>Open workspace</button>
+      <button type="submit" class="primary" disabled={busy()}>{t("openWorkspace")}</button>
     </form>
   );
 
@@ -315,17 +317,22 @@ export function App() {
           <img src={mark} alt="" width="28" height="28" />
           <span>Schmäh</span>
         </a>
-        <p class="health" data-ok={healthy() === undefined ? undefined : String(healthy())} aria-live="polite">
-          <span class="pip" aria-hidden="true" />{health()}
-        </p>
+        <div class="chrome-tools">
+          <p class="health" data-ok={health() === "healthChecking" ? undefined : String(health() === "healthConnected")} aria-live="polite">
+            <span class="pip" aria-hidden="true" />{t(health())}
+          </p>
+          <select aria-label={t("language")} value={locale()} onChange={event => { void setLocale(event.currentTarget.value); }}>
+            <For each={Object.entries(languages)}>{([tag, name]) => <option value={tag} lang={tag}>{name}</option>}</For>
+          </select>
+        </div>
       </header>
 
       <div class="shell" data-open={workspace() ? "" : undefined}>
-        <aside class="rail" aria-label="Workspace">
+        <aside class="rail" aria-label={t("workspace")}>
           <Show when={workspace()} fallback={
             <section class="setup">
-              <h1>Open a catalog</h1>
-              <p class="lede">Import the catalog extracted from your Git repository, or reopen one you imported before.</p>
+              <h1>{t("openCatalog")}</h1>
+              <p class="lede">{t("openDescription")}</p>
               {connectForm()}
             </section>
           }>{ws =>
@@ -334,41 +341,41 @@ export function App() {
                 <h1>{ws().project}</h1>
                 <p class="direction">
                   <span lang={catalog()?.sourceLocale}>{catalog()?.sourceLocale}</span>
-                  <span class="arrow" aria-hidden="true">→</span><span class="visually-hidden">to</span>
+                  <span class="arrow" aria-hidden="true">→</span><span class="visually-hidden">{t("to")}</span>
                   <span lang={ws().locale}>{ws().locale}</span>
                 </p>
                 <dl>
-                  <div><dt>Channel</dt><dd>{ws().channel}</dd></div>
-                  <div><dt>Catalog</dt><dd><code title={ws().catalog}>{ws().catalog.slice(0, 12)}</code></dd></div>
+                  <div><dt>{t("channel")}</dt><dd>{ws().channel}</dd></div>
+                  <div><dt>{t("catalog")}</dt><dd><code title={ws().catalog}>{ws().catalog.slice(0, 12)}</code></dd></div>
                 </dl>
               </section>
 
-              <section class="progress" aria-label="Review progress">
+              <section class="progress" aria-label={t("reviewProgress")}>
                 <div class="meter" role="img"
-                  aria-label={`${counts().approved} approved, ${counts().draft} drafts, ${counts().missing} missing of ${items().length}`}>
+                  aria-label={t("progressSummary", { ...counts(), total: items().length })}>
                   <span class="seg approved" style={{ width: share(counts().approved) }} />
                   <span class="seg draft" style={{ width: share(counts().draft) }} />
                 </div>
-                <p><strong>{counts().approved}</strong> of {items().length} approved</p>
-                <Show when={unbound()}><p class="hint">{unbound()} functions need a source definition before review.</p></Show>
+                <p>{tx("approvedOf", { approved: <strong>{counts().approved}</strong>, total: String(items().length) })}</p>
+                <Show when={unbound()}><p class="hint">{t("unboundFunctions", { count: unbound() })}</p></Show>
               </section>
 
               <section class="publish">
                 <button type="button" class="publish-button" onClick={publish} disabled={busy() || !reviewedCount()}>
-                  Publish {reviewedCount()} approved to {ws().channel}
+                  {t("publishButton", { count: reviewedCount(), channel: ws().channel })}
                 </button>
-                <p class="hint">Only approved translations go live. Drafts stay here until someone approves them.</p>
+                <p class="hint">{t("publishHint")}</p>
               </section>
 
               <details class="switch">
-                <summary>Change workspace</summary>
+                <summary>{t("changeWorkspace")}</summary>
                 {connectForm()}
               </details>
             </>
           }</Show>
           <div class="feedback" aria-live="polite">
-            <Show when={busy()}><p class="working">Working…</p></Show>
-            <Show when={notice()}><p class="notice">{notice()}</p></Show>
+            <Show when={busy()}><p class="working">{t("working")}</p></Show>
+            <Show when={notice().length}><p class="notice">{notice().map(message => t(...message)).join(" ")}</p></Show>
             <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
           </div>
         </aside>
@@ -377,49 +384,49 @@ export function App() {
           <Show when={workspace()} fallback={
             <section class="welcome">
               <img src={mark} alt="" width="96" height="96" />
-              <h2>Review translations side by side, then publish them to your app.</h2>
+              <h2>{t("welcome")}</h2>
               <ol class="flow">
-                <li><strong>Import</strong> a catalog extracted from a Git commit.</li>
-                <li><strong>Translate</strong> by hand, or draft missing messages with AI.</li>
-                <li><strong>Approve</strong> each message, then publish to a channel.</li>
+                <li>{tx("importStep", { action: <strong>{t("importVerb")}</strong> })}</li>
+                <li>{tx("translateStep", { action: <strong>{t("translateVerb")}</strong> })}</li>
+                <li>{tx("approveStep", { action: <strong>{t("approveVerb")}</strong> })}</li>
               </ol>
             </section>
           }>
             <div class="toolbar">
               <label class="search">
-                <span class="visually-hidden">Search keys and source text</span>
-                <input ref={el => { searchField = el; }} type="search" placeholder="Search keys and source text" value={search()}
+                <span class="visually-hidden">{t("search")}</span>
+                <input ref={el => { searchField = el; }} type="search" placeholder={t("search")} value={search()}
                   onInput={event => { setSearch(event.currentTarget.value); setPage(0); }}
                   onKeyDown={event => { if (event.key === "Escape" && search()) { event.preventDefault(); setSearch(""); setPage(0); } }} />
                 <kbd aria-hidden="true">/</kbd>
               </label>
               <button type="button" class="quiet" onClick={generate} disabled={busy() || !draftCandidates().length}>
-                {draftCandidates().length ? `Draft ${draftCandidates().length} missing with AI` : "Nothing missing on this page"}
+                {draftCandidates().length ? t("generate", { count: draftCandidates().length }) : t("nothingMissing")}
               </button>
             </div>
 
             <fieldset class="filters">
-              <legend class="visually-hidden">Show messages</legend>
+              <legend class="visually-hidden">{t("showMessages")}</legend>
               <For each={["all", "missing", "draft", "approved"] as const}>{option =>
                 <label data-option={option}>
                   <input type="radio" name="status" value={option} checked={filter() === option} onChange={() => choose(option)} />
-                  <span>{option === "all" ? "All" : stateLabel[option]}</span>
+                  <span>{t(option)}</span>
                   <span class="count">{option === "all" ? items().length : counts()[option]}</span>
                 </label>
               }</For>
             </fieldset>
 
             <div class="columns" aria-hidden="true">
-              <span>Source, {catalog()?.sourceLocale}</span>
-              <span>Translation, {workspace()?.locale}</span>
+              <span>{t("sourceColumn", { locale: catalog()?.sourceLocale ?? "" })}</span>
+              <span>{t("translationColumn", { locale: workspace()?.locale ?? "" })}</span>
             </div>
 
-            <ul class="rows" aria-label="Messages">
+            <ul class="rows" aria-label={t("messages")}>
               <For each={visible()} fallback={
                 <li class="empty">
-                  <Show when={search() || filter() !== "all"} fallback={<p>This catalog has no translatable messages.</p>}>
-                    <p>No messages match.</p>
-                    <button type="button" class="quiet" onClick={() => { setSearch(""); choose("all"); }}>Show all messages</button>
+                  <Show when={search() || filter() !== "all"} fallback={<p>{t("noTranslatableMessages")}</p>}>
+                    <p>{t("noMatches")}</p>
+                    <button type="button" class="quiet" onClick={() => { setSearch(""); choose("all"); }}>{t("showAll")}</button>
                   </Show>
                 </li>
               }>{item =>
@@ -428,17 +435,17 @@ export function App() {
               }</For>
             </ul>
 
-            <nav class="pager" aria-label="Pages">
+            <nav class="pager" aria-label={t("pages")}>
               <p>{filtered().length
-                ? `${page() * pageSize + 1}–${Math.min((page() + 1) * pageSize, filtered().length)} of ${filtered().length}`
-                : "No messages"}</p>
-              <button type="button" class="quiet" disabled={!page()} onClick={() => { setPage(page() - 1); scrollTo({ top: 0 }); }}>Previous</button>
-              <span class="page-of">Page {page() + 1} of {pages()}</span>
-              <button type="button" class="quiet" disabled={(page() + 1) * pageSize >= filtered().length} onClick={() => { setPage(page() + 1); scrollTo({ top: 0 }); }}>Next</button>
+                ? t("range", { start: page() * pageSize + 1, end: Math.min((page() + 1) * pageSize, filtered().length), total: filtered().length })
+                : t("noMessages")}</p>
+              <button type="button" class="quiet" disabled={!page()} onClick={() => { setPage(page() - 1); scrollTo({ top: 0 }); }}>{t("previous")}</button>
+              <span class="page-of">{t("pageOf", { current: page() + 1, total: pages() })}</span>
+              <button type="button" class="quiet" disabled={(page() + 1) * pageSize >= filtered().length} onClick={() => { setPage(page() + 1); scrollTo({ top: 0 }); }}>{t("next")}</button>
             </nav>
 
             <p class="keys">
-              In a translation, <kbd>{mod}</kbd><kbd>Enter</kbd> approves and moves to the next message. <kbd>{mod}</kbd><kbd>S</kbd> saves a draft.
+              {tx("shortcuts", { approve: <><kbd>{mod}</kbd><kbd>{t("enter")}</kbd></>, save: <><kbd>{mod}</kbd><kbd>S</kbd></> })}
             </p>
           </Show>
         </main>

@@ -38,6 +38,21 @@ Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to gene
 
 Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmäh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.
 
+## Translate Schmäh
+
+The workspace ships English and loads translations for its exact build from its own delivery API. Use the language selector to switch to Austrian German after publishing that locale. The workspace locale and the catalog's target locale are independent.
+
+Export and import the catalog under the project `schmaeh` and channel `stable`, using the running image's source commit:
+
+```sh
+bun scripts/self-catalog.ts --ref "$revision" > schmaeh-catalog.json
+```
+
+For the initial German publication, `bun scripts/self-catalog.ts --ref "$revision" --format de-AT` emits the reviewed messages for `PUT /api/projects/schmaeh/catalogs/<digest>/drafts/de-AT`. Then publish from the workspace. Subsequent edits can go through Schmäh's regular review and publish flow. Enter `schmaeh` as the project and leave the digest blank to reopen the imported catalog for the current build.
+
+## Service image
+
+GitHub Actions publishes both Linux architectures at `ghcr.io/bierdav/schmaeh:sha-<full-commit>`. The image serves the UI and API on port 3000. Set `DATABASE_URL` and `SCHMAEH_ADMIN_TOKEN`, and run `bun server/migrate.js` in the image before starting the service.
 
 ## SDK releases
 
