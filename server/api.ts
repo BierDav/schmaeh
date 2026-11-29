@@ -373,7 +373,21 @@ export function createApi(
           FROM translation_jobs WHERE project = ${project}
           ORDER BY started_at DESC LIMIT 8`;
 
-        return data({ connection: conn, latest, locales, jobs });
+        let unusedKeys: string[] = [];
+        if (latestCatalog) {
+          const unusedRows = await db`SELECT DISTINCT d.key
+            FROM drafts d
+            WHERE d.project = ${project}
+              AND NOT EXISTS (
+                SELECT 1 FROM catalogs c
+                WHERE c.project = ${project} AND c.digest = ${latestCatalog} AND c.data->'entries' ? d.key
+              )
+            ORDER BY d.key ASC
+            LIMIT 500` as { key: string }[];
+          unusedKeys = unusedRows.map(r => r.key);
+        }
+
+        return data({ connection: conn, latest, locales, jobs, unusedKeys });
       }
 
       const localeMatch = /^\/api\/projects\/([^/]+)\/locales(?:\/([^/]+))?$/.exec(path);
@@ -446,6 +460,29 @@ export function createApi(
         if (!db) return fail("PostgreSQL unavailable", 503);
         void translateLocaleRemaining(db, project, canonicalLocale, { translate });
         return data({ started: true, locale: canonicalLocale }, 202);
+      }
+
+      const cleanupMatch = /^\/api\/projects\/([^/]+)\/cleanup$/.exec(path);
+      if (cleanupMatch) {
+        if (request.method !== "POST") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(cleanupMatch[1]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const [commitRow] = await db`SELECT catalog FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
+        const [fallback] = commitRow ? [commitRow] : await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
+        const latestCatalog = fallback?.catalog as string | undefined;
+        if (!latestCatalog) return fail("No catalog synced yet", 400);
+        const deleted = await db`DELETE FROM drafts d
+          WHERE d.project = ${project}
+            AND NOT EXISTS (
+              SELECT 1 FROM catalogs c
+              WHERE c.project = ${project} AND c.digest = ${latestCatalog} AND c.data->'entries' ? d.key
+            )
+          RETURNING d.key` as { key: string }[];
+        const uniqueKeys = new Set(deleted.map(r => r.key)).size;
+        return data({ removedRows: deleted.length, removedKeys: uniqueKeys });
       }
 
       const maintMatch = /^\/api\/projects\/([^/]+)\/maintenance(?:\/(run))?$/.exec(path);
