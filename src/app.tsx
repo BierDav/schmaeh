@@ -7,9 +7,25 @@ import { ConnectionWizard, type AuthConfig, type ProjectConnection } from "./wiz
 
 type Draft = { key: string; value: string; reviewed: boolean };
 type Item = { key: string } & Exclude<Entry, { kind: "local" }>;
-type State = "missing" | "draft" | "approved";
+type State = "missing" | "translated";
 type Filter = State | "all";
 type Tab = "overview" | "translations" | "settings";
+
+type TranslationJob = {
+  id: string;
+  locale: string;
+  locale_name: string;
+  status: "running" | "completed" | "error";
+  total_keys: number;
+  completed_keys: number;
+  failed_keys: number;
+  current_chunk: number;
+  total_chunks: number;
+  message: string;
+  started_at: string;
+  updated_at: string;
+  finished_at: string | null;
+};
 
 type ProjectLocaleStatus = {
   locale: string;
@@ -41,6 +57,7 @@ type ProjectOverview = {
     translatableEntries: number;
   } | null;
   locales: ProjectLocaleStatus[];
+  jobs?: TranslationJob[];
 };
 
 type LocalePreset = {
@@ -102,7 +119,7 @@ function catalogUrl(project: string, catalogDigest: string) {
 }
 
 function stateOf(draft: Draft | undefined): State {
-  return draft?.reviewed ? "approved" : draft ? "draft" : "missing";
+  return draft ? "translated" : "missing";
 }
 
 function isDialect(tag: string): boolean {
@@ -154,7 +171,7 @@ function Marked(props: { text: string; template: boolean }) {
 
 function Row(props: {
   item: Item; draft: Draft | undefined; locale: string; sourceLocale: string; busy: boolean;
-  onSave: (key: string, value: string, reviewed: boolean, advance: boolean) => Promise<boolean>;
+  onSave: (key: string, value: string, advance: boolean) => Promise<boolean>;
 }) {
   const [edited, setEdited] = createSignal<string | undefined>(undefined, writes);
   const saved = () => props.draft?.value ?? "";
@@ -168,24 +185,22 @@ function Row(props: {
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    const reviewed = (event.submitter as HTMLButtonElement | null)?.value === "review";
     const next = advance;
     advance = false;
     if (problem()) return;
-    void props.onSave(props.item.key, value(), reviewed, next).then(ok => { if (ok) setEdited(undefined); });
+    void props.onSave(props.item.key, value(), next).then(ok => { if (ok) setEdited(undefined); });
   }
 
   function keys(event: KeyboardEvent) {
     if (!(event.metaKey || event.ctrlKey)) return;
-    const choice = event.key === "Enter" ? "review" : event.key.toLowerCase() === "s" ? "draft" : "";
-    if (!choice) return;
+    if (event.key !== "Enter" && event.key.toLowerCase() !== "s") return;
     event.preventDefault();
-    advance = choice === "review";
-    form.requestSubmit(form.querySelector<HTMLButtonElement>(`button[value="${choice}"]`));
+    advance = event.key === "Enter";
+    form.requestSubmit();
   }
 
   return (
-    <li class="row" data-key={props.item.key} data-state={state()} data-dirty={dirty() ? "" : undefined}>
+    <li class="row" data-key={props.item.key} data-state={state() === "translated" ? "approved" : "missing"} data-dirty={dirty() ? "" : undefined}>
       <form ref={form} onSubmit={submit}>
         <div class="row-head">
           <div class="message-key">
@@ -219,8 +234,7 @@ function Row(props: {
           </div>
         </div>
         <div class="row-actions">
-          <button type="submit" class="quiet" value="draft" disabled={props.busy || !value() || !!problem()}>{t("saveDraft")}</button>
-          <button type="submit" class="approve" value="review" disabled={props.busy || !value() || !!problem()}>{t("approveVerb")}</button>
+          <button type="submit" class="approve" disabled={props.busy || !value() || !!problem()}>{t("save")}</button>
         </div>
       </form>
     </li>
@@ -490,9 +504,33 @@ export function App() {
     void work(async () => {
       await request(`/api/projects/${encodeURIComponent(project)}/maintenance/run`, "POST");
       setNotice([["maintenanceStarted"]]);
-      setTimeout(() => void loadOverview(project), 2500);
+      void loadOverview(project);
     });
   }
+
+  function translateLocaleNow(targetLocale: string) {
+    const project = selectedProject();
+    if (!project || !targetLocale) return;
+    void work(async () => {
+      await request(`/api/projects/${encodeURIComponent(project)}/locales/${encodeURIComponent(targetLocale)}/translate`, "POST");
+      setNotice([["maintenanceStarted"]]);
+      void loadOverview(project);
+    });
+  }
+
+  const hasRunningAgents = createMemo(() =>
+    overview()?.connection.last_maintenance_status === "running" ||
+    Boolean(overview()?.jobs?.some(j => j.status === "running")),
+  );
+
+  createEffect(hasRunningAgents, active => {
+    if (!active) return;
+    const id = setInterval(() => {
+      const project = selectedProject();
+      if (project) void loadOverview(project);
+    }, 2500);
+    return () => clearInterval(id);
+  });
 
   function disconnectProject() {
     const project = selectedProject();
@@ -555,7 +593,7 @@ export function App() {
   const items = createMemo(() => Object.entries(catalog()?.entries ?? {}).flatMap(([key, entry]): Item[] =>
     entry.kind === "local" ? [] : [{ key, ...entry }]));
   const counts = createMemo(() => {
-    const result: Record<State, number> = { missing: 0, draft: 0, approved: 0 };
+    const result: Record<State, number> = { missing: 0, translated: 0 };
     for (const item of items()) result[stateOf(drafts()[item.key])]++;
     return result;
   });
@@ -569,8 +607,6 @@ export function App() {
   const pages = () => Math.max(1, Math.ceil(filtered().length / pageSize));
   createEffect(pages, total => { setPage(current => Math.min(current, total - 1)); });
   const visible = createMemo(() => filtered().slice(page() * pageSize, (page() + 1) * pageSize));
-  const reviewedCount = createMemo(() => Object.values(drafts()).filter(d => d.reviewed).length);
-  const draftCandidates = () => visible().filter(entry => !Object.hasOwn(drafts(), entry.key)).map(entry => entry.key);
   const pct = (n: number, total: number) => `${total ? (n / total) * 100 : 0}%`;
 
   function focusRow(key: string | undefined, fallbackIndex: number) {
@@ -581,7 +617,7 @@ export function App() {
     });
   }
 
-  function save(key: string, value: string, reviewed: boolean, advance: boolean) {
+  function save(key: string, value: string, advance: boolean) {
     const ov = overview();
     const loc = activeLocale();
     if (!ov?.latest?.catalog || !loc) return Promise.resolve(false);
@@ -592,52 +628,11 @@ export function App() {
     return work(async () => {
       await request(`${catalogUrl(project, digest)}/drafts/${encodeURIComponent(loc)}`, "PUT", {
         messages: { [key]: value },
-        reviewed,
+        reviewed: true,
       });
-      setDrafts(current => ({ ...current, [key]: { key, value, reviewed } }));
-      setNotice([[reviewed ? "approvedKey" : "savedKey", { key }]]);
+      setDrafts(current => ({ ...current, [key]: { key, value, reviewed: true } }));
+      setNotice([["savedKey", { key }]]);
       if (advance) focusRow(keys[index + 1], filter() === "all" ? index + 1 : index);
-      void loadOverview(project);
-    });
-  }
-
-  function generate() {
-    const ov = overview();
-    const loc = activeLocale();
-    if (!ov?.latest?.catalog || !loc) return;
-    const keys = draftCandidates();
-    if (!keys.length) return;
-    const project = ov.connection.project;
-    const digest = ov.latest.catalog;
-    void work(async () => {
-      const result = await request<{ saved: string[]; rejected: string[]; reused: number; error?: string }>(
-        `${catalogUrl(project, digest)}/generate/${encodeURIComponent(loc)}`,
-        "POST",
-        { keys },
-      );
-      await loadCatalogAndDrafts(project, digest, loc);
-      void loadOverview(project);
-      const messages: Message[] = [["generated", { saved: result.saved.length, reused: result.reused }]];
-      if (result.rejected.length) messages.push(["generateRejected", { count: result.rejected.length }]);
-      setNotice(messages);
-      if (result.error) setError(result.error);
-    });
-  }
-
-  function publish() {
-    const ov = overview();
-    const loc = activeLocale();
-    if (!ov?.latest?.catalog || !loc) return;
-    const project = ov.connection.project;
-    const digest = ov.latest.catalog;
-    const channel = ov.connection.default_channel;
-    void work(async () => {
-      const result = await request<{ published: number }>(
-        `${catalogUrl(project, digest)}/publish/${encodeURIComponent(loc)}`,
-        "POST",
-        { channel },
-      );
-      setNotice([["published", { count: result.published, channel }]]);
       void loadOverview(project);
     });
   }
@@ -880,10 +875,55 @@ export function App() {
                             </Show>
                           </p>
                         </div>
-                        <button type="button" class="quiet" disabled={syncing()} onClick={() => void syncFromGit()}>
-                          {syncing() ? t("syncing") : t("syncFromGit")}
-                        </button>
+                        <div class="overview-actions">
+                          <button type="button" class="quiet" disabled={syncing()} onClick={() => void syncFromGit()}>
+                            {syncing() ? t("syncing") : t("syncFromGit")}
+                          </button>
+                          <button
+                            type="button"
+                            class="primary"
+                            disabled={busy() || hasRunningAgents() || !ov().locales.length}
+                            onClick={runMaintenanceNow}
+                          >
+                            {t("translateRemaining")}
+                          </button>
+                        </div>
                       </div>
+
+                      <Show when={(ov().jobs?.length ?? 0) > 0}>
+                        <section class="agents-panel">
+                          <div class="section-head">
+                            <h2>{t("agentsHeading")}</h2>
+                            <Show when={hasRunningAgents()}>
+                              <span class="agent-live-badge"><span class="pulse-dot" aria-hidden="true" /> {t("agentRunning")}</span>
+                            </Show>
+                          </div>
+                          <ul class="agent-list">
+                            <For each={ov().jobs ?? []}>{job => {
+                              const jobPct = () => job.total_keys ? Math.min(100, Math.round((job.completed_keys / job.total_keys) * 100)) : 0;
+                              return (
+                                <li class="agent-row" data-status={job.status}>
+                                  <div class="agent-row-head">
+                                    <div class="agent-row-title">
+                                      <span class={`agent-dot ${job.status}`} aria-hidden="true" />
+                                      <strong>{job.locale_name || job.locale}</strong>
+                                      <code class="locale-code">{job.locale}</code>
+                                      <span class="badge">{job.status === "running" ? t("agentRunning") : job.status === "completed" ? t("agentCompleted") : t("agentError")}</span>
+                                    </div>
+                                    <span class="hint">
+                                      {job.completed_keys.toLocaleString()} / {job.total_keys.toLocaleString()} ({jobPct()}%)
+                                    </span>
+                                  </div>
+                                  <div class="meter">
+                                    <span class="seg approved" style={{ width: `${jobPct()}%` }} />
+                                  </div>
+                                  <p class="hint agent-msg">{job.message}</p>
+                                </li>
+                              );
+                            }}</For>
+                          </ul>
+                        </section>
+                      </Show>
 
                       <Show when={!ov().latest}>
                         <div class="sync-banner">
@@ -997,7 +1037,9 @@ export function App() {
                         <ul class="locale-cards">
                           <For each={ov().locales}>{loc => {
                             const total = () => ov().latest?.translatableEntries ?? 0;
-                            const pctApproved = () => total() ? Math.round((loc.approved / total()) * 100) : 0;
+                            const translated = () => loc.approved + loc.draft;
+                            const pctTranslated = () => total() ? Math.round((translated() / total()) * 100) : 0;
+                            const isRunning = () => Boolean(ov().jobs?.some(j => j.locale === loc.locale && j.status === "running"));
                             return (
                               <li class="locale-card">
                                 <div class="locale-card-head">
@@ -1017,31 +1059,34 @@ export function App() {
                                     </Show>
                                   </div>
                                   <div class="locale-card-actions">
-                                    <span class={`badge ${loc.publishedDigest ? "linked" : ""}`}>
-                                      {loc.publishedDigest ? t("publishedBadge") : t("unpublishedBadge")}
-                                    </span>
                                     <button type="button" class="quiet" onClick={() => startEditLocale(loc)}>
                                       {t("tabSettings")}
                                     </button>
                                     <button
                                       type="button"
-                                      class="primary"
+                                      class="quiet"
                                       disabled={!ov().latest}
                                       onClick={() => openTranslations(loc.locale)}
                                     >
-                                      {t("translateAction")}
+                                      {t("view")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="primary"
+                                      disabled={!ov().latest || busy() || isRunning() || loc.missing === 0}
+                                      onClick={() => translateLocaleNow(loc.locale)}
+                                    >
+                                      {isRunning() ? t("agentRunning") : t("translateRemaining")}
                                     </button>
                                   </div>
                                 </div>
                                 <div class="locale-progress">
-                                  <div class="meter" role="img" aria-label={t("progressSummary", { approved: loc.approved, draft: loc.draft, missing: loc.missing, total: total() })}>
-                                    <span class="seg approved" style={{ width: pct(loc.approved, total()) }} />
-                                    <span class="seg draft" style={{ width: pct(loc.draft, total()) }} />
+                                  <div class="meter" role="img" aria-label={`${translated()} of ${total()} translated`}>
+                                    <span class="seg approved" style={{ width: pct(translated(), total()) }} />
                                   </div>
                                   <div class="locale-stats">
-                                    <span><strong>{pctApproved()}%</strong> {t("approved").toLowerCase()}</span>
-                                    <span>{loc.approved.toLocaleString()} {t("approved").toLowerCase()}</span>
-                                    <span>{loc.draft.toLocaleString()} {t("draft").toLowerCase()}</span>
+                                    <span><strong>{pctTranslated()}%</strong> {t("translated").toLowerCase()}</span>
+                                    <span>{translated().toLocaleString()} {t("translated").toLowerCase()}</span>
                                     <span>{loc.missing.toLocaleString()} {t("missing").toLowerCase()}</span>
                                   </div>
                                 </div>
@@ -1083,11 +1128,11 @@ export function App() {
                           </div>
                           <button
                             type="button"
-                            class="publish-button inline-publish"
-                            onClick={publish}
-                            disabled={busy() || !reviewedCount()}
+                            class="primary"
+                            onClick={() => translateLocaleNow(activeLocale())}
+                            disabled={busy() || counts().missing === 0}
                           >
-                            {t("publishButton", { count: reviewedCount(), channel: ov().connection.default_channel })}
+                            {t("translateRemaining")} ({counts().missing.toLocaleString()})
                           </button>
                         </div>
 
@@ -1105,15 +1150,12 @@ export function App() {
                               />
                               <kbd aria-hidden="true">/</kbd>
                             </label>
-                            <button type="button" class="quiet" onClick={generate} disabled={busy() || !draftCandidates().length}>
-                              {draftCandidates().length ? t("generate", { count: draftCandidates().length }) : t("nothingMissing")}
-                            </button>
                           </div>
 
                           <fieldset class="filters">
                             <legend class="visually-hidden">{t("showMessages")}</legend>
-                            <For each={["all", "missing", "draft", "approved"] as const}>{option =>
-                              <label data-option={option}>
+                            <For each={["all", "missing", "translated"] as const}>{option =>
+                              <label data-option={option === "translated" ? "approved" : option}>
                                 <input type="radio" name="status" value={option} checked={filter() === option} onChange={() => choose(option)} />
                                 <span>{t(option)}</span>
                                 <span class="count">{option === "all" ? items().length : counts()[option]}</span>

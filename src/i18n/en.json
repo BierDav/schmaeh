@@ -148,5 +148,13 @@
   "maintenanceSave": "Save schedule",
   "maintenanceSaved": "Saved auto-maintenance schedule.",
   "maintenanceRunNow": "Run now",
-  "maintenanceStarted": "Auto-maintenance started in the background."
+  "maintenanceStarted": "Translation agent started in the background.",
+  "translateRemaining": "Translate remaining",
+  "translated": "Translated",
+  "save": "Save",
+  "view": "View",
+  "agentsHeading": "Translation agents",
+  "agentRunning": "Running",
+  "agentCompleted": "Completed",
+  "agentError": "Error"
 }

@@ -2,7 +2,7 @@ import type { SQL } from "bun";
 import type { LocaleContext, makeTranslator, TranslationInput } from "./ai";
 import { getFederatedAccessToken, type GitProvider, type OAuthProviderConfig, type SessionRecord, type SessionUser } from "./auth";
 import { fetchRepoCatalog } from "./git";
-import { canonical, compatible, placeholders, wellFormed, type Catalog, type Messages } from "../packages/client/src/protocol";
+import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Messages } from "../packages/client/src/protocol";
 
 const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
 
@@ -44,6 +44,157 @@ function chunkByNamespace(catalog: Catalog, keys: string[]): string[][] {
   return chunks;
 }
 
+/** Publish all saved translations for a locale directly to the project's delivery channel. */
+export async function publishLocaleBundle(
+  db: SQL,
+  project: string,
+  channel: string,
+  catalogId: string,
+  locale: string,
+): Promise<number> {
+  const rows = await db`SELECT key, value FROM drafts
+    WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string; value: string }[];
+  if (!rows.length) return 0;
+  const messages: Messages = Object.create(null);
+  for (const { key, value } of rows) messages[key] = value;
+  const bundle: Bundle = { v: 1, catalog: catalogId, locale, messages };
+  const serialized = canonical(bundle);
+  const bundleId = sha(serialized);
+  await db.begin(async tx => {
+    await tx`INSERT INTO bundles (project, channel, catalog, locale, digest, body)
+      VALUES (${project}, ${channel}, ${catalogId}, ${locale}, ${bundleId}, ${serialized}) ON CONFLICT DO NOTHING`;
+    await tx`INSERT INTO releases (project, channel, catalog, locale, digest)
+      VALUES (${project}, ${channel}, ${catalogId}, ${locale}, ${bundleId})
+      ON CONFLICT (project, channel, catalog, locale) DO UPDATE SET digest = excluded.digest`;
+  });
+  return rows.length;
+}
+
+async function translateSingleLocale(
+  db: SQL,
+  project: string,
+  channel: string,
+  catalog: Catalog,
+  catalogId: string,
+  loc: { locale: string; name: string; parent_locale: string; instructions: string; glossary: Record<string, string> },
+  translate: ReturnType<typeof makeTranslator> | undefined,
+  onProgress?: (summary: string) => Promise<void>,
+): Promise<{ drafted: number; reused: number }> {
+  if (loc.locale === catalog.sourceLocale) return { drafted: 0, reused: 0 };
+
+  const translatableKeys = Object.entries(catalog.entries)
+    .filter(([, entry]) => entry.kind !== "local")
+    .map(([key]) => key);
+
+  const existingRows = await db`SELECT key FROM drafts
+    WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale}` as { key: string }[];
+  const existing = new Set(existingRows.map(r => r.key));
+  const missing = translatableKeys.filter(k => !existing.has(k));
+  if (!missing.length) return { drafted: 0, reused: 0 };
+
+  const jobId = crypto.randomUUID();
+  await db`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys, current_chunk, total_chunks, message)
+    VALUES (${jobId}, ${project}, ${loc.locale}, ${loc.name}, 'running', ${missing.length}, 0, 0, 0, 0, ${`Preparing ${missing.length.toLocaleString()} keys…`})`;
+
+  let reused = 0;
+  let drafted = 0;
+  let failed = 0;
+
+  try {
+    // 1. Reuse translation memory first
+    const signatures = missing.map(k => entrySignature(catalog, k));
+    const memory = await db`SELECT DISTINCT ON (key) key, value FROM drafts
+      WHERE project = ${project} AND locale = ${loc.locale} AND source_signature = ANY(${signatures}::text[])
+      ORDER BY key, catalog` as { key: string; value: string }[];
+    const reusedMap: Messages = Object.fromEntries(memory.map(r => [r.key, r.value]));
+    const reusedRows = Object.entries(reusedMap)
+      .filter(([k, v]) => isValidText(v) && compatible(catalog.entries[k]!, v))
+      .map(([k, v]) => ({
+        project,
+        catalog: catalogId,
+        locale: loc.locale,
+        key: k,
+        source_signature: entrySignature(catalog, k),
+        value: v,
+        reviewed: true,
+      }));
+    if (reusedRows.length) {
+      await db`INSERT INTO drafts ${db(reusedRows)} ON CONFLICT DO NOTHING`;
+      reused = reusedRows.length;
+    }
+
+    // 2. Chunked AI translation for novel missing keys
+    const novel = missing.filter(k => !Object.hasOwn(reusedMap, k));
+    const chunks = novel.length && translate ? chunkByNamespace(catalog, novel) : [];
+    await db`UPDATE translation_jobs
+      SET completed_keys = ${reused}, total_chunks = ${chunks.length},
+          message = ${chunks.length ? `Running ${chunks.length} chunks…` : "Reused from translation memory"},
+          updated_at = now()
+      WHERE id = ${jobId}`;
+
+    if (novel.length && translate) {
+      const localeContext: LocaleContext = {
+        name: loc.name,
+        parentLocale: loc.parent_locale || undefined,
+        instructions: loc.instructions || undefined,
+        glossary: loc.glossary && Object.keys(loc.glossary).length ? loc.glossary : undefined,
+      };
+      for (let i = 0; i < chunks.length; i++) {
+        const chunkKeys = chunks[i]!;
+        const ns = chunkKeys[0]?.includes(".") ? chunkKeys[0].slice(0, chunkKeys[0].indexOf(".")) : "general";
+        const msg = `Chunk ${i + 1}/${chunks.length} (${ns}) · ${(reused + drafted).toLocaleString()}/${missing.length.toLocaleString()} keys`;
+        await db`UPDATE translation_jobs
+          SET current_chunk = ${i + 1}, message = ${msg}, updated_at = now()
+          WHERE id = ${jobId}`;
+        if (onProgress) await onProgress(`${loc.name} (${loc.locale}): ${msg}`);
+
+        const inputs: TranslationInput[] = chunkKeys.map(key => {
+          const entry = catalog.entries[key]!;
+          if (entry.kind === "local") throw new Error("Unexpected local entry");
+          return entry.kind === "icu"
+            ? { key, source: entry.source, format: "icu" as const, args: entry.args }
+            : { key, source: entry.source, format: entry.kind, placeholders: placeholders(entry.source) };
+        });
+        try {
+          const output = await translate(catalog.sourceLocale, loc.locale, inputs, localeContext);
+          const rows = chunkKeys.flatMap(key => {
+            const candidate = output[key];
+            return isValidText(candidate) && compatible(catalog.entries[key]!, candidate)
+              ? [{ project, catalog: catalogId, locale: loc.locale, key, source_signature: entrySignature(catalog, key), value: candidate, reviewed: true }]
+              : [];
+          });
+          if (rows.length) {
+            await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING`;
+            drafted += rows.length;
+          }
+          failed += chunkKeys.length - rows.length;
+        } catch {
+          failed += chunkKeys.length;
+        }
+        await db`UPDATE translation_jobs
+          SET completed_keys = ${reused + drafted}, failed_keys = ${failed}, updated_at = now()
+          WHERE id = ${jobId}`;
+      }
+    }
+
+    if (drafted > 0 || reused > 0) {
+      await publishLocaleBundle(db, project, channel, catalogId, loc.locale);
+    }
+    const doneMsg = `Completed: ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused${failed ? ` (${failed} failed)` : ""}`;
+    await db`UPDATE translation_jobs
+      SET status = 'completed', completed_keys = ${reused + drafted}, failed_keys = ${failed},
+          message = ${doneMsg}, updated_at = now(), finished_at = now()
+      WHERE id = ${jobId}`;
+    return { drafted, reused };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : "Translation failed";
+    await db`UPDATE translation_jobs
+      SET status = 'error', message = ${errMsg.slice(0, 400)}, updated_at = now(), finished_at = now()
+      WHERE id = ${jobId}`;
+    throw err;
+  }
+}
+
 async function resolveSessionForUser(db: SQL, subject: string | null): Promise<SessionRecord | undefined> {
   if (!subject) return undefined;
   const [row] = await db`SELECT id, profile FROM sessions
@@ -65,6 +216,76 @@ async function resolveSessionForUser(db: SQL, subject: string | null): Promise<S
   };
 }
 
+/** Translate all remaining missing keys for a single locale in the background. */
+export async function translateLocaleRemaining(
+  db: SQL,
+  project: string,
+  targetLocale: string,
+  options: { translate?: ReturnType<typeof makeTranslator> },
+): Promise<{ ok: boolean; summary: string }> {
+  const [conn] = await db`SELECT project, default_channel FROM project_connections WHERE project = ${project}`;
+  if (!conn) return { ok: false, summary: "Project not found" };
+
+  const [commitRow] = await db`SELECT catalog FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
+  const [fallback] = commitRow ? [commitRow] : await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
+  const catalogId = fallback?.catalog as string | undefined;
+  if (!catalogId) return { ok: false, summary: "No catalog synced yet" };
+
+  const [catRow] = await db`SELECT data FROM catalogs WHERE project = ${project} AND digest = ${catalogId}`;
+  if (!catRow?.data) return { ok: false, summary: "Catalog not found" };
+  const catalog = catRow.data as Catalog;
+
+  const [locRow] = await db`SELECT locale, name, parent_locale, instructions, glossary
+    FROM project_locales WHERE project = ${project} AND locale = ${targetLocale}`;
+  const loc = locRow
+    ? {
+        locale: locRow.locale as string,
+        name: locRow.name as string,
+        parent_locale: (locRow.parent_locale as string) || "",
+        instructions: (locRow.instructions as string) || "",
+        glossary: (locRow.glossary as Record<string, string>) || {},
+      }
+    : { locale: targetLocale, name: targetLocale, parent_locale: "", instructions: "", glossary: {} };
+
+  if (!options.translate) {
+    const msg = "Configure CLIProxyAPI URL, API key and model to run AI translation";
+    await db`UPDATE project_connections
+      SET last_maintenance_at = now(), last_maintenance_status = 'error', last_maintenance_summary = ${msg}
+      WHERE project = ${project}`;
+    return { ok: false, summary: msg };
+  }
+
+  await db`UPDATE project_connections
+    SET last_maintenance_status = 'running', last_maintenance_summary = ${`Starting translation for ${loc.name} (${loc.locale})…`}
+    WHERE project = ${project}`;
+
+  try {
+    const { drafted, reused } = await translateSingleLocale(
+      db,
+      project,
+      conn.default_channel as string,
+      catalog,
+      catalogId,
+      loc,
+      options.translate,
+      async summary => {
+        await db`UPDATE project_connections SET last_maintenance_summary = ${summary} WHERE project = ${project}`;
+      },
+    );
+    const summary = `Translated ${loc.name} (${loc.locale}): ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused`;
+    await db`UPDATE project_connections
+      SET last_maintenance_at = now(), last_maintenance_status = 'ok', last_maintenance_summary = ${summary}
+      WHERE project = ${project}`;
+    return { ok: true, summary };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Translation failed";
+    await db`UPDATE project_connections
+      SET last_maintenance_at = now(), last_maintenance_status = 'error', last_maintenance_summary = ${message.slice(0, 500)}
+      WHERE project = ${project}`;
+    return { ok: false, summary: message };
+  }
+}
+
 export async function runProjectMaintenance(
   db: SQL,
   project: string,
@@ -76,7 +297,7 @@ export async function runProjectMaintenance(
   },
 ): Promise<{ ok: boolean; summary: string }> {
   const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
-    auto_translate_enabled, created_by
+    default_channel, auto_translate_enabled, created_by
     FROM project_connections WHERE project = ${project}`;
   if (!conn) return { ok: false, summary: "Project connection not found" };
 
@@ -130,82 +351,29 @@ export async function runProjectMaintenance(
           glossary: Record<string, string>;
         }[];
 
-      const translatableKeys = Object.entries(catalog.entries)
-        .filter(([, entry]) => entry.kind !== "local")
-        .map(([key]) => key);
-
       for (const loc of locales) {
         if (loc.locale === catalog.sourceLocale) continue;
         localesProcessed++;
-        const existingRows = await db`SELECT key FROM drafts
-          WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale}` as { key: string }[];
-        const existing = new Set(existingRows.map(r => r.key));
-        const missing = translatableKeys.filter(k => !existing.has(k));
-        if (!missing.length) continue;
-
-        // 1. Reuse reviewed translation memory first
-        const signatures = missing.map(k => entrySignature(catalog, k));
-        const memory = await db`SELECT DISTINCT ON (key) key, value FROM drafts
-          WHERE project = ${project} AND locale = ${loc.locale} AND reviewed AND source_signature = ANY(${signatures}::text[])
-          ORDER BY key, catalog` as { key: string; value: string }[];
-        const reusedMap: Messages = Object.fromEntries(memory.map(r => [r.key, r.value]));
-        const reusedRows = Object.entries(reusedMap)
-          .filter(([k, v]) => isValidText(v) && compatible(catalog.entries[k]!, v))
-          .map(([k, v]) => ({
-            project,
-            catalog: catalogId,
-            locale: loc.locale,
-            key: k,
-            source_signature: entrySignature(catalog, k),
-            value: v,
-            reviewed: false,
-          }));
-        if (reusedRows.length) {
-          await db`INSERT INTO drafts ${db(reusedRows)} ON CONFLICT DO NOTHING`;
-          totalReused += reusedRows.length;
-        }
-
-        // 2. Chunked AI translation for novel missing keys
-        const novel = missing.filter(k => !Object.hasOwn(reusedMap, k));
-        if (!novel.length || !options.translate) continue;
-
-        const localeContext: LocaleContext = {
-          name: loc.name,
-          parentLocale: loc.parent_locale || undefined,
-          instructions: loc.instructions || undefined,
-          glossary: loc.glossary && Object.keys(loc.glossary).length ? loc.glossary : undefined,
-        };
-        const chunks = chunkByNamespace(catalog, novel);
-        for (const chunkKeys of chunks) {
-          const inputs: TranslationInput[] = chunkKeys.map(key => {
-            const entry = catalog.entries[key]!;
-            if (entry.kind === "local") throw new Error("Unexpected local entry");
-            return entry.kind === "icu"
-              ? { key, source: entry.source, format: "icu" as const, args: entry.args }
-              : { key, source: entry.source, format: entry.kind, placeholders: placeholders(entry.source) };
-          });
-          try {
-            const output = await options.translate(catalog.sourceLocale, loc.locale, inputs, localeContext);
-            const rows = chunkKeys.flatMap(key => {
-              const candidate = output[key];
-              return isValidText(candidate) && compatible(catalog.entries[key]!, candidate)
-                ? [{ project, catalog: catalogId, locale: loc.locale, key, source_signature: entrySignature(catalog, key), value: candidate, reviewed: false }]
-                : [];
-            });
-            if (rows.length) {
-              await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING`;
-              totalDrafted += rows.length;
-            }
-          } catch {
-            // Continue with remaining chunks so partial progress is preserved.
-          }
-        }
+        const { drafted, reused } = await translateSingleLocale(
+          db,
+          project,
+          conn.default_channel as string,
+          catalog,
+          catalogId,
+          loc,
+          options.translate,
+          async summary => {
+            await db`UPDATE project_connections SET last_maintenance_summary = ${summary} WHERE project = ${project}`;
+          },
+        );
+        totalDrafted += drafted;
+        totalReused += reused;
       }
     }
 
     const parts = [`Synced ${entryCount.toLocaleString()} entries (${foundPath})`];
     if (shouldTranslate && localesProcessed > 0) {
-      parts.push(`drafted ${totalDrafted.toLocaleString()} AI + ${totalReused.toLocaleString()} reused across ${localesProcessed} locale(s)`);
+      parts.push(`translated ${totalDrafted.toLocaleString()} AI + ${totalReused.toLocaleString()} reused across ${localesProcessed} language(s)`);
     }
     const summary = parts.join(" · ");
     await db`UPDATE project_connections

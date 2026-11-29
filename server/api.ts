@@ -13,7 +13,7 @@ import {
   type SessionUser,
 } from "./auth";
 import { fetchRepoCatalog, listRepositories } from "./git";
-import { runProjectMaintenance } from "./maintenance";
+import { publishLocaleBundle, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { timingSafeEqual } from "node:crypto";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release } from "../packages/client/src/protocol";
@@ -368,7 +368,12 @@ export function createApi(
           });
         }
 
-        return data({ connection: conn, latest, locales });
+        const jobs = await db`SELECT id, locale, locale_name, status, total_keys, completed_keys, failed_keys,
+          current_chunk, total_chunks, message, started_at, updated_at, finished_at
+          FROM translation_jobs WHERE project = ${project}
+          ORDER BY started_at DESC LIMIT 8`;
+
+        return data({ connection: conn, latest, locales, jobs });
       }
 
       const localeMatch = /^\/api\/projects\/([^/]+)\/locales(?:\/([^/]+))?$/.exec(path);
@@ -428,6 +433,21 @@ export function createApi(
         return fail("Method not allowed", 405);
       }
 
+      const localeTranslateMatch = /^\/api\/projects\/([^/]+)\/locales\/([^/]+)\/translate$/.exec(path);
+      if (localeTranslateMatch) {
+        if (request.method !== "POST") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(localeTranslateMatch[1]!);
+        const rawLocale = decodeURIComponent(localeTranslateMatch[2]!);
+        if (!slug.test(project)) return notFound();
+        const canonicalLocale = tag(rawLocale);
+        if (!canonicalLocale) return fail("Use a valid BCP-47 locale tag");
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        void translateLocaleRemaining(db, project, canonicalLocale, { translate });
+        return data({ started: true, locale: canonicalLocale }, 202);
+      }
+
       const maintMatch = /^\/api\/projects\/([^/]+)\/maintenance(?:\/(run))?$/.exec(path);
       if (maintMatch) {
         const project = decodeURIComponent(maintMatch[1]!);
@@ -438,7 +458,7 @@ export function createApi(
         if (!db) return fail("PostgreSQL unavailable", 503);
 
         if (sub === "run" && request.method === "POST") {
-          void runProjectMaintenance(db, project, { auth, translate, session: access.session });
+          void runProjectMaintenance(db, project, { auth, translate, session: access.session, forceTranslate: true });
           return data({ started: true }, 202);
         }
 
@@ -593,10 +613,10 @@ export function createApi(
 
       if (action === "drafts" && request.method === "PUT") {
         const value = await body(request);
-        if (!record(value) || !record(value.messages) || typeof value.reviewed !== "boolean") {
-          return fail("Expected messages and a reviewed flag");
+        if (!record(value) || !record(value.messages)) {
+          return fail("Expected messages");
         }
-        const reviewed = value.reviewed;
+        const reviewed = typeof value.reviewed === "boolean" ? value.reviewed : true;
         const entries = Object.entries(value.messages);
         if (!entries.length || entries.length > 500) return fail("Provide 1 to 500 messages");
         const rows = [];
@@ -608,6 +628,9 @@ export function createApi(
         }
         await db`INSERT INTO drafts ${db(rows)} ON CONFLICT (project, catalog, locale, key)
           DO UPDATE SET value = excluded.value, reviewed = excluded.reviewed`;
+        const [conn] = await db`SELECT default_channel FROM project_connections WHERE project = ${project}`;
+        const channel = (conn?.default_channel as string) || "stable";
+        await publishLocaleBundle(db, project, channel, revision, locale);
         return data({ saved: rows.length });
       }
 
