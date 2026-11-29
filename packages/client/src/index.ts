@@ -89,13 +89,18 @@ export function createClient(options: ClientOptions) {
 
   async function loadLayers(locale: string, { signal }: { signal?: AbortSignal } = {}): Promise<LocaleLayer[]> {
     const active = signal ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000);
-    // RFC 4647 lookup for the base locale; extensions are never bundle addresses.
-    const parts = new Intl.Locale(locale).baseName.split("-");
+    // RFC 4647 lookup for the base locale, plus optional private-use -x- dialect tag on top.
+    const canonical = Intl.getCanonicalLocales(locale)[0];
+    if (!canonical) throw new RangeError("Use a valid BCP 47 locale tag");
+    const baseName = new Intl.Locale(canonical).baseName;
+    const parts = baseName.split("-");
     const chain: string[] = [];
     while (parts.length) {
       chain.unshift(localeTag(parts.join("-")));
       parts.pop();
     }
+    const privateMatch = /-x(?:-[A-Za-z0-9]{1,8})+$/.exec(canonical);
+    if (privateMatch) chain.push(localeTag(baseName + privateMatch[0]));
     const release = await loadRelease(active);
     signal?.throwIfAborted();
     const layers = await Promise.all(chain.map(async tag => ({ locale: tag, messages: await loadLocale(tag, release, active) })));
