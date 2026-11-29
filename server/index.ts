@@ -2,7 +2,7 @@ import { SQL } from "bun";
 import { createApi } from "./api";
 import { makeTranslator, proxyOptions } from "./ai";
 
-const db = Bun.env.DATABASE_URL ? new SQL(Bun.env.DATABASE_URL) : undefined;
+const db = Bun.env.DATABASE_URL ? new SQL({ url: Bun.env.DATABASE_URL, maxLifetime: 60 }) : undefined;
 const dist = new URL("../dist/", import.meta.url);
 const index = Bun.file(new URL("index.html", dist));
 
