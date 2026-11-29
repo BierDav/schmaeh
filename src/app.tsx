@@ -369,33 +369,51 @@ export function App() {
           <span>Schmäh</span>
         </a>
         <div class="chrome-tools">
-          <p class="health" data-ok={health() === "healthChecking" ? undefined : String(health() === "healthConnected")} aria-live="polite">
-            <span class="pip" aria-hidden="true" />{t(health())}
-          </p>
-          <Show when={auth().enabled}>
-            <div class="auth-bar">
+          <details class="profile-menu">
+            <summary class="profile-trigger" aria-label={auth().user ? (auth().user?.name || auth().user?.username || "Profile") : t("language")}>
               <Show
-                when={auth().user}
+                when={auth().user?.picture}
                 fallback={
-                  <a class="auth-link" href="/api/auth/login">
-                    {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
-                  </a>
+                  <span class="avatar" aria-hidden="true">
+                    {(auth().user?.name || auth().user?.username || auth().user?.email || "S").slice(0, 1).toUpperCase()}
+                  </span>
                 }
               >
+                {src => <img class="avatar-img" src={src()} alt="" width="28" height="28" />}
+              </Show>
+              <span class="profile-name">
+                {auth().user ? (auth().user?.name || auth().user?.username || auth().user?.email) : (auth().enabled ? t("signInWith", { provider: auth().providerName ?? "Quickme" }) : languages[locale()])}
+              </span>
+            </summary>
+            <div class="profile-popover">
+              <Show when={auth().user}>
                 {user => (
-                  <>
-                    <span class="auth-user">
-                      {t("signedInAs", { user: user().name || user().username || user().email || user().sub })}
-                    </span>
-                    <button type="button" class="quiet auth-signout" onClick={() => void signOut()}>{t("signOut")}</button>
-                  </>
+                  <div class="profile-info">
+                    <strong>{user().name || user().username || user().sub}</strong>
+                    <Show when={user().email}><span class="hint">{user().email}</span></Show>
+                  </div>
                 )}
               </Show>
+              <label class="profile-lang">
+                {t("language")}
+                <select aria-label={t("language")} value={locale()} onChange={event => { void setLocale(event.currentTarget.value); }}>
+                  <For each={Object.entries(languages)}>{([tag, name]) => <option value={tag} lang={tag}>{name}</option>}</For>
+                </select>
+              </label>
+              <Show when={auth().enabled}>
+                <Show
+                  when={auth().user}
+                  fallback={
+                    <a class="auth-link profile-action" href="/api/auth/login">
+                      {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
+                    </a>
+                  }
+                >
+                  <button type="button" class="quiet profile-action" onClick={() => void signOut()}>{t("signOut")}</button>
+                </Show>
+              </Show>
             </div>
-          </Show>
-          <select aria-label={t("language")} value={locale()} onChange={event => { void setLocale(event.currentTarget.value); }}>
-            <For each={Object.entries(languages)}>{([tag, name]) => <option value={tag} lang={tag}>{name}</option>}</For>
-          </select>
+          </details>
         </div>
       </header>
 
