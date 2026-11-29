@@ -247,6 +247,184 @@ export function createApi(
         return fallback?.catalog ? data({ catalog: fallback.catalog }) : notFound();
       }
 
+      const overviewMatch = /^\/api\/projects\/([^/]+)\/overview$/.exec(path);
+      if (overviewMatch) {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(overviewMatch[1]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
+          default_channel, default_locale, linked_user_id, linked_username, updated_at
+          FROM project_connections WHERE project = ${project}`;
+        if (!conn) return notFound();
+
+        let latestCatalog: string | null = null;
+        let latestCommit: string | null = null;
+        let importedAt: string | null = null;
+        const [commitRow] = await db`SELECT catalog, git_commit, imported_at
+          FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
+        if (commitRow?.catalog) {
+          latestCatalog = commitRow.catalog;
+          latestCommit = commitRow.git_commit;
+          importedAt = commitRow.imported_at;
+        } else {
+          const [fallback] = await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
+          if (fallback?.catalog) latestCatalog = fallback.catalog;
+        }
+
+        let latest: {
+          catalog: string;
+          commit: string | null;
+          importedAt: string | null;
+          sourceLocale: string;
+          totalEntries: number;
+          translatableEntries: number;
+        } | null = null;
+
+        if (latestCatalog) {
+          const [meta] = await db`SELECT
+            data->>'sourceLocale' AS source_locale,
+            (SELECT count(*)::int FROM jsonb_object_keys(data->'entries')) AS total_entries,
+            (SELECT count(*)::int FROM jsonb_each(data->'entries') WHERE value->>'kind' <> 'local') AS translatable_entries
+            FROM catalogs WHERE project = ${project} AND digest = ${latestCatalog}`;
+          if (meta) {
+            latest = {
+              catalog: latestCatalog,
+              commit: latestCommit,
+              importedAt,
+              sourceLocale: meta.source_locale,
+              totalEntries: Number(meta.total_entries ?? 0),
+              translatableEntries: Number(meta.translatable_entries ?? 0),
+            };
+          }
+        }
+
+        const configured = await db`SELECT locale, name, parent_locale, instructions, glossary, updated_at
+          FROM project_locales WHERE project = ${project} ORDER BY name ASC, locale ASC`;
+        const draftStats = latestCatalog
+          ? await db`SELECT locale,
+              count(*) FILTER (WHERE reviewed)::int AS approved,
+              count(*) FILTER (WHERE NOT reviewed)::int AS draft
+              FROM drafts WHERE project = ${project} AND catalog = ${latestCatalog}
+              GROUP BY locale`
+          : [];
+        const releaseRows = latestCatalog
+          ? await db`SELECT locale, digest FROM releases
+              WHERE project = ${project} AND channel = ${conn.default_channel} AND catalog = ${latestCatalog}`
+          : [];
+
+        const statsByLocale = new Map<string, { approved: number; draft: number }>(
+          (draftStats as { locale: string; approved: number; draft: number }[]).map(row => [
+            row.locale,
+            { approved: Number(row.approved ?? 0), draft: Number(row.draft ?? 0) },
+          ]),
+        );
+        const releaseByLocale = new Map<string, string>(
+          (releaseRows as { locale: string; digest: string }[]).map(row => [row.locale, row.digest]),
+        );
+
+        const translatable = latest?.translatableEntries ?? 0;
+        const seen = new Set<string>();
+        const locales = (configured as {
+          locale: string;
+          name: string;
+          parent_locale: string;
+          instructions: string;
+          glossary: Record<string, string>;
+        }[]).map(row => {
+          seen.add(row.locale);
+          const stat = statsByLocale.get(row.locale) ?? { approved: 0, draft: 0 };
+          return {
+            locale: row.locale,
+            name: row.name,
+            parentLocale: row.parent_locale || "",
+            instructions: row.instructions || "",
+            glossary: row.glossary ?? {},
+            approved: stat.approved,
+            draft: stat.draft,
+            missing: Math.max(0, translatable - stat.approved - stat.draft),
+            publishedDigest: releaseByLocale.get(row.locale) ?? null,
+          };
+        });
+
+        for (const [loc, stat] of statsByLocale.entries()) {
+          if (seen.has(loc)) continue;
+          seen.add(loc);
+          locales.push({
+            locale: loc,
+            name: loc,
+            parentLocale: "",
+            instructions: "",
+            glossary: {},
+            approved: stat.approved,
+            draft: stat.draft,
+            missing: Math.max(0, translatable - stat.approved - stat.draft),
+            publishedDigest: releaseByLocale.get(loc) ?? null,
+          });
+        }
+
+        return data({ connection: conn, latest, locales });
+      }
+
+      const localeMatch = /^\/api\/projects\/([^/]+)\/locales(?:\/([^/]+))?$/.exec(path);
+      if (localeMatch) {
+        const project = decodeURIComponent(localeMatch[1]!);
+        const rawLocale = localeMatch[2] ? decodeURIComponent(localeMatch[2]) : undefined;
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+
+        if (!rawLocale && request.method === "GET") {
+          const rows = await db`SELECT locale, name, parent_locale, instructions, glossary, updated_at
+            FROM project_locales WHERE project = ${project} ORDER BY name ASC, locale ASC`;
+          return data({ locales: rows });
+        }
+
+        if (!rawLocale) return fail("Method not allowed", 405);
+        const canonicalLocale = tag(rawLocale);
+        if (!canonicalLocale) return fail("Use a valid BCP-47 locale tag (e.g. de-AT or de-AT-x-wien)");
+
+        if (request.method === "DELETE") {
+          await db`DELETE FROM project_locales WHERE project = ${project} AND locale = ${canonicalLocale}`;
+          return data({ deleted: canonicalLocale });
+        }
+
+        if (request.method === "PUT") {
+          const value = await body(request);
+          if (!record(value)) return fail("Expected language configuration");
+          const name = typeof value.name === "string" && value.name.trim() ? value.name.trim().slice(0, 120) : canonicalLocale;
+          const parentRaw = typeof value.parentLocale === "string" ? value.parentLocale.trim() : "";
+          const parentLocale = parentRaw ? (tag(parentRaw) ?? "") : "";
+          if (parentRaw && !parentLocale) return fail("Parent locale must be a valid BCP-47 tag");
+          const instructions = typeof value.instructions === "string" ? value.instructions.trim().slice(0, 4000) : "";
+          const glossary: Record<string, string> = {};
+          if (record(value.glossary)) {
+            for (const [k, v] of Object.entries(value.glossary)) {
+              if (typeof v === "string" && k.trim() && v.trim()) glossary[k.trim().slice(0, 120)] = v.trim().slice(0, 240);
+            }
+          }
+          const glossaryJson = JSON.stringify(glossary);
+          const [saved] = await db`INSERT INTO project_locales (
+              project, locale, name, parent_locale, instructions, glossary, updated_at
+            ) VALUES (
+              ${project}, ${canonicalLocale}, ${name}, ${parentLocale}, ${instructions}, ${glossaryJson}::text::jsonb, now()
+            )
+            ON CONFLICT (project, locale) DO UPDATE SET
+              name = excluded.name,
+              parent_locale = excluded.parent_locale,
+              instructions = excluded.instructions,
+              glossary = excluded.glossary,
+              updated_at = now()
+            RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
+          return data({ locale: saved });
+        }
+
+        return fail("Method not allowed", 405);
+      }
+
       const connectionMatch = /^\/api\/connections\/([^/]+)$/.exec(path);
       if (connectionMatch) {
         const project = decodeURIComponent(connectionMatch[1]!);
@@ -358,7 +536,12 @@ export function createApi(
       if (!revision) return fail("Method not allowed", 405);
       const catalog = await lookup(db, project, revision);
       if (!catalog) return notFound();
-      if (!action && request.method === "GET") return data(catalog);
+      if (!action && request.method === "GET") {
+        return Response.json(catalog, {
+          status: 200,
+          headers: { "Cache-Control": "private, max-age=31536000, immutable" },
+        });
+      }
       if (!locale || tag(locale) !== locale || locale === catalog.sourceLocale) return fail("Use a canonical target locale");
 
       if (action === "drafts" && request.method === "GET") {
@@ -418,7 +601,17 @@ export function createApi(
           if (!translate) inferenceError = "Configure CLIProxyAPI URL, inference API key and model to generate new translations";
           else {
             try {
-              Object.assign(candidates, Object.fromEntries(Object.entries(await translate(catalog.sourceLocale, locale, inputs))
+              const [localeCfg] = await db`SELECT name, parent_locale, instructions, glossary
+                FROM project_locales WHERE project = ${project} AND locale = ${locale}`;
+              const localeContext = localeCfg
+                ? {
+                    name: localeCfg.name as string,
+                    parentLocale: (localeCfg.parent_locale as string) || undefined,
+                    instructions: (localeCfg.instructions as string) || undefined,
+                    glossary: (localeCfg.glossary as Record<string, string>) || undefined,
+                  }
+                : undefined;
+              Object.assign(candidates, Object.fromEntries(Object.entries(await translate(catalog.sourceLocale, locale, inputs, localeContext))
                 .filter(([key]) => novel.includes(key))));
             } catch { inferenceError = "CLIProxyAPI could not generate this batch"; }
           }
