@@ -25,8 +25,11 @@ export type SessionUser = {
 };
 
 export type SessionRecord = {
+  id: string;
   user: SessionUser;
   accessToken?: string;
+  refreshToken?: string;
+  accessTokenExpiresAt?: number;
 };
 
 export type OAuthProviderConfig = {
@@ -61,7 +64,7 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const STATE_TTL_MS = 10 * 60 * 1000;
 const QUICKME_LOGTO_ISSUER = "https://auth.quickme.at/oidc";
 const DEFAULT_GITEA_URL = "https://gitea.quickme.at";
-const DEFAULT_SCOPES = ["openid", "profile", "email", "identities"];
+const DEFAULT_SCOPES = ["openid", "profile", "email", "identities", "offline_access"];
 
 const discoveryCache = new Map<string, { value: OidcDiscovery; expiresAt: number }>();
 
@@ -359,7 +362,7 @@ export async function handleOAuthCallback(
       headers: { Location: "/?authError=token_exchange_failed", "Cache-Control": "no-store" },
     });
   }
-  const tokenData = (await tokenRes.json()) as { access_token?: string };
+  const tokenData = (await tokenRes.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
   if (!tokenData.access_token) {
     return new Response(null, {
       status: 302,
@@ -397,7 +400,13 @@ export async function handleOAuthCallback(
 
   const sessionId = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  const stored = { ...profile, _accessToken: tokenData.access_token };
+  const accessTokenExpiresAt = Date.now() + (typeof tokenData.expires_in === "number" ? tokenData.expires_in : 3600) * 1000;
+  const stored = {
+    ...profile,
+    _accessToken: tokenData.access_token,
+    ...(tokenData.refresh_token ? { _refreshToken: tokenData.refresh_token } : {}),
+    _accessTokenExpiresAt: accessTokenExpiresAt,
+  };
   await db`INSERT INTO sessions (id, subject, provider, profile, expires_at)
     VALUES (${sessionId}, ${sub}, ${config.id}, ${JSON.stringify(stored)}::text::jsonb, ${expiresAt.toISOString()})`;
 
@@ -423,8 +432,18 @@ export async function getSessionRecord(
   if (!sessionId) return undefined;
   const [row] = await db`SELECT profile FROM sessions WHERE id = ${sessionId} AND expires_at > now()`;
   if (!row?.profile) return undefined;
-  const { _accessToken, ...user } = row.profile as SessionUser & { _accessToken?: string };
-  return { user, accessToken: typeof _accessToken === "string" ? _accessToken : undefined };
+  const { _accessToken, _refreshToken, _accessTokenExpiresAt, ...user } = row.profile as SessionUser & {
+    _accessToken?: string;
+    _refreshToken?: string;
+    _accessTokenExpiresAt?: number;
+  };
+  return {
+    id: sessionId,
+    user,
+    accessToken: typeof _accessToken === "string" ? _accessToken : undefined,
+    refreshToken: typeof _refreshToken === "string" ? _refreshToken : undefined,
+    accessTokenExpiresAt: typeof _accessTokenExpiresAt === "number" ? _accessTokenExpiresAt : undefined,
+  };
 }
 
 export async function getSessionUser(
@@ -435,18 +454,69 @@ export async function getSessionUser(
   return (await getSessionRecord(request, db, config))?.user;
 }
 
-export async function getFederatedAccessToken(
-  config: OAuthProviderConfig | undefined,
-  userAccessToken: string | undefined,
-  target: string,
+async function refreshSessionToken(
+  db: SQL | undefined,
+  config: OAuthProviderConfig,
+  session: SessionRecord,
   fetcher: typeof fetch = fetch,
 ): Promise<string | undefined> {
-  if (!config || !userAccessToken || !target) return undefined;
+  if (!session.refreshToken) return undefined;
+  const discovery = await discoverOidc(config.issuer, fetcher);
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: session.refreshToken,
+    client_id: config.clientId,
+  });
+  if (config.clientSecret) body.set("client_secret", config.clientSecret);
+  const res = await fetcher(discovery.token_endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: body.toString(),
+  });
+  if (!res.ok) return undefined;
+  const data = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
+  if (!data.access_token) return undefined;
+  session.accessToken = data.access_token;
+  if (data.refresh_token) session.refreshToken = data.refresh_token;
+  session.accessTokenExpiresAt = Date.now() + (typeof data.expires_in === "number" ? data.expires_in : 3600) * 1000;
+  if (db) {
+    const stored = {
+      ...session.user,
+      _accessToken: session.accessToken,
+      ...(session.refreshToken ? { _refreshToken: session.refreshToken } : {}),
+      _accessTokenExpiresAt: session.accessTokenExpiresAt,
+    };
+    await db`UPDATE sessions SET profile = ${JSON.stringify(stored)}::text::jsonb WHERE id = ${session.id}`;
+  }
+  return session.accessToken;
+}
+
+export async function getFederatedAccessToken(
+  config: OAuthProviderConfig | undefined,
+  session: SessionRecord | undefined,
+  target: string,
+  db?: SQL,
+  fetcher: typeof fetch = fetch,
+): Promise<string | undefined> {
+  if (!config || !session || !target) return undefined;
+  let token = session.accessToken;
+  if ((!token || (session.accessTokenExpiresAt && session.accessTokenExpiresAt < Date.now() + 60_000)) && session.refreshToken) {
+    token = (await refreshSessionToken(db, config, session, fetcher)) ?? token;
+  }
+  if (!token) return undefined;
   const apiBase = config.m2m?.apiBase ?? new URL(config.issuer).origin;
   const url = `${apiBase}/api/my-account/identities/${encodeURIComponent(target)}/access-token`;
-  const res = await fetcher(url, {
-    headers: { Authorization: `Bearer ${userAccessToken}`, Accept: "application/json" },
+  let res = await fetcher(url, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
   });
+  if (res.status === 401 && session.refreshToken) {
+    const refreshed = await refreshSessionToken(db, config, session, fetcher);
+    if (refreshed) {
+      res = await fetcher(url, {
+        headers: { Authorization: `Bearer ${refreshed}`, Accept: "application/json" },
+      });
+    }
+  }
   if (!res.ok) return undefined;
   const data = (await res.json()) as { accessToken?: string; access_token?: string };
   return asString(data.accessToken) ?? asString(data.access_token);

@@ -9,6 +9,7 @@ import {
   logoutSession,
   type GitProvider,
   type OAuthProviderConfig,
+  type SessionRecord,
   type SessionUser,
 } from "./auth";
 import { fetchRepoCatalog, listRepositories } from "./git";
@@ -101,10 +102,10 @@ export function createApi(
     );
   }
 
-  async function authorize(request: Request): Promise<{ ok: true; user?: SessionUser; accessToken?: string } | { ok: false; response: Response }> {
+  async function authorize(request: Request): Promise<{ ok: true; user?: SessionUser; session?: SessionRecord } | { ok: false; response: Response }> {
     if (hasAdminToken(request)) return { ok: true };
     const session = await getSessionRecord(request, db, auth);
-    if (session) return { ok: true, user: session.user, accessToken: session.accessToken };
+    if (session) return { ok: true, user: session.user, session };
     if (!adminToken && !auth) return { ok: false, response: fail("Admin API is disabled", 503) };
     return { ok: false, response: fail("Authentication required", 401) };
   }
@@ -163,8 +164,8 @@ export function createApi(
         const headerToken = request.headers.get("X-Git-Token")?.trim() || undefined;
         let token = headerToken;
         let tokenSource: "header" | "vault" | "public" = headerToken ? "header" : "public";
-        if (!token && access.accessToken && linked?.target) {
-          const vaultToken = await getFederatedAccessToken(auth, access.accessToken, linked.target);
+        if (!token && access.session && linked?.target) {
+          const vaultToken = await getFederatedAccessToken(auth, access.session, linked.target, db);
           if (vaultToken) {
             token = vaultToken;
             tokenSource = "vault";
@@ -203,8 +204,8 @@ export function createApi(
         const provider = conn.provider as GitProvider;
         const linked = access.user?.linkedAccounts?.[provider];
         let token = request.headers.get("X-Git-Token")?.trim() || undefined;
-        if (!token && access.accessToken && linked?.target) {
-          token = await getFederatedAccessToken(auth, access.accessToken, linked.target);
+        if (!token && access.session && linked?.target) {
+          token = await getFederatedAccessToken(auth, access.session, linked.target, db);
         }
         try {
           const { catalog: fetched, commit, path: foundPath } = await fetchRepoCatalog({
