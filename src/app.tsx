@@ -230,10 +230,13 @@ export function App() {
 
   function openProject(conn: ProjectConnection) {
     void work(async () => {
-      const catalogDigest = conn.project === selfProject ? buildCatalog : "";
-      if (!catalogDigest) {
-        setNotice([["connectionSaved", { project: conn.project, repo: `${conn.owner}/${conn.repo}` }]]);
-        return;
+      let catalogDigest = "";
+      try {
+        const latest = await request<{ catalog: string }>(`/api/projects/${encodeURIComponent(conn.project)}/latest`, "");
+        catalogDigest = latest.catalog;
+      } catch {
+        const synced = await request<{ catalog: string }>(`/api/connections/${encodeURIComponent(conn.project)}/sync`, "", "POST");
+        catalogDigest = synced.catalog;
       }
       const ws: Workspace = {
         project: conn.project,

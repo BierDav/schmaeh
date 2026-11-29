@@ -11,7 +11,7 @@ import {
   type OAuthProviderConfig,
   type SessionUser,
 } from "./auth";
-import { listRepositories } from "./git";
+import { fetchRepoCatalog, listRepositories } from "./git";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { timingSafeEqual } from "node:crypto";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release } from "../packages/client/src/protocol";
@@ -187,6 +187,63 @@ export function createApi(
           default_channel, default_locale, linked_user_id, linked_username, updated_at
           FROM project_connections ORDER BY updated_at DESC, project ASC`;
         return data({ connections: rows });
+      }
+
+      const syncMatch = /^\/api\/connections\/([^/]+)\/sync$/.exec(path);
+      if (syncMatch) {
+        if (request.method !== "POST") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(syncMatch[1]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path
+          FROM project_connections WHERE project = ${project}`;
+        if (!conn) return fail("Project connection not found", 404);
+        const provider = conn.provider as GitProvider;
+        const linked = access.user?.linkedAccounts?.[provider];
+        let token = request.headers.get("X-Git-Token")?.trim() || undefined;
+        if (!token && access.accessToken && linked?.target) {
+          token = await getFederatedAccessToken(auth, access.accessToken, linked.target);
+        }
+        try {
+          const { catalog: fetched, commit, path: foundPath } = await fetchRepoCatalog({
+            provider,
+            host: conn.host,
+            owner: conn.owner,
+            repo: conn.repo,
+            branch: conn.branch,
+            catalogPath: conn.catalog_path || undefined,
+            token,
+          });
+          const valid = readCatalog(fetched);
+          if (!valid) return fail("Repository catalog file is not a valid catalog", 422);
+          const serialized = canonical(valid);
+          const id = sha(serialized);
+          await db.begin(async tx => {
+            await tx`INSERT INTO catalogs (project, digest, data) VALUES (${project}, ${id}, ${serialized}::text::jsonb)
+              ON CONFLICT DO NOTHING`;
+            await tx`INSERT INTO catalog_commits (project, catalog, git_commit) VALUES (${project}, ${id}, ${commit})
+              ON CONFLICT DO NOTHING`;
+          });
+          return data({ catalog: id, entries: Object.keys(valid.entries).length, commit, path: foundPath });
+        } catch (err) {
+          return fail(err instanceof Error ? err.message : "Could not sync catalog from repository", 502);
+        }
+      }
+
+      const latestMatch = /^\/api\/projects\/([^/]+)\/latest$/.exec(path);
+      if (latestMatch) {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(latestMatch[1]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const [row] = await db`SELECT catalog FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
+        if (row?.catalog) return data({ catalog: row.catalog });
+        const [fallback] = await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
+        return fallback?.catalog ? data({ catalog: fallback.catalog }) : notFound();
       }
 
       const connectionMatch = /^\/api\/connections\/([^/]+)$/.exec(path);
