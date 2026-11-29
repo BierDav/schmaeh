@@ -2,24 +2,83 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from "so
 import type { Catalog, Entry } from "../packages/client/src/protocol";
 import { compatible, placeholders, wellFormed } from "../packages/client/src/protocol";
 import mark from "./assets/mark.svg";
-import { buildCatalog, initLocale, languages, locale, setLocale, t, tx, type Message } from "./i18n";
-import { project as selfProject } from "./i18n/catalog";
+import { initLocale, languages, locale, setLocale, t, tx, type Message } from "./i18n";
 import { ConnectionWizard, type AuthConfig, type ProjectConnection } from "./wizard";
 
 type Draft = { key: string; value: string; reviewed: boolean };
-type Workspace = { project: string; channel: string; catalog: string; locale: string; token: string };
-type ImportResult = { catalog: string; entries: number };
 type Item = { key: string } & Exclude<Entry, { kind: "local" }>;
 type State = "missing" | "draft" | "approved";
 type Filter = State | "all";
+type Tab = "overview" | "translations" | "settings";
+
+type ProjectLocaleStatus = {
+  locale: string;
+  name: string;
+  parentLocale: string;
+  instructions: string;
+  glossary: Record<string, string>;
+  approved: number;
+  draft: number;
+  missing: number;
+  publishedDigest: string | null;
+};
+
+type ProjectOverview = {
+  connection: ProjectConnection;
+  latest: {
+    catalog: string;
+    commit: string | null;
+    importedAt: string | null;
+    sourceLocale: string;
+    totalEntries: number;
+    translatableEntries: number;
+  } | null;
+  locales: ProjectLocaleStatus[];
+};
+
+type LocalePreset = {
+  locale: string;
+  name: string;
+  parentLocale: string;
+  instructions: string;
+  glossary?: Record<string, string>;
+};
+
+const LOCALE_PRESETS: LocalePreset[] = [
+  {
+    locale: "de-AT",
+    name: "Österreichisches Deutsch",
+    parentLocale: "de",
+    instructions: "Use standard Austrian German vocabulary (e.g. Jänner, E-Mail, Sackerl where natural) with clear, modern UI copy.",
+  },
+  {
+    locale: "de-AT-x-mundart",
+    name: "Österreichische Mundart",
+    parentLocale: "de-AT",
+    instructions: "Authentic Austrian dialect (Mundart). Warm, friendly, informal 'du', natural spoken Austrian phrasing while keeping UI buttons short and immediately understandable.",
+  },
+  {
+    locale: "de-AT-x-wien",
+    name: "Wienerisch / Schmäh",
+    parentLocale: "de-AT",
+    instructions: "Viennese German with subtle Wiener Schmäh. Informal 'du', charming and concise UI copy (e.g. 'Passt', 'Leiwand', 'Ned gefunden') without sacrificing clarity.",
+  },
+  { locale: "de", name: "Deutsch", parentLocale: "", instructions: "" },
+  { locale: "fr", name: "Français", parentLocale: "", instructions: "" },
+  { locale: "es", name: "Español", parentLocale: "", instructions: "" },
+  { locale: "it", name: "Italiano", parentLocale: "", instructions: "" },
+];
+
 const pageSize = 20;
 const writes = { ownedWrite: true };
 const placeholderPattern = /(\{\{\s*\w+\s*\}\})/g;
 const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
+const LAST_PROJECT_KEY = "schmaeh.lastProject";
 
-async function request<T>(url: string, token: string, method = "GET", data?: unknown): Promise<T> {
+const catalogCache = new Map<string, Catalog>();
+
+async function request<T>(url: string, method = "GET", data?: unknown): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(url, {
     method,
     credentials: "same-origin",
@@ -31,15 +90,34 @@ async function request<T>(url: string, token: string, method = "GET", data?: unk
   return result;
 }
 
-function base({ project, catalog }: Workspace) {
-  return `/api/projects/${encodeURIComponent(project)}/catalogs/${encodeURIComponent(catalog)}`;
+function catalogUrl(project: string, catalogDigest: string) {
+  return `/api/projects/${encodeURIComponent(project)}/catalogs/${encodeURIComponent(catalogDigest)}`;
 }
 
 function stateOf(draft: Draft | undefined): State {
   return draft?.reviewed ? "approved" : draft ? "draft" : "missing";
 }
 
-/** Mirrors the server's placeholder rules so a reviewer sees a rejection before saving. */
+function isDialect(tag: string): boolean {
+  return tag.includes("-x-");
+}
+
+function parseGlossary(input: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of input.split(/\r?\n/)) {
+    const idx = line.indexOf("=");
+    if (idx <= 0) continue;
+    const k = line.slice(0, idx).trim();
+    const v = line.slice(idx + 1).trim();
+    if (k && v) out[k] = v;
+  }
+  return out;
+}
+
+function formatGlossary(glossary: Record<string, string>): string {
+  return Object.entries(glossary).map(([k, v]) => `${k} = ${v}`).join("\n");
+}
+
 function problemWith(item: Item, value: string): string {
   if (!value) return "";
   if (!wellFormed(value)) return t("brokenCharacter");
@@ -145,27 +223,251 @@ function Row(props: {
 export function App() {
   const [auth, setAuth] = createSignal<AuthConfig>({ enabled: false, giteaUrl: "https://gitea.quickme.at", user: null }, writes);
   const [connections, setConnections] = createSignal<ProjectConnection[]>([], writes);
+  const [selectedProject, setSelectedProject] = createSignal<string>("", writes);
+  const [overview, setOverview] = createSignal<ProjectOverview | undefined>(undefined, writes);
+  const [tab, setTab] = createSignal<Tab>("overview", writes);
+  const [activeLocale, setActiveLocale] = createSignal<string>("", writes);
   const [wizardOpen, setWizardOpen] = createSignal(false, writes);
-  const [workspace, setWorkspace] = createSignal<Workspace | undefined>(undefined, writes);
+
   const [catalog, setCatalog] = createSignal<Catalog | undefined>(undefined, writes);
+  const [catalogLoading, setCatalogLoading] = createSignal(false, writes);
   const [drafts, setDrafts] = createSignal<Record<string, Draft>>({}, writes);
   const [search, setSearch] = createSignal("", writes);
   const [filter, setFilter] = createSignal<Filter>("all", writes);
   const [page, setPage] = createSignal(0, writes);
   const [busy, setBusy] = createSignal(false, writes);
+  const [syncing, setSyncing] = createSignal(false, writes);
   const [notice, setNotice] = createSignal<Message[]>([], writes);
   const [error, setError] = createSignal("", writes);
+
+  // Add/edit language form state
+  const [langFormOpen, setLangFormOpen] = createSignal(false, writes);
+  const [langTag, setLangTag] = createSignal("", writes);
+  const [langName, setLangName] = createSignal("", writes);
+  const [langParent, setLangParent] = createSignal("", writes);
+  const [langInstructions, setLangInstructions] = createSignal("", writes);
+  const [langGlossary, setLangGlossary] = createSignal("", writes);
+
+  // Settings form state
+  const [editBranch, setEditBranch] = createSignal("", writes);
+  const [editChannel, setEditChannel] = createSignal("", writes);
+  const [editCatalogPath, setEditCatalogPath] = createSignal("", writes);
+
   let running = false;
   let searchField: HTMLInputElement | undefined;
   let profileMenu: HTMLDetailsElement | undefined;
+  let projectMenu: HTMLDetailsElement | undefined;
 
-  async function loadConnections(token = "") {
+  async function work(task: () => Promise<void>): Promise<boolean> {
+    if (running) return false;
+    running = true;
+    setBusy(true);
+    setError("");
+    setNotice([]);
+    try { await task(); return true; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t("unexpectedError")); return false; }
+    finally { running = false; setBusy(false); }
+  }
+
+  async function loadOverview(project: string) {
+    setError("");
     try {
-      const result = await request<{ connections: ProjectConnection[] }>("/api/connections", token);
-      setConnections(result.connections ?? []);
+      const data = await request<ProjectOverview>(`/api/projects/${encodeURIComponent(project)}/overview`);
+      setOverview(data);
+      setEditBranch(data.connection.branch);
+      setEditChannel(data.connection.default_channel);
+      setEditCatalogPath(data.connection.catalog_path || "");
+      const current = activeLocale();
+      if (!current || !data.locales.some(l => l.locale === current)) {
+        setActiveLocale(data.locales[0]?.locale ?? "");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("unexpectedError"));
+    }
+  }
+
+  async function selectProject(project: string, nextTab: Tab = "overview") {
+    if (projectMenu) projectMenu.open = false;
+    setWizardOpen(false);
+    setSelectedProject(project);
+    setTab(nextTab);
+    setNotice([]);
+    setError("");
+    setLangFormOpen(false);
+    setCatalog(undefined);
+    setDrafts({});
+    try { localStorage.setItem(LAST_PROJECT_KEY, project); } catch {}
+    await loadOverview(project);
+  }
+
+  async function loadConnections(autoSelect = false) {
+    try {
+      const result = await request<{ connections: ProjectConnection[] }>("/api/connections");
+      const list = result.connections ?? [];
+      setConnections(list);
+      if (autoSelect && list.length > 0 && !selectedProject()) {
+        let preferred = "";
+        try { preferred = localStorage.getItem(LAST_PROJECT_KEY) ?? ""; } catch {}
+        const match = list.find(c => c.project === preferred) ?? list[0]!;
+        await selectProject(match.project, "overview");
+      }
     } catch {
       // Unauthenticated or DB unavailable; ignore silently until signed in.
     }
+  }
+
+  async function loadCatalogAndDrafts(project: string, catalogDigest: string, targetLocale: string) {
+    if (!project || !catalogDigest || !targetLocale) return;
+    const cacheKey = `${project}:${catalogDigest}`;
+    const cached = catalogCache.get(cacheKey);
+    if (cached) {
+      setCatalog(cached);
+    } else {
+      setCatalogLoading(true);
+      try {
+        const fetched = await request<Catalog>(catalogUrl(project, catalogDigest));
+        catalogCache.set(cacheKey, fetched);
+        setCatalog(fetched);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : t("unexpectedError"));
+        setCatalogLoading(false);
+        return;
+      }
+      setCatalogLoading(false);
+    }
+    try {
+      const result = await request<{ drafts: Draft[] }>(
+        `${catalogUrl(project, catalogDigest)}/drafts/${encodeURIComponent(targetLocale)}`,
+      );
+      setDrafts(Object.fromEntries(result.drafts.map(d => [d.key, d])));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("unexpectedError"));
+    }
+  }
+
+  function openTranslations(targetLocale?: string) {
+    const ov = overview();
+    if (!ov) return;
+    const loc = targetLocale || activeLocale() || ov.locales[0]?.locale || "";
+    setActiveLocale(loc);
+    setTab("translations");
+    setSearch("");
+    setFilter("all");
+    setPage(0);
+    if (ov.latest?.catalog && loc) {
+      void loadCatalogAndDrafts(ov.connection.project, ov.latest.catalog, loc);
+    }
+  }
+
+  async function syncFromGit() {
+    const project = selectedProject();
+    if (!project || syncing()) return;
+    setSyncing(true);
+    setError("");
+    setNotice([]);
+    try {
+      const res = await request<{ catalog: string; entries: number; path: string }>(
+        `/api/connections/${encodeURIComponent(project)}/sync`,
+        "POST",
+      );
+      setNotice([["syncedCatalog", { entries: res.entries, path: res.path }]]);
+      await loadOverview(project);
+      if (tab() === "translations" && activeLocale()) {
+        void loadCatalogAndDrafts(project, res.catalog, activeLocale());
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("unexpectedError"));
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  function applyPreset(preset: LocalePreset) {
+    setLangTag(preset.locale);
+    setLangName(preset.name);
+    setLangParent(preset.parentLocale);
+    setLangInstructions(preset.instructions);
+    setLangGlossary(preset.glossary ? formatGlossary(preset.glossary) : "");
+  }
+
+  function startEditLocale(loc: ProjectLocaleStatus) {
+    setLangTag(loc.locale);
+    setLangName(loc.name);
+    setLangParent(loc.parentLocale);
+    setLangInstructions(loc.instructions);
+    setLangGlossary(formatGlossary(loc.glossary));
+    setLangFormOpen(true);
+  }
+
+  function saveLanguage(event: SubmitEvent) {
+    event.preventDefault();
+    const project = selectedProject();
+    const tagValue = langTag().trim();
+    if (!project || !tagValue) return;
+    void work(async () => {
+      const saved = await request<{ locale: { locale: string; name: string } }>(
+        `/api/projects/${encodeURIComponent(project)}/locales/${encodeURIComponent(tagValue)}`,
+        "PUT",
+        {
+          name: langName().trim() || tagValue,
+          parentLocale: langParent().trim(),
+          instructions: langInstructions().trim(),
+          glossary: parseGlossary(langGlossary()),
+        },
+      );
+      setLangFormOpen(false);
+      setLangTag("");
+      setLangName("");
+      setLangParent("");
+      setLangInstructions("");
+      setLangGlossary("");
+      await loadOverview(project);
+      setNotice([["languageSaved", { name: saved.locale.name, locale: saved.locale.locale }]]);
+    });
+  }
+
+  function removeLanguage(targetLocale: string) {
+    const project = selectedProject();
+    if (!project) return;
+    void work(async () => {
+      await request(`/api/projects/${encodeURIComponent(project)}/locales/${encodeURIComponent(targetLocale)}`, "DELETE");
+      await loadOverview(project);
+      setNotice([["languageRemoved", { locale: targetLocale }]]);
+    });
+  }
+
+  function saveSettings(event: SubmitEvent) {
+    event.preventDefault();
+    const conn = overview()?.connection;
+    if (!conn) return;
+    void work(async () => {
+      await request(`/api/connections/${encodeURIComponent(conn.project)}`, "PUT", {
+        provider: conn.provider,
+        host: conn.host,
+        owner: conn.owner,
+        repo: conn.repo,
+        branch: editBranch().trim() || "main",
+        catalogPath: editCatalogPath().trim(),
+        defaultChannel: editChannel().trim() || "stable",
+      });
+      await loadOverview(conn.project);
+      await loadConnections(false);
+      setNotice([["settingsSaved"]]);
+    });
+  }
+
+  function disconnectProject() {
+    const project = selectedProject();
+    if (!project) return;
+    void work(async () => {
+      await request(`/api/connections/${encodeURIComponent(project)}`, "DELETE");
+      setSelectedProject("");
+      setOverview(undefined);
+      setCatalog(undefined);
+      setDrafts({});
+      try { localStorage.removeItem(LAST_PROJECT_KEY); } catch {}
+      await loadConnections(true);
+    });
   }
 
   onSettled(() => {
@@ -184,18 +486,18 @@ export function App() {
       .then((cfg: AuthConfig | undefined) => {
         if (!cfg) return;
         setAuth(cfg);
-        if (cfg.user) void loadConnections();
+        if (cfg.user || !cfg.enabled) void loadConnections(true);
       })
       .catch(() => {});
-    const closeMenu = (event: MouseEvent) => {
-      if (profileMenu?.open && !profileMenu.contains(event.target as Node)) {
-        profileMenu.open = false;
-      }
+    const closeMenus = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (profileMenu?.open && !profileMenu.contains(target)) profileMenu.open = false;
+      if (projectMenu?.open && !projectMenu.contains(target)) projectMenu.open = false;
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && profileMenu?.open) {
-        profileMenu.open = false;
-        return;
+      if (event.key === "Escape") {
+        if (profileMenu?.open) { profileMenu.open = false; return; }
+        if (projectMenu?.open) { projectMenu.open = false; return; }
       }
       const target = event.target as HTMLElement | null;
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || !searchField) return;
@@ -203,62 +505,17 @@ export function App() {
       event.preventDefault();
       searchField.focus();
     };
-    document.addEventListener("click", closeMenu);
+    document.addEventListener("click", closeMenus);
     document.addEventListener("keydown", onKey);
     return () => {
       controller.abort();
-      document.removeEventListener("click", closeMenu);
+      document.removeEventListener("click", closeMenus);
       document.removeEventListener("keydown", onKey);
     };
   });
 
-  async function work(task: () => Promise<void>): Promise<boolean> {
-    if (running) return false;
-    running = true;
-    setBusy(true);
-    setError("");
-    setNotice([]);
-    try { await task(); return true; }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t("unexpectedError")); return false; }
-    finally { running = false; setBusy(false); }
-  }
-
-  async function refresh(ws: Workspace) {
-    const result = await request<{ drafts: Draft[] }>(`${base(ws)}/drafts/${encodeURIComponent(ws.locale)}`, ws.token);
-    setDrafts(Object.fromEntries(result.drafts.map(draft => [draft.key, draft])));
-  }
-
-  function openProject(conn: ProjectConnection) {
-    void work(async () => {
-      let catalogDigest = "";
-      try {
-        const latest = await request<{ catalog: string }>(`/api/projects/${encodeURIComponent(conn.project)}/latest`, "");
-        catalogDigest = latest.catalog;
-      } catch {
-        const synced = await request<{ catalog: string }>(`/api/connections/${encodeURIComponent(conn.project)}/sync`, "", "POST");
-        catalogDigest = synced.catalog;
-      }
-      const ws: Workspace = {
-        project: conn.project,
-        channel: conn.default_channel,
-        catalog: catalogDigest,
-        locale: conn.default_locale,
-        token: "",
-      };
-      const source = await request<Catalog>(base(ws), ws.token);
-      await refresh(ws);
-      setWorkspace(ws);
-      setCatalog(source);
-      setSearch("");
-      setFilter("all");
-      setPage(0);
-      setNotice([["workspaceOpened", { project: ws.project, locale: ws.locale }]]);
-    });
-  }
-
   const items = createMemo(() => Object.entries(catalog()?.entries ?? {}).flatMap(([key, entry]): Item[] =>
     entry.kind === "local" ? [] : [{ key, ...entry }]));
-  const unbound = () => Object.keys(catalog()?.entries ?? {}).length - items().length;
   const counts = createMemo(() => {
     const result: Record<State, number> = { missing: 0, draft: 0, approved: 0 };
     for (const item of items()) result[stateOf(drafts()[item.key])]++;
@@ -274,9 +531,9 @@ export function App() {
   const pages = () => Math.max(1, Math.ceil(filtered().length / pageSize));
   createEffect(pages, total => { setPage(current => Math.min(current, total - 1)); });
   const visible = createMemo(() => filtered().slice(page() * pageSize, (page() + 1) * pageSize));
-  const reviewedCount = createMemo(() => Object.values(drafts()).filter(draft => draft.reviewed).length);
+  const reviewedCount = createMemo(() => Object.values(drafts()).filter(d => d.reviewed).length);
   const draftCandidates = () => visible().filter(entry => !Object.hasOwn(drafts(), entry.key)).map(entry => entry.key);
-  const share = (n: number) => `${items().length ? (n / items().length) * 100 : 0}%`;
+  const pct = (n: number, total: number) => `${total ? (n / total) * 100 : 0}%`;
 
   function focusRow(key: string | undefined, fallbackIndex: number) {
     requestAnimationFrame(() => {
@@ -287,28 +544,41 @@ export function App() {
   }
 
   function save(key: string, value: string, reviewed: boolean, advance: boolean) {
-    const ws = workspace();
-    if (!ws) return Promise.resolve(false);
+    const ov = overview();
+    const loc = activeLocale();
+    if (!ov?.latest?.catalog || !loc) return Promise.resolve(false);
+    const project = ov.connection.project;
+    const digest = ov.latest.catalog;
     const keys = visible().map(item => item.key);
     const index = keys.indexOf(key);
     return work(async () => {
-      await request(`${base(ws)}/drafts/${encodeURIComponent(ws.locale)}`, ws.token, "PUT",
-        { messages: { [key]: value }, reviewed });
-      await refresh(ws);
+      await request(`${catalogUrl(project, digest)}/drafts/${encodeURIComponent(loc)}`, "PUT", {
+        messages: { [key]: value },
+        reviewed,
+      });
+      setDrafts(current => ({ ...current, [key]: { key, value, reviewed } }));
       setNotice([[reviewed ? "approvedKey" : "savedKey", { key }]]);
       if (advance) focusRow(keys[index + 1], filter() === "all" ? index + 1 : index);
+      void loadOverview(project);
     });
   }
 
   function generate() {
-    const ws = workspace();
-    if (!ws) return;
+    const ov = overview();
+    const loc = activeLocale();
+    if (!ov?.latest?.catalog || !loc) return;
     const keys = draftCandidates();
     if (!keys.length) return;
+    const project = ov.connection.project;
+    const digest = ov.latest.catalog;
     void work(async () => {
       const result = await request<{ saved: string[]; rejected: string[]; reused: number; error?: string }>(
-        `${base(ws)}/generate/${encodeURIComponent(ws.locale)}`, ws.token, "POST", { keys });
-      await refresh(ws);
+        `${catalogUrl(project, digest)}/generate/${encodeURIComponent(loc)}`,
+        "POST",
+        { keys },
+      );
+      await loadCatalogAndDrafts(project, digest, loc);
+      void loadOverview(project);
       const messages: Message[] = [["generated", { saved: result.saved.length, reused: result.reused }]];
       if (result.rejected.length) messages.push(["generateRejected", { count: result.rejected.length }]);
       setNotice(messages);
@@ -317,12 +587,20 @@ export function App() {
   }
 
   function publish() {
-    const ws = workspace();
-    if (!ws) return;
+    const ov = overview();
+    const loc = activeLocale();
+    if (!ov?.latest?.catalog || !loc) return;
+    const project = ov.connection.project;
+    const digest = ov.latest.catalog;
+    const channel = ov.connection.default_channel;
     void work(async () => {
-      const result = await request<{ published: number }>(`${base(ws)}/publish/${encodeURIComponent(ws.locale)}`, ws.token,
-        "POST", { channel: ws.channel });
-      setNotice([["published", { count: result.published, channel: ws.channel }]]);
+      const result = await request<{ published: number }>(
+        `${catalogUrl(project, digest)}/publish/${encodeURIComponent(loc)}`,
+        "POST",
+        { channel },
+      );
+      setNotice([["published", { count: result.published, channel }]]);
+      void loadOverview(project);
     });
   }
 
@@ -335,17 +613,97 @@ export function App() {
     await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
     setAuth(current => ({ ...current, user: null }));
     setConnections([]);
+    setSelectedProject("");
+    setOverview(undefined);
+    setCatalog(undefined);
+    setDrafts({});
     setWizardOpen(false);
-    setWorkspace(undefined);
   }
 
   return (
     <div class="app">
       <header class="chrome">
-        <a class="brand" href="/">
-          <img src={mark} alt="" width="28" height="28" />
-          <span>Schmäh</span>
-        </a>
+        <div class="chrome-left">
+          <a class="brand" href="/" onClick={e => { e.preventDefault(); setWizardOpen(false); if (selectedProject()) setTab("overview"); }}>
+            <img src={mark} alt="" width="26" height="26" />
+            <span>Schmäh</span>
+          </a>
+
+          <Show when={auth().user || !auth().enabled}>
+            <span class="chrome-sep" aria-hidden="true">/</span>
+            <details class="project-switcher" ref={el => { projectMenu = el; }}>
+              <summary class="project-trigger">
+                <span class="project-trigger-name">{selectedProject() || t("selectProject")}</span>
+                <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </summary>
+              <div class="project-popover">
+                <Show when={connections().length > 0}>
+                  <div class="project-list" role="listbox" aria-label={t("projectsTitle")}>
+                    <For each={connections()}>{conn => (
+                      <button
+                        type="button"
+                        class="project-option"
+                        data-active={selectedProject() === conn.project ? "" : undefined}
+                        onClick={() => void selectProject(conn.project, tab())}
+                      >
+                        <div>
+                          <strong>{conn.project}</strong>
+                          <span class="hint">{conn.owner}/{conn.repo}</span>
+                        </div>
+                        <Show when={selectedProject() === conn.project}>
+                          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                            <path d="M3.5 8.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                          </svg>
+                        </Show>
+                      </button>
+                    )}</For>
+                  </div>
+                </Show>
+                <div class="project-popover-footer">
+                  <button
+                    type="button"
+                    class="quiet project-add-btn"
+                    onClick={() => { if (projectMenu) projectMenu.open = false; setWizardOpen(true); }}
+                  >
+                    + {t("connectRepository")}
+                  </button>
+                </div>
+              </div>
+            </details>
+
+            <Show when={selectedProject() && !wizardOpen()}>
+              <nav class="header-tabs" aria-label={t("workspace")}>
+                <button
+                  type="button"
+                  class="header-tab"
+                  data-active={tab() === "overview" ? "" : undefined}
+                  onClick={() => setTab("overview")}
+                >
+                  {t("tabOverview")}
+                </button>
+                <button
+                  type="button"
+                  class="header-tab"
+                  data-active={tab() === "translations" ? "" : undefined}
+                  onClick={() => openTranslations()}
+                >
+                  {t("tabTranslations")}
+                </button>
+                <button
+                  type="button"
+                  class="header-tab"
+                  data-active={tab() === "settings" ? "" : undefined}
+                  onClick={() => setTab("settings")}
+                >
+                  {t("tabSettings")}
+                </button>
+              </nav>
+            </Show>
+          </Show>
+        </div>
+
         <div class="chrome-tools">
           <details class="profile-menu" ref={el => { profileMenu = el; }}>
             <summary class="profile-trigger" aria-label={auth().user ? (auth().user?.name || auth().user?.username || "Profile") : t("language")}>
@@ -417,185 +775,429 @@ export function App() {
         </div>
       </header>
 
-      <div class="shell" data-open={workspace() ? "" : undefined}>
-        <Show when={workspace()}>{ws =>
-          <aside class="rail" aria-label={t("workspace")}>
-            <section class="context">
-              <h1>{ws().project}</h1>
-              <p class="direction">
-                <span lang={catalog()?.sourceLocale}>{catalog()?.sourceLocale}</span>
-                <span class="arrow" aria-hidden="true">→</span><span class="visually-hidden">{t("to")}</span>
-                <span lang={ws().locale}>{ws().locale}</span>
-              </p>
-              <dl>
-                <div><dt>{t("channel")}</dt><dd>{ws().channel}</dd></div>
-                <div><dt>{t("catalog")}</dt><dd><code title={ws().catalog}>{ws().catalog.slice(0, 12)}</code></dd></div>
-              </dl>
-            </section>
+      <main class="workspace-main" aria-busy={busy() || syncing() ? "true" : undefined}>
+        <Show when={notice().length || error()}>
+          <div class="top-feedback" aria-live="polite">
+            <Show when={notice().length}><p class="notice">{notice().map(m => t(...m)).join(" ")}</p></Show>
+            <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
+          </div>
+        </Show>
 
-            <section class="progress" aria-label={t("reviewProgress")}>
-              <div class="meter" role="img"
-                aria-label={t("progressSummary", { ...counts(), total: items().length })}>
-                <span class="seg approved" style={{ width: share(counts().approved) }} />
-                <span class="seg draft" style={{ width: share(counts().draft) }} />
-              </div>
-              <p>{tx("approvedOf", { approved: <strong>{counts().approved}</strong>, total: String(items().length) })}</p>
-              <Show when={unbound()}><p class="hint">{t("unboundFunctions", { count: unbound() })}</p></Show>
-            </section>
-
-            <section class="publish">
-              <button type="button" class="publish-button" onClick={publish} disabled={busy() || !reviewedCount()}>
-                {t("publishButton", { count: reviewedCount(), channel: ws().channel })}
-              </button>
-              <p class="hint">{t("publishHint")}</p>
-            </section>
-
-            <button type="button" class="quiet" onClick={() => setWorkspace(undefined)}>{t("projectsTitle")}</button>
-
-            <div class="feedback" aria-live="polite">
-              <Show when={busy()}><p class="working">{t("working")}</p></Show>
-              <Show when={notice().length}><p class="notice">{notice().map(message => t(...message)).join(" ")}</p></Show>
-              <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-            </div>
-          </aside>
-        }</Show>
-
-        <main class="stage" aria-busy={busy() ? "true" : undefined}>
-          <Show when={wizardOpen()} fallback={
-          <Show when={workspace()} fallback={
-            <section class="projects-page">
-              <div class="projects-head">
-                <div>
-                  <h1>{t("projectsTitle")}</h1>
-                  <p class="lede">{t("welcome")}</p>
-                </div>
-                <Show when={auth().user}>
-                  <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
-                </Show>
-              </div>
-
-              <div class="feedback" aria-live="polite">
-                <Show when={busy()}><p class="working">{t("working")}</p></Show>
-                <Show when={notice().length}><p class="notice">{notice().map(message => t(...message)).join(" ")}</p></Show>
-                <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-              </div>
-
-              <Show
-                when={auth().user || !auth().enabled}
-                fallback={
-                  <div class="projects-empty-card">
-                    <img src={mark} alt="" width="48" height="48" />
-                    <p class="lede">{t("projectsSignInHint")}</p>
-                    <a class="auth-link" href="/api/auth/login">
-                      {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
-                    </a>
-                  </div>
-                }
-              >
-                <Show
-                  when={connections().length > 0}
-                  fallback={
-                    <div class="projects-empty-card">
-                      <img src={mark} alt="" width="48" height="48" />
-                      <p class="lede">{t("projectsEmpty")}</p>
-                      <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
-                    </div>
-                  }
-                >
-                  <ul class="projects-grid">
-                    <For each={connections()}>{conn => (
-                      <li>
-                        <button type="button" class="project-card" onClick={() => openProject(conn)}>
-                          <div class="project-card-top">
-                            <strong>{conn.project}</strong>
-                            <span class="badge">{conn.provider === "gitea" ? "Gitea" : "GitHub"}</span>
-                          </div>
-                          <code class="project-repo">{conn.owner}/{conn.repo}</code>
-                          <div class="project-card-meta">
-                            <span>{conn.branch}</span>
-                            <span>·</span>
-                            <span>{conn.default_locale}</span>
-                            <span>·</span>
-                            <span>{conn.default_channel}</span>
-                          </div>
-                        </button>
-                      </li>
-                    )}</For>
-                  </ul>
-                </Show>
-              </Show>
-            </section>
-          }>
-            <div class="toolbar">
-              <label class="search">
-                <span class="visually-hidden">{t("search")}</span>
-                <input ref={el => { searchField = el; }} type="search" placeholder={t("search")} value={search()}
-                  onInput={event => { setSearch(event.currentTarget.value); setPage(0); }}
-                  onKeyDown={event => { if (event.key === "Escape" && search()) { event.preventDefault(); setSearch(""); setPage(0); } }} />
-                <kbd aria-hidden="true">/</kbd>
-              </label>
-              <button type="button" class="quiet" onClick={generate} disabled={busy() || !draftCandidates().length}>
-                {draftCandidates().length ? t("generate", { count: draftCandidates().length }) : t("nothingMissing")}
-              </button>
-            </div>
-
-            <fieldset class="filters">
-              <legend class="visually-hidden">{t("showMessages")}</legend>
-              <For each={["all", "missing", "draft", "approved"] as const}>{option =>
-                <label data-option={option}>
-                  <input type="radio" name="status" value={option} checked={filter() === option} onChange={() => choose(option)} />
-                  <span>{t(option)}</span>
-                  <span class="count">{option === "all" ? items().length : counts()[option]}</span>
-                </label>
-              }</For>
-            </fieldset>
-
-            <div class="columns" aria-hidden="true">
-              <span>{t("sourceColumn", { locale: catalog()?.sourceLocale ?? "" })}</span>
-              <span>{t("translationColumn", { locale: workspace()?.locale ?? "" })}</span>
-            </div>
-
-            <ul class="rows" aria-label={t("messages")}>
-              <For each={visible()} fallback={
-                <li class="empty">
-                  <Show when={search() || filter() !== "all"} fallback={<p>{t("noTranslatableMessages")}</p>}>
-                    <p>{t("noMatches")}</p>
-                    <button type="button" class="quiet" onClick={() => { setSearch(""); choose("all"); }}>{t("showAll")}</button>
-                  </Show>
-                </li>
-              }>{item =>
-                <Row item={item} draft={drafts()[item.key]} locale={workspace()?.locale ?? ""}
-                  sourceLocale={catalog()?.sourceLocale ?? ""} busy={busy()} onSave={save} />
-              }</For>
-            </ul>
-
-            <nav class="pager" aria-label={t("pages")}>
-              <p>{filtered().length
-                ? t("range", { start: page() * pageSize + 1, end: Math.min((page() + 1) * pageSize, filtered().length), total: filtered().length })
-                : t("noMessages")}</p>
-              <button type="button" class="quiet" disabled={!page()} onClick={() => { setPage(page() - 1); scrollTo({ top: 0 }); }}>{t("previous")}</button>
-              <span class="page-of">{t("pageOf", { current: page() + 1, total: pages() })}</span>
-              <button type="button" class="quiet" disabled={(page() + 1) * pageSize >= filtered().length} onClick={() => { setPage(page() + 1); scrollTo({ top: 0 }); }}>{t("next")}</button>
-            </nav>
-
-            <p class="keys">
-              {tx("shortcuts", { approve: <><kbd>{mod}</kbd><kbd>{t("enter")}</kbd></>, save: <><kbd>{mod}</kbd><kbd>S</kbd></> })}
-            </p>
-          </Show>
-          }>
+        <Show
+          when={!wizardOpen()}
+          fallback={
             <ConnectionWizard
               auth={auth()}
-              token={workspace()?.token ?? ""}
+              token=""
               onClose={() => setWizardOpen(false)}
               onSaved={conn => {
                 setWizardOpen(false);
                 setNotice([["connectionSaved", { project: conn.project, repo: `${conn.owner}/${conn.repo}` }]]);
-                void loadConnections(workspace()?.token ?? "");
+                void loadConnections(false).then(() => selectProject(conn.project, "overview"));
               }}
             />
+          }
+        >
+          <Show
+            when={auth().user || !auth().enabled}
+            fallback={
+              <div class="projects-empty-card">
+                <img src={mark} alt="" width="48" height="48" />
+                <h1>Schmäh</h1>
+                <p class="lede">{t("projectsSignInHint")}</p>
+                <a class="auth-link" href="/api/auth/login">
+                  {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
+                </a>
+              </div>
+            }
+          >
+            <Show
+              when={overview()}
+              fallback={
+                <div class="projects-empty-card">
+                  <img src={mark} alt="" width="48" height="48" />
+                  <h1>{t("projectsTitle")}</h1>
+                  <p class="lede">{t("projectsEmpty")}</p>
+                  <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
+                </div>
+              }
+            >
+              {ov => (
+                <>
+                  {/* OVERVIEW TAB */}
+                  <Show when={tab() === "overview"}>
+                    <section class="overview-page">
+                      <div class="overview-head">
+                        <div>
+                          <div class="overview-title-row">
+                            <h1>{ov().connection.project}</h1>
+                            <span class="badge">{ov().connection.provider === "gitea" ? "Gitea" : "GitHub"}</span>
+                          </div>
+                          <p class="hint">
+                            <code>{ov().connection.owner}/{ov().connection.repo}</code> · {ov().connection.branch}
+                            <Show when={ov().latest}>
+                              {lat => (
+                                <> · {lat().sourceLocale} · {lat().translatableEntries.toLocaleString()} strings · <code title={lat().catalog}>{lat().catalog.slice(0, 10)}</code></>
+                              )}
+                            </Show>
+                          </p>
+                        </div>
+                        <button type="button" class="quiet" disabled={syncing()} onClick={() => void syncFromGit()}>
+                          {syncing() ? t("syncing") : t("syncFromGit")}
+                        </button>
+                      </div>
+
+                      <Show when={!ov().latest}>
+                        <div class="sync-banner">
+                          <div>
+                            <strong>{t("notSyncedYet")}</strong>
+                            <p class="hint">{t("notSyncedHint")}</p>
+                          </div>
+                          <button type="button" class="primary" disabled={syncing()} onClick={() => void syncFromGit()}>
+                            {syncing() ? t("syncing") : t("syncFromGit")}
+                          </button>
+                        </div>
+                      </Show>
+
+                      <div class="section-head">
+                        <h2>{t("languagesHeading")}</h2>
+                        <button
+                          type="button"
+                          class="primary"
+                          onClick={() => {
+                            setLangTag("");
+                            setLangName("");
+                            setLangParent("");
+                            setLangInstructions("");
+                            setLangGlossary("");
+                            setLangFormOpen(open => !open);
+                          }}
+                        >
+                          {langFormOpen() ? t("close") : `+ ${t("addLanguage")}`}
+                        </button>
+                      </div>
+
+                      <Show when={langFormOpen()}>
+                        <form class="lang-form" onSubmit={saveLanguage}>
+                          <div class="preset-bar">
+                            <span class="profile-section-label">{t("languagePresets")}</span>
+                            <div class="preset-chips">
+                              <For each={LOCALE_PRESETS}>{preset => (
+                                <button type="button" class="preset-chip" onClick={() => applyPreset(preset)}>
+                                  {preset.name} <code>{preset.locale}</code>
+                                </button>
+                              )}</For>
+                            </div>
+                          </div>
+                          <div class="pair-fields">
+                            <label>
+                              {t("localeTagLabel")}
+                              <input
+                                value={langTag()}
+                                onInput={e => setLangTag(e.currentTarget.value)}
+                                placeholder="de-AT-x-wien"
+                                required
+                                autocomplete="off"
+                                spellcheck={false}
+                              />
+                              <span class="hint">{t("localeTagHint")}</span>
+                            </label>
+                            <label>
+                              {t("localeNameLabel")}
+                              <input
+                                value={langName()}
+                                onInput={e => setLangName(e.currentTarget.value)}
+                                placeholder="Wienerisch / Schmäh"
+                                required
+                                autocomplete="off"
+                              />
+                            </label>
+                          </div>
+                          <label>
+                            {t("parentLocaleLabel")}
+                            <input
+                              value={langParent()}
+                              onInput={e => setLangParent(e.currentTarget.value)}
+                              placeholder="de-AT"
+                              autocomplete="off"
+                              spellcheck={false}
+                            />
+                          </label>
+                          <label>
+                            {t("dialectInstructionsLabel")}
+                            <textarea
+                              rows={3}
+                              value={langInstructions()}
+                              onInput={e => setLangInstructions(e.currentTarget.value)}
+                              placeholder={t("dialectInstructionsPlaceholder")}
+                            />
+                          </label>
+                          <label>
+                            {t("glossaryLabel")}
+                            <textarea
+                              rows={2}
+                              value={langGlossary()}
+                              onInput={e => setLangGlossary(e.currentTarget.value)}
+                              placeholder={"Invoice = Rechnung\nUpload = Auffelodn"}
+                            />
+                          </label>
+                          <div class="wizard-actions">
+                            <button type="button" class="quiet" onClick={() => setLangFormOpen(false)}>{t("close")}</button>
+                            <button type="submit" class="primary" disabled={busy() || !langTag().trim()}>{t("saveLanguage")}</button>
+                          </div>
+                        </form>
+                      </Show>
+
+                      <Show
+                        when={ov().locales.length > 0}
+                        fallback={
+                          <div class="empty-inline">
+                            <p class="hint">{t("noLanguagesYet")}</p>
+                          </div>
+                        }
+                      >
+                        <ul class="locale-cards">
+                          <For each={ov().locales}>{loc => {
+                            const total = () => ov().latest?.translatableEntries ?? 0;
+                            const pctApproved = () => total() ? Math.round((loc.approved / total()) * 100) : 0;
+                            return (
+                              <li class="locale-card">
+                                <div class="locale-card-head">
+                                  <div>
+                                    <div class="locale-card-title">
+                                      <strong>{loc.name}</strong>
+                                      <code class="locale-code">{loc.locale}</code>
+                                      <Show when={isDialect(loc.locale)}>
+                                        <span class="badge dialect">{t("dialectBadge")}</span>
+                                      </Show>
+                                      <Show when={loc.parentLocale}>
+                                        <span class="hint">→ {loc.parentLocale}</span>
+                                      </Show>
+                                    </div>
+                                    <Show when={loc.instructions}>
+                                      <p class="hint locale-instructions">{loc.instructions}</p>
+                                    </Show>
+                                  </div>
+                                  <div class="locale-card-actions">
+                                    <span class={`badge ${loc.publishedDigest ? "linked" : ""}`}>
+                                      {loc.publishedDigest ? t("publishedBadge") : t("unpublishedBadge")}
+                                    </span>
+                                    <button type="button" class="quiet" onClick={() => startEditLocale(loc)}>
+                                      {t("tabSettings")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="primary"
+                                      disabled={!ov().latest}
+                                      onClick={() => openTranslations(loc.locale)}
+                                    >
+                                      {t("translateAction")}
+                                    </button>
+                                  </div>
+                                </div>
+                                <div class="locale-progress">
+                                  <div class="meter" role="img" aria-label={t("progressSummary", { approved: loc.approved, draft: loc.draft, missing: loc.missing, total: total() })}>
+                                    <span class="seg approved" style={{ width: pct(loc.approved, total()) }} />
+                                    <span class="seg draft" style={{ width: pct(loc.draft, total()) }} />
+                                  </div>
+                                  <div class="locale-stats">
+                                    <span><strong>{pctApproved()}%</strong> {t("approved").toLowerCase()}</span>
+                                    <span>{loc.approved.toLocaleString()} {t("approved").toLowerCase()}</span>
+                                    <span>{loc.draft.toLocaleString()} {t("draft").toLowerCase()}</span>
+                                    <span>{loc.missing.toLocaleString()} {t("missing").toLowerCase()}</span>
+                                  </div>
+                                </div>
+                              </li>
+                            );
+                          }}</For>
+                        </ul>
+                      </Show>
+                    </section>
+                  </Show>
+
+                  {/* TRANSLATIONS TAB */}
+                  <Show when={tab() === "translations"}>
+                    <section class="translations-page">
+                      <Show
+                        when={ov().latest && ov().locales.length > 0 && activeLocale()}
+                        fallback={
+                          <div class="empty-inline">
+                            <p class="hint">{!ov().latest ? t("notSyncedHint") : t("chooseLanguageHint")}</p>
+                            <button type="button" class="primary" onClick={() => setTab("overview")}>{t("tabOverview")}</button>
+                          </div>
+                        }
+                      >
+                        <div class="translations-bar">
+                          <div class="locale-pills" role="tablist" aria-label={t("languagesHeading")}>
+                            <For each={ov().locales}>{loc => (
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={activeLocale() === loc.locale ? "true" : "false"}
+                                class="locale-pill"
+                                data-active={activeLocale() === loc.locale ? "" : undefined}
+                                onClick={() => openTranslations(loc.locale)}
+                              >
+                                <span>{loc.name}</span>
+                                <code>{loc.locale}</code>
+                              </button>
+                            )}</For>
+                          </div>
+                          <button
+                            type="button"
+                            class="publish-button inline-publish"
+                            onClick={publish}
+                            disabled={busy() || !reviewedCount()}
+                          >
+                            {t("publishButton", { count: reviewedCount(), channel: ov().connection.default_channel })}
+                          </button>
+                        </div>
+
+                        <Show when={!catalogLoading()} fallback={<p class="working">{t("working")}</p>}>
+                          <div class="toolbar">
+                            <label class="search">
+                              <span class="visually-hidden">{t("search")}</span>
+                              <input
+                                ref={el => { searchField = el; }}
+                                type="search"
+                                placeholder={t("search")}
+                                value={search()}
+                                onInput={event => { setSearch(event.currentTarget.value); setPage(0); }}
+                                onKeyDown={event => { if (event.key === "Escape" && search()) { event.preventDefault(); setSearch(""); setPage(0); } }}
+                              />
+                              <kbd aria-hidden="true">/</kbd>
+                            </label>
+                            <button type="button" class="quiet" onClick={generate} disabled={busy() || !draftCandidates().length}>
+                              {draftCandidates().length ? t("generate", { count: draftCandidates().length }) : t("nothingMissing")}
+                            </button>
+                          </div>
+
+                          <fieldset class="filters">
+                            <legend class="visually-hidden">{t("showMessages")}</legend>
+                            <For each={["all", "missing", "draft", "approved"] as const}>{option =>
+                              <label data-option={option}>
+                                <input type="radio" name="status" value={option} checked={filter() === option} onChange={() => choose(option)} />
+                                <span>{t(option)}</span>
+                                <span class="count">{option === "all" ? items().length : counts()[option]}</span>
+                              </label>
+                            }</For>
+                          </fieldset>
+
+                          <div class="columns" aria-hidden="true">
+                            <span>{t("sourceColumn", { locale: catalog()?.sourceLocale ?? "" })}</span>
+                            <span>{t("translationColumn", { locale: activeLocale() })}</span>
+                          </div>
+
+                          <ul class="rows" aria-label={t("messages")}>
+                            <For each={visible()} fallback={
+                              <li class="empty">
+                                <Show when={search() || filter() !== "all"} fallback={<p>{t("noTranslatableMessages")}</p>}>
+                                  <p>{t("noMatches")}</p>
+                                  <button type="button" class="quiet" onClick={() => { setSearch(""); choose("all"); }}>{t("showAll")}</button>
+                                </Show>
+                              </li>
+                            }>{item =>
+                              <Row
+                                item={item}
+                                draft={drafts()[item.key]}
+                                locale={activeLocale()}
+                                sourceLocale={catalog()?.sourceLocale ?? ""}
+                                busy={busy()}
+                                onSave={save}
+                              />
+                            }</For>
+                          </ul>
+
+                          <nav class="pager" aria-label={t("pages")}>
+                            <p>{filtered().length
+                              ? t("range", { start: page() * pageSize + 1, end: Math.min((page() + 1) * pageSize, filtered().length), total: filtered().length })
+                              : t("noMessages")}</p>
+                            <button type="button" class="quiet" disabled={!page()} onClick={() => { setPage(page() - 1); scrollTo({ top: 0 }); }}>{t("previous")}</button>
+                            <span class="page-of">{t("pageOf", { current: page() + 1, total: pages() })}</span>
+                            <button type="button" class="quiet" disabled={(page() + 1) * pageSize >= filtered().length} onClick={() => { setPage(page() + 1); scrollTo({ top: 0 }); }}>{t("next")}</button>
+                          </nav>
+
+                          <p class="keys">
+                            {tx("shortcuts", { approve: <><kbd>{mod}</kbd><kbd>{t("enter")}</kbd></>, save: <><kbd>{mod}</kbd><kbd>S</kbd></> })}
+                          </p>
+                        </Show>
+                      </Show>
+                    </section>
+                  </Show>
+
+                  {/* SETTINGS TAB */}
+                  <Show when={tab() === "settings"}>
+                    <section class="settings-page">
+                      <form class="settings-card" onSubmit={saveSettings}>
+                        <h2>{t("settingsRepoTitle")}</h2>
+                        <p class="hint">
+                          <strong>{ov().connection.provider === "gitea" ? "Gitea" : "GitHub"}</strong> · <code>{ov().connection.owner}/{ov().connection.repo}</code> ({ov().connection.host})
+                        </p>
+                        <div class="pair-fields">
+                          <label>
+                            {t("gitBranch")}
+                            <input value={editBranch()} onInput={e => setEditBranch(e.currentTarget.value)} required autocomplete="off" spellcheck={false} />
+                          </label>
+                          <label>
+                            {t("channel")}
+                            <input value={editChannel()} onInput={e => setEditChannel(e.currentTarget.value)} required autocomplete="off" spellcheck={false} />
+                          </label>
+                        </div>
+                        <label>
+                          {t("catalogPathOptional")}
+                          <input
+                            value={editCatalogPath()}
+                            onInput={e => setEditCatalogPath(e.currentTarget.value)}
+                            placeholder="src/i18n/en/index.ts"
+                            autocomplete="off"
+                            spellcheck={false}
+                          />
+                        </label>
+                        <div class="wizard-actions">
+                          <button type="submit" class="primary" disabled={busy()}>{t("settingsSave")}</button>
+                        </div>
+                      </form>
+
+                      <div class="settings-card">
+                        <h2>{t("languagesHeading")}</h2>
+                        <Show
+                          when={ov().locales.length > 0}
+                          fallback={<p class="hint">{t("noLanguagesYet")}</p>}
+                        >
+                          <ul class="settings-locale-list">
+                            <For each={ov().locales}>{loc => (
+                              <li>
+                                <div>
+                                  <strong>{loc.name}</strong> <code>{loc.locale}</code>
+                                  <Show when={loc.parentLocale}><span class="hint"> → {loc.parentLocale}</span></Show>
+                                </div>
+                                <div class="settings-locale-actions">
+                                  <button type="button" class="quiet" onClick={() => { setTab("overview"); startEditLocale(loc); }}>Edit</button>
+                                  <button type="button" class="quiet" onClick={() => removeLanguage(loc.locale)}>{t("removeLanguage")}</button>
+                                </div>
+                              </li>
+                            )}</For>
+                          </ul>
+                        </Show>
+                      </div>
+
+                      <div class="settings-card danger-card">
+                        <h2>{t("dangerZone")}</h2>
+                        <p class="hint">{t("disconnectHint")}</p>
+                        <div class="wizard-actions">
+                          <button type="button" class="quiet danger-btn" disabled={busy()} onClick={disconnectProject}>
+                            {t("disconnectProject")}
+                          </button>
+                        </div>
+                      </div>
+                    </section>
+                  </Show>
+                </>
+              )}
+            </Show>
           </Show>
-        </main>
-      </div>
+        </Show>
+      </main>
     </div>
   );
 }

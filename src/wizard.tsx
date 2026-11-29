@@ -359,24 +359,20 @@ export function ConnectionWizard(props: {
           </div>
           <div class="pair-fields">
             <label>
-              {t("targetLocale")}
-              <input value={targetLocale()} onInput={e => setTargetLocale(e.currentTarget.value)} required autocomplete="off" spellcheck={false} />
-            </label>
-            <label>
               {t("channel")}
               <input value={channel()} onInput={e => setChannel(e.currentTarget.value)} required autocomplete="off" spellcheck={false} />
             </label>
+            <label>
+              {t("catalogPathOptional")}
+              <input
+                value={catalogPath()}
+                onInput={e => setCatalogPath(e.currentTarget.value)}
+                placeholder="src/i18n/en/index.ts"
+                autocomplete="off"
+                spellcheck={false}
+              />
+            </label>
           </div>
-          <label>
-            {t("catalogPathOptional")}
-            <input
-              value={catalogPath()}
-              onInput={e => setCatalogPath(e.currentTarget.value)}
-              placeholder="src/i18n/en.json"
-              autocomplete="off"
-              spellcheck={false}
-            />
-          </label>
           <Show when={saveError()}><p class="error" role="alert">{saveError()}</p></Show>
           <div class="wizard-actions">
             <button type="button" class="quiet" onClick={() => setStep(2)}>{t("previous")}</button>

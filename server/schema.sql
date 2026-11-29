@@ -77,3 +77,15 @@ CREATE TABLE IF NOT EXISTS project_connections (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS project_locales (
+  project text NOT NULL,
+  locale text NOT NULL,
+  name text NOT NULL,
+  parent_locale text NOT NULL DEFAULT '',
+  instructions text NOT NULL DEFAULT '',
+  glossary jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project, locale)
+);
