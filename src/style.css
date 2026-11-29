@@ -118,6 +118,67 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 }
 .health { display: flex; align-items: center; gap: .45rem; font-size: var(--step--1); color: var(--muted); }
 .pip { width: .55rem; height: .55rem; border-radius: 50%; background: var(--line-strong); flex: none; }
+.auth-bar { display: flex; align-items: center; gap: .5rem; }
+.auth-user { font-size: var(--step--1); color: var(--muted); font-weight: 600; }
+.auth-link {
+  display: inline-flex; align-items: center; text-decoration: none;
+  padding: .35rem .75rem; border-radius: .375rem; font-size: var(--step--1); font-weight: 600;
+  background: var(--ink); color: var(--ground);
+}
+.auth-signout { font-size: var(--step--1); padding: .3rem .65rem; }
+
+.connections { display: grid; gap: .45rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.connections h2 { font-size: var(--step--1); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.connection-list { list-style: none; display: grid; gap: .35rem; }
+.connection-item {
+  width: 100%; text-align: left; display: grid; gap: .15rem; padding: .5rem .65rem;
+  background: var(--sunk); border: 1px solid var(--line); border-radius: .375rem;
+}
+.connection-item:hover { border-color: var(--line-strong); background: var(--surface); }
+.connection-meta { font-size: var(--step--1); color: var(--muted); }
+
+.wizard {
+  background: var(--surface); border: 1px solid var(--line); border-radius: .5rem;
+  padding: 1.25rem; display: grid; gap: 1rem; max-width: 42rem; width: 100%; margin: 0 auto;
+}
+.wizard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.wizard-steps {
+  display: flex; gap: .75rem; list-style: none; border-bottom: 1px solid var(--line); padding-bottom: .75rem;
+  font-size: var(--step--1); color: var(--muted);
+}
+.wizard-steps li { display: inline-flex; align-items: center; gap: .4rem; }
+.wizard-steps li span {
+  width: 1.4rem; height: 1.4rem; border-radius: 50%; display: inline-grid; place-items: center;
+  border: 1px solid var(--line-strong); font-weight: 700; font-size: .78rem;
+}
+.wizard-steps li[data-active] { color: var(--ink); font-weight: 700; }
+.wizard-steps li[data-active] span { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+.wizard-steps li[data-done] span { background: var(--pine-wash); color: var(--pine); border-color: var(--pine); }
+.wizard-body { display: grid; gap: .85rem; }
+.provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .65rem; }
+.provider-card {
+  text-align: left; display: grid; gap: .35rem; padding: .8rem;
+  background: var(--sunk); border: 1px solid var(--line); border-radius: .45rem;
+}
+.provider-card[data-selected] { border-color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--ink); }
+.provider-card-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.badge {
+  font-size: .72rem; font-weight: 700; padding: .15rem .45rem; border-radius: 999px;
+  background: var(--ground); color: var(--muted); border: 1px solid var(--line);
+}
+.badge.linked { background: var(--pine-wash); color: var(--pine); border-color: transparent; }
+.repo-list {
+  list-style: none; display: grid; gap: .4rem; max-height: 15rem; overflow: auto;
+  padding-right: .25rem;
+}
+.repo-item {
+  width: 100%; text-align: left; display: grid; gap: .2rem; padding: .55rem .7rem;
+  background: var(--sunk); border: 1px solid var(--line); border-radius: .375rem;
+}
+.repo-item:hover { border-color: var(--line-strong); background: var(--surface); }
+.repo-name { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.manual-repo { display: grid; gap: .5rem; padding-top: .65rem; border-top: 1px solid var(--line); }
+.wizard-actions { display: flex; justify-content: flex-end; gap: .5rem; padding-top: .25rem; }
 .health[data-ok="true"] .pip { background: var(--pine); }
 .health[data-ok="false"] .pip { background: var(--danger); }
 .health[data-ok="false"] { color: var(--danger); }

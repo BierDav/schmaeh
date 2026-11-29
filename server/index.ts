@@ -1,13 +1,15 @@
 import { SQL } from "bun";
 import { createApi } from "./api";
 import { makeTranslator, proxyOptions } from "./ai";
+import { oauthConfig } from "./auth";
 
 const db = Bun.env.DATABASE_URL ? new SQL({ url: Bun.env.DATABASE_URL, maxLifetime: 60 }) : undefined;
 const dist = new URL("../dist/", import.meta.url);
 const index = Bun.file(new URL("index.html", dist));
 
 const proxy = proxyOptions(Bun.env);
-const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, proxy && makeTranslator(proxy));
+const auth = oauthConfig(Bun.env);
+const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, proxy && makeTranslator(proxy), auth);
 
 const server = Bun.serve({
   maxRequestBodySize: 8 * 1024 * 1024,
