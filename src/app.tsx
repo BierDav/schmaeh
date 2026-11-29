@@ -3,6 +3,7 @@ import type { Catalog, Entry } from "../packages/client/src/protocol";
 import { compatible, placeholders, wellFormed } from "../packages/client/src/protocol";
 import mark from "./assets/mark.svg";
 import { initLocale, languages, locale, setLocale, t, tx, type Message } from "./i18n";
+import { apiRequest, connectProjectStream, dismissToast, inFlight, liveConnected, pushToast, toasts, traces } from "./live";
 import { ConnectionWizard, type AuthConfig, type ProjectConnection } from "./wizard";
 
 type Draft = { key: string; value: string; reviewed: boolean };
@@ -10,6 +11,8 @@ type Item = { key: string } & Exclude<Entry, { kind: "local" }>;
 type State = "missing" | "translated";
 type Filter = State | "all";
 type Tab = "overview" | "translations" | "settings";
+
+type JobLogEntry = { ts: string; level: "info" | "warn" | "error"; msg: string };
 
 type TranslationJob = {
   id: string;
@@ -22,6 +25,7 @@ type TranslationJob = {
   current_chunk: number;
   total_chunks: number;
   message: string;
+  logs?: JobLogEntry[];
   started_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -102,17 +106,8 @@ const LAST_PROJECT_KEY = "schmaeh.lastProject";
 
 const catalogCache = new Map<string, Catalog>();
 
-async function request<T>(url: string, method = "GET", data?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const response = await fetch(url, {
-    method,
-    credentials: "same-origin",
-    headers,
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? t("requestFailed", { status: response.status }));
-  return result;
+function request<T>(url: string, method = "GET", data?: unknown): Promise<T> {
+  return apiRequest<T>(url, method, data);
 }
 
 function catalogUrl(project: string, catalogDigest: string) {
@@ -259,8 +254,16 @@ export function App() {
   const [page, setPage] = createSignal(0, writes);
   const [busy, setBusy] = createSignal(false, writes);
   const [syncing, setSyncing] = createSignal(false, writes);
-  const [notice, setNotice] = createSignal<Message[]>([], writes);
-  const [error, setError] = createSignal("", writes);
+  const [inspectedJob, setInspectedJob] = createSignal<TranslationJob | undefined>(undefined, writes);
+
+  function setNotice(messages: Message[]) {
+    if (!messages.length) return;
+    pushToast(messages.map(m => t(...m)).join(" "), "success");
+  }
+  function setError(msg: string) {
+    if (!msg) return;
+    pushToast(msg, "error");
+  }
 
   // Add/edit language form state
   const [langFormOpen, setLangFormOpen] = createSignal(false, writes);
@@ -282,6 +285,7 @@ export function App() {
   let searchField: HTMLInputElement | undefined;
   let profileMenu: HTMLDetailsElement | undefined;
   let projectMenu: HTMLDetailsElement | undefined;
+  let tasksMenu: HTMLDetailsElement | undefined;
 
   async function work(task: () => Promise<void>): Promise<boolean> {
     if (running) return false;
@@ -519,18 +523,36 @@ export function App() {
     });
   }
 
+  async function inspectJob(jobId: string) {
+    const project = selectedProject();
+    if (!project || !jobId) return;
+    if (tasksMenu) tasksMenu.open = false;
+    try {
+      const res = await request<{ job: TranslationJob }>(`/api/projects/${encodeURIComponent(project)}/jobs/${encodeURIComponent(jobId)}`);
+      setInspectedJob(res.job);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("unexpectedError"));
+    }
+  }
+
+  const runningJobs = createMemo(() => (overview()?.jobs ?? []).filter(j => j.status === "running"));
   const hasRunningAgents = createMemo(() =>
-    overview()?.connection.last_maintenance_status === "running" ||
-    Boolean(overview()?.jobs?.some(j => j.status === "running")),
+    overview()?.connection.last_maintenance_status === "running" || runningJobs().length > 0,
   );
 
-  createEffect(hasRunningAgents, active => {
-    if (!active) return;
-    const id = setInterval(() => {
-      const project = selectedProject();
-      if (project) void loadOverview(project);
-    }, 2500);
-    return () => clearInterval(id);
+  // Live SSE stream per selected project: updates overview, active drafts, and inspected job in real time.
+  createEffect(selectedProject, project => {
+    if (!project) return;
+    return connectProjectStream(project, evt => {
+      void loadOverview(project);
+      if (evt.type === "drafts" && tab() === "translations" && evt.locale && evt.locale === activeLocale()) {
+        const digest = overview()?.latest?.catalog;
+        if (digest) void loadCatalogAndDrafts(project, digest, evt.locale);
+      }
+      if (evt.jobId && inspectedJob()?.id === evt.jobId) {
+        void inspectJob(evt.jobId);
+      }
+    });
   });
 
   function cleanupUnusedKeys() {
@@ -583,11 +605,14 @@ export function App() {
       const target = event.target as Node;
       if (profileMenu?.open && !profileMenu.contains(target)) profileMenu.open = false;
       if (projectMenu?.open && !projectMenu.contains(target)) projectMenu.open = false;
+      if (tasksMenu?.open && !tasksMenu.contains(target)) tasksMenu.open = false;
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (inspectedJob()) { setInspectedJob(undefined); return; }
         if (profileMenu?.open) { profileMenu.open = false; return; }
         if (projectMenu?.open) { projectMenu.open = false; return; }
+        if (tasksMenu?.open) { tasksMenu.open = false; return; }
       }
       const target = event.target as HTMLElement | null;
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || !searchField) return;
@@ -752,6 +777,62 @@ export function App() {
         </div>
 
         <div class="chrome-tools">
+          <Show when={selectedProject()}>
+            <details class="tasks-menu" ref={el => { tasksMenu = el; }}>
+              <summary class="tasks-trigger" aria-label={t("agentsHeading")}>
+                <span class={`agent-dot ${hasRunningAgents() || inFlight() > 0 ? "running" : liveConnected() ? "completed" : ""}`} aria-hidden="true" />
+                <span>{hasRunningAgents() ? `${runningJobs().length} running` : "Tasks"}</span>
+              </summary>
+              <div class="tasks-popover">
+                <div class="tasks-popover-head">
+                  <strong>{t("agentsHeading")}</strong>
+                  <span class="hint">{liveConnected() ? "Live" : "Connecting…"}</span>
+                </div>
+                <Show
+                  when={(overview()?.jobs?.length ?? 0) > 0}
+                  fallback={<p class="hint" style={{ margin: "0.4rem 0" }}>No background agents yet.</p>}
+                >
+                  <ul class="tasks-list">
+                    <For each={overview()?.jobs ?? []}>{job => {
+                      const jobPct = () => job.total_keys ? Math.min(100, Math.round((job.completed_keys / job.total_keys) * 100)) : 0;
+                      return (
+                        <li>
+                          <button type="button" class="task-item" onClick={() => void inspectJob(job.id)}>
+                            <div class="task-item-top">
+                              <span class={`agent-dot ${job.status}`} aria-hidden="true" />
+                              <strong>{job.locale_name || job.locale}</strong>
+                              <span class="hint">{jobPct()}%</span>
+                            </div>
+                            <div class="meter">
+                              <span class="seg approved" style={{ width: `${jobPct()}%` }} />
+                            </div>
+                            <span class="hint task-item-msg">{job.message}</span>
+                          </button>
+                        </li>
+                      );
+                    }}</For>
+                  </ul>
+                </Show>
+                <Show when={traces().length > 0}>
+                  <div class="tasks-traces">
+                    <span class="profile-section-label">Live API ({inFlight()} active)</span>
+                    <ul class="trace-list">
+                      <For each={traces().slice(0, 5)}>{tr => (
+                        <li>
+                          <code>{tr.method}</code>
+                          <span class="trace-url" title={tr.url}>{tr.url.replace(/^\/api/, "")}</span>
+                          <span class={`trace-status ${tr.status === "error" || (typeof tr.status === "number" && tr.status >= 400) ? "err" : ""}`}>
+                            {tr.status === "pending" ? "…" : `${tr.status} · ${tr.ms}ms`}
+                          </span>
+                        </li>
+                      )}</For>
+                    </ul>
+                  </div>
+                </Show>
+              </div>
+            </details>
+          </Show>
+
           <details class="profile-menu" ref={el => { profileMenu = el; }}>
             <summary class="profile-trigger" aria-label={auth().user ? (auth().user?.name || auth().user?.username || "Profile") : t("language")}>
               <Show
@@ -823,13 +904,6 @@ export function App() {
       </header>
 
       <main class="workspace-main" aria-busy={busy() || syncing() ? "true" : undefined}>
-        <Show when={notice().length || error()}>
-          <div class="top-feedback" aria-live="polite">
-            <Show when={notice().length}><p class="notice">{notice().map(m => t(...m)).join(" ")}</p></Show>
-            <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-          </div>
-        </Show>
-
         <Show
           when={!wizardOpen()}
           fallback={
@@ -924,9 +998,12 @@ export function App() {
                                       <code class="locale-code">{job.locale}</code>
                                       <span class="badge">{job.status === "running" ? t("agentRunning") : job.status === "completed" ? t("agentCompleted") : t("agentError")}</span>
                                     </div>
-                                    <span class="hint">
-                                      {job.completed_keys.toLocaleString()} / {job.total_keys.toLocaleString()} ({jobPct()}%)
-                                    </span>
+                                    <div class="agent-row-title">
+                                      <span class="hint">
+                                        {job.completed_keys.toLocaleString()} / {job.total_keys.toLocaleString()} ({jobPct()}%)
+                                      </span>
+                                      <button type="button" class="quiet" onClick={() => void inspectJob(job.id)}>Inspect</button>
+                                    </div>
                                   </div>
                                   <div class="meter">
                                     <span class="seg approved" style={{ width: `${jobPct()}%` }} />
@@ -1366,6 +1443,55 @@ export function App() {
           </Show>
         </Show>
       </main>
+
+      <Show when={inspectedJob()}>{job => {
+        const pctDone = () => job().total_keys ? Math.min(100, Math.round((job().completed_keys / job().total_keys) * 100)) : 0;
+        return (
+          <div class="inspector-backdrop" onClick={e => { if (e.target === e.currentTarget) setInspectedJob(undefined); }}>
+            <aside class="inspector-drawer" role="dialog" aria-label="Agent inspector">
+              <div class="inspector-head">
+                <div>
+                  <div class="agent-row-title">
+                    <span class={`agent-dot ${job().status}`} aria-hidden="true" />
+                    <h2>{job().locale_name || job().locale}</h2>
+                    <code class="locale-code">{job().locale}</code>
+                  </div>
+                  <p class="hint">{job().message}</p>
+                </div>
+                <button type="button" class="quiet" onClick={() => setInspectedJob(undefined)}>{t("close")}</button>
+              </div>
+              <div class="inspector-stats">
+                <div><span class="hint">Progress</span><strong>{job().completed_keys.toLocaleString()} / {job().total_keys.toLocaleString()} ({pctDone()}%)</strong></div>
+                <div><span class="hint">Chunks</span><strong>{job().current_chunk} / {job().total_chunks}</strong></div>
+                <div><span class="hint">Failed</span><strong>{job().failed_keys.toLocaleString()}</strong></div>
+              </div>
+              <div class="meter">
+                <span class="seg approved" style={{ width: `${pctDone()}%` }} />
+              </div>
+              <div class="inspector-logs">
+                <span class="profile-section-label">Agent log</span>
+                <ul class="log-list">
+                  <For each={job().logs ?? []} fallback={<li class="hint">Waiting for events…</li>}>{entry => (
+                    <li data-level={entry.level}>
+                      <code class="log-ts">{entry.ts.slice(11, 19)}</code>
+                      <span>{entry.msg}</span>
+                    </li>
+                  )}</For>
+                </ul>
+              </div>
+            </aside>
+          </div>
+        );
+      }}</Show>
+
+      <div class="toast-stack" aria-live="polite" aria-atomic="false">
+        <For each={toasts()}>{item => (
+          <div class="toast" data-kind={item.kind} role={item.kind === "error" ? "alert" : "status"}>
+            <span>{item.text}</span>
+            <button type="button" class="toast-close" aria-label={t("close")} onClick={() => dismissToast(item.id)}>×</button>
+          </div>
+        )}</For>
+      </div>
     </div>
   );
 }

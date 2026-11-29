@@ -21,7 +21,7 @@ const server = Bun.serve({
   async fetch(request, activeServer) {
     const path = new URL(request.url).pathname;
     if (path.startsWith("/api/")) {
-      activeServer.timeout(request, 60);
+      activeServer.timeout(request, path.endsWith("/events") ? 0 : 60);
       return api(request, path);
     }
     if (path.startsWith("/v1/")) {
