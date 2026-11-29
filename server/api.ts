@@ -13,6 +13,7 @@ import {
   type SessionUser,
 } from "./auth";
 import { fetchRepoCatalog, listRepositories } from "./git";
+import { emitProjectEvent, subscribeProjectEvents } from "./events";
 import { publishLocaleBundle, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { timingSafeEqual } from "node:crypto";
@@ -248,6 +249,62 @@ export function createApi(
         return fallback?.catalog ? data({ catalog: fallback.catalog }) : notFound();
       }
 
+      const eventsMatch = /^\/api\/projects\/([^/]+)\/events$/.exec(path);
+      if (eventsMatch) {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(eventsMatch[1]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        const encoder = new TextEncoder();
+        let cleanup: (() => void) | undefined;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const send = (chunk: string) => {
+              try { controller.enqueue(encoder.encode(chunk)); } catch {}
+            };
+            send(`event: ready\ndata: ${JSON.stringify({ project, ts: Date.now() })}\n\n`);
+            const unsub = subscribeProjectEvents(project, evt => {
+              send(`event: update\ndata: ${JSON.stringify(evt)}\n\n`);
+            });
+            const heartbeat = setInterval(() => send(": ping\n\n"), 25_000);
+            cleanup = () => {
+              clearInterval(heartbeat);
+              unsub();
+              try { controller.close(); } catch {}
+            };
+            request.signal.addEventListener("abort", () => cleanup?.(), { once: true });
+          },
+          cancel() {
+            cleanup?.();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+            "X-Accel-Buffering": "no",
+          },
+        });
+      }
+
+      const jobMatch = /^\/api\/projects\/([^/]+)\/jobs\/([^/]+)$/.exec(path);
+      if (jobMatch) {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(jobMatch[1]!);
+        const jobId = decodeURIComponent(jobMatch[2]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const [job] = await db`SELECT id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys,
+          current_chunk, total_chunks, message, logs, started_at, updated_at, finished_at
+          FROM translation_jobs WHERE project = ${project} AND id = ${jobId}`;
+        return job ? data({ job }) : notFound();
+      }
+
       const overviewMatch = /^\/api\/projects\/([^/]+)\/overview$/.exec(path);
       if (overviewMatch) {
         if (request.method !== "GET") return fail("Method not allowed", 405);
@@ -411,6 +468,7 @@ export function createApi(
 
         if (request.method === "DELETE") {
           await db`DELETE FROM project_locales WHERE project = ${project} AND locale = ${canonicalLocale}`;
+          emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           return data({ deleted: canonicalLocale });
         }
 
@@ -441,6 +499,7 @@ export function createApi(
               glossary = excluded.glossary,
               updated_at = now()
             RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
+          emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           return data({ locale: saved });
         }
 
@@ -668,6 +727,7 @@ export function createApi(
         const [conn] = await db`SELECT default_channel FROM project_connections WHERE project = ${project}`;
         const channel = (conn?.default_channel as string) || "stable";
         await publishLocaleBundle(db, project, channel, revision, locale);
+        emitProjectEvent(project, { type: "drafts", locale });
         return data({ saved: rows.length });
       }
 

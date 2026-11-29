@@ -1,0 +1,87 @@
+import { createSignal } from "solid-js";
+
+export type ToastKind = "info" | "success" | "error";
+export type ToastItem = { id: number; kind: ToastKind; text: string };
+
+export type ApiTrace = {
+  id: number;
+  method: string;
+  url: string;
+  status: number | "pending" | "error";
+  ms?: number;
+  ts: number;
+};
+
+export type LiveEvent = {
+  type: "overview" | "drafts" | "job";
+  project: string;
+  locale?: string;
+  jobId?: string;
+  ts: number;
+};
+
+const writes = { ownedWrite: true };
+let nextToastId = 1;
+let nextTraceId = 1;
+
+const [toasts, setToasts] = createSignal<ToastItem[]>([], writes);
+const [inFlight, setInFlight] = createSignal(0, writes);
+const [traces, setTraces] = createSignal<ApiTrace[]>([], writes);
+const [liveConnected, setLiveConnected] = createSignal(false, writes);
+
+export { toasts, inFlight, traces, liveConnected };
+
+export function dismissToast(id: number) {
+  setToasts(list => list.filter(item => item.id !== id));
+}
+
+export function pushToast(text: string, kind: ToastKind = "info") {
+  const id = nextToastId++;
+  setToasts(list => [...list.slice(-4), { id, kind, text }]);
+  const timeout = kind === "error" ? 7000 : 4000;
+  setTimeout(() => dismissToast(id), timeout);
+}
+
+export async function apiRequest<T>(url: string, method = "GET", data?: unknown): Promise<T> {
+  const id = nextTraceId++;
+  const started = performance.now();
+  setInFlight(n => n + 1);
+  setTraces(list => [{ id, method, url, status: "pending" as const, ts: Date.now() }, ...list.slice(0, 19)]);
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const response = await fetch(url, {
+      method,
+      credentials: "same-origin",
+      headers,
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    const ms = Math.round(performance.now() - started);
+    setTraces(list => list.map(t => (t.id === id ? { ...t, status: response.status, ms } : t)));
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? `Request failed (${response.status})`);
+    return result;
+  } catch (err) {
+    const ms = Math.round(performance.now() - started);
+    setTraces(list => list.map(t => (t.id === id && t.status === "pending" ? { ...t, status: "error", ms } : t)));
+    throw err;
+  } finally {
+    setInFlight(n => Math.max(0, n - 1));
+  }
+}
+
+export function connectProjectStream(project: string, onEvent: (event: LiveEvent) => void): () => void {
+  if (typeof EventSource === "undefined" || !project) return () => {};
+  const es = new EventSource(`/api/projects/${encodeURIComponent(project)}/events`, { withCredentials: true });
+  es.addEventListener("ready", () => setLiveConnected(true));
+  es.addEventListener("update", (evt: MessageEvent) => {
+    try {
+      const parsed = JSON.parse(evt.data) as LiveEvent;
+      onEvent(parsed);
+    } catch {}
+  });
+  es.onerror = () => setLiveConnected(false);
+  return () => {
+    setLiveConnected(false);
+    es.close();
+  };
+}

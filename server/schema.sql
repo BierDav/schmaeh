@@ -117,3 +117,6 @@ CREATE TABLE IF NOT EXISTS translation_jobs (
 
 CREATE INDEX IF NOT EXISTS translation_jobs_project_started
   ON translation_jobs (project, started_at DESC);
+
+ALTER TABLE translation_jobs
+  ADD COLUMN IF NOT EXISTS logs jsonb NOT NULL DEFAULT '[]'::jsonb;
