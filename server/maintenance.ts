@@ -6,6 +6,29 @@ import { emitProjectEvent } from "./events";
 import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Messages } from "../packages/client/src/protocol";
 
 const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
+const activeJobControllers = new Map<string, AbortController>();
+
+export async function cancelTranslationJob(db: SQL, project: string, jobId: string): Promise<boolean> {
+  const controller = activeJobControllers.get(jobId);
+  if (controller) {
+    controller.abort();
+    activeJobControllers.delete(jobId);
+  }
+  const [updated] = await db`UPDATE translation_jobs
+    SET status = 'cancelled',
+        message = 'Cancelled by user',
+        updated_at = now(),
+        finished_at = now()
+    WHERE id = ${jobId} AND project = ${project} AND status = 'running'
+    RETURNING id, locale`;
+  if (!updated) return false;
+  await appendJobLog(db, project, jobId, { level: "warn", msg: "Cancelled by user." });
+  await db`UPDATE project_connections
+    SET last_maintenance_status = 'ok', last_maintenance_summary = 'Cancelled by user'
+    WHERE project = ${project} AND last_maintenance_status = 'running'`;
+  emitProjectEvent(project, { type: "overview", locale: updated.locale as string, jobId });
+  return true;
+}
 
 async function appendJobLog(
   db: SQL,
@@ -107,6 +130,8 @@ async function translateSingleLocale(
   if (!missing.length) return { drafted: 0, reused: 0 };
 
   const jobId = crypto.randomUUID();
+  const controller = new AbortController();
+  activeJobControllers.set(jobId, controller);
   await db`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys, current_chunk, total_chunks, message, logs)
     VALUES (${jobId}, ${project}, ${loc.locale}, ${loc.name}, 'running', ${missing.length}, 0, 0, 0, 0, ${`Preparing ${missing.length.toLocaleString()} keys…`}, '[]'::jsonb)`;
   await appendJobLog(db, project, jobId, { level: "info", msg: `Started agent for ${loc.name} (${loc.locale}) — ${missing.length.toLocaleString()} missing keys.` });
@@ -156,12 +181,13 @@ async function translateSingleLocale(
         glossary: loc.glossary && Object.keys(loc.glossary).length ? loc.glossary : undefined,
       };
       for (let i = 0; i < chunks.length; i++) {
+        if (controller.signal.aborted) break;
         const chunkKeys = chunks[i]!;
         const ns = chunkKeys[0]?.includes(".") ? chunkKeys[0].slice(0, chunkKeys[0].indexOf(".")) : "general";
         const msg = `Chunk ${i + 1}/${chunks.length} (${ns}) · ${(reused + drafted).toLocaleString()}/${missing.length.toLocaleString()} keys`;
         await db`UPDATE translation_jobs
           SET current_chunk = ${i + 1}, message = ${msg}, updated_at = now()
-          WHERE id = ${jobId}`;
+          WHERE id = ${jobId} AND status = 'running'`;
         if (onProgress) await onProgress(`${loc.name} (${loc.locale}): ${msg}`);
 
         const inputs: TranslationInput[] = chunkKeys.map(key => {
@@ -173,6 +199,7 @@ async function translateSingleLocale(
         });
         try {
           const output = await translate(catalog.sourceLocale, loc.locale, inputs, localeContext);
+          if (controller.signal.aborted) break;
           const rows = chunkKeys.flatMap(key => {
             const candidate = output[key];
             return isValidText(candidate) && compatible(catalog.entries[key]!, candidate)
@@ -190,6 +217,7 @@ async function translateSingleLocale(
             msg: `Chunk ${i + 1}/${chunks.length} (${ns}): saved ${rows.length}/${chunkKeys.length}${chunkFailed ? `, ${chunkFailed} rejected` : ""}.`,
           });
         } catch (chunkErr) {
+          if (controller.signal.aborted) break;
           failed += chunkKeys.length;
           await appendJobLog(db, project, jobId, {
             level: "error",
@@ -198,7 +226,7 @@ async function translateSingleLocale(
         }
         await db`UPDATE translation_jobs
           SET completed_keys = ${reused + drafted}, failed_keys = ${failed}, updated_at = now()
-          WHERE id = ${jobId}`;
+          WHERE id = ${jobId} AND status = 'running'`;
         emitProjectEvent(project, { type: "drafts", locale: loc.locale, jobId });
       }
     }
@@ -207,11 +235,14 @@ async function translateSingleLocale(
       await publishLocaleBundle(db, project, channel, catalogId, loc.locale);
       await appendJobLog(db, project, jobId, { level: "info", msg: `Published bundle to channel '${channel}'.` });
     }
+    if (controller.signal.aborted) {
+      return { drafted, reused };
+    }
     const doneMsg = `Completed: ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused${failed ? ` (${failed} failed)` : ""}`;
     await db`UPDATE translation_jobs
       SET status = 'completed', completed_keys = ${reused + drafted}, failed_keys = ${failed},
           message = ${doneMsg}, updated_at = now(), finished_at = now()
-      WHERE id = ${jobId}`;
+      WHERE id = ${jobId} AND status = 'running'`;
     await appendJobLog(db, project, jobId, { level: "info", msg: doneMsg });
     emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
     return { drafted, reused };
@@ -219,10 +250,12 @@ async function translateSingleLocale(
     const errMsg = err instanceof Error ? err.message : "Translation failed";
     await db`UPDATE translation_jobs
       SET status = 'error', message = ${errMsg.slice(0, 400)}, updated_at = now(), finished_at = now()
-      WHERE id = ${jobId}`;
+      WHERE id = ${jobId} AND status = 'running'`;
     await appendJobLog(db, project, jobId, { level: "error", msg: errMsg });
     emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
     throw err;
+  } finally {
+    activeJobControllers.delete(jobId);
   }
 }
 

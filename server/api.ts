@@ -14,7 +14,7 @@ import {
 } from "./auth";
 import { fetchRepoCatalog, listRepositories } from "./git";
 import { emitProjectEvent, subscribeProjectEvents } from "./events";
-import { publishLocaleBundle, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
+import { cancelTranslationJob, publishLocaleBundle, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { timingSafeEqual } from "node:crypto";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release } from "../packages/client/src/protocol";
@@ -290,19 +290,34 @@ export function createApi(
         });
       }
 
-      const jobMatch = /^\/api\/projects\/([^/]+)\/jobs\/([^/]+)$/.exec(path);
+      const jobMatch = /^\/api\/projects\/([^/]+)\/jobs(?:\/([^/]+)(?:\/(cancel))?)?$/.exec(path);
       if (jobMatch) {
-        if (request.method !== "GET") return fail("Method not allowed", 405);
         const project = decodeURIComponent(jobMatch[1]!);
-        const jobId = decodeURIComponent(jobMatch[2]!);
+        const jobId = jobMatch[2] ? decodeURIComponent(jobMatch[2]) : undefined;
+        const action = jobMatch[3];
         if (!slug.test(project)) return notFound();
         const access = await authorize(request);
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
-        const [job] = await db`SELECT id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys,
-          current_chunk, total_chunks, message, logs, started_at, updated_at, finished_at
-          FROM translation_jobs WHERE project = ${project} AND id = ${jobId}`;
-        return job ? data({ job }) : notFound();
+
+        if (!jobId && request.method === "GET") {
+          const jobs = await db`SELECT id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys,
+            current_chunk, total_chunks, message, started_at, updated_at, finished_at
+            FROM translation_jobs WHERE project = ${project}
+            ORDER BY started_at DESC LIMIT 100`;
+          return data({ jobs });
+        }
+        if (jobId && action === "cancel" && request.method === "POST") {
+          const ok = await cancelTranslationJob(db, project, jobId);
+          return ok ? data({ cancelled: true, id: jobId }) : fail("Agent is not running", 409);
+        }
+        if (jobId && !action && request.method === "GET") {
+          const [job] = await db`SELECT id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys,
+            current_chunk, total_chunks, message, logs, started_at, updated_at, finished_at
+            FROM translation_jobs WHERE project = ${project} AND id = ${jobId}`;
+          return job ? data({ job }) : notFound();
+        }
+        return fail("Method not allowed", 405);
       }
 
       const overviewMatch = /^\/api\/projects\/([^/]+)\/overview$/.exec(path);
@@ -500,6 +515,10 @@ export function createApi(
               updated_at = now()
             RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
+          // Automatically kick off on-the-fly translation for newly added languages when AI is configured.
+          if (translate) {
+            void translateLocaleRemaining(db, project, canonicalLocale, { translate });
+          }
           return data({ locale: saved });
         }
 
