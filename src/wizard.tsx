@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { t } from "./i18n";
 
 export type GitProvider = "gitea" | "github";
@@ -76,18 +76,21 @@ export function ConnectionWizard(props: {
 }) {
   const linkedGitea = () => props.auth.user?.linkedAccounts?.gitea;
   const linkedGithub = () => props.auth.user?.linkedAccounts?.github;
-  const initialProvider: GitProvider = linkedGitea() ? "gitea" : linkedGithub() ? "github" : "gitea";
+  const initial = untrack(() => {
+    const gitea = linkedGitea();
+    const github = linkedGithub();
+    const provider: GitProvider = gitea ? "gitea" : github ? "github" : "gitea";
+    return {
+      provider,
+      host: provider === "github" ? "https://github.com" : (gitea?.host ?? props.auth.giteaUrl),
+      owner: (provider === "github" ? github?.username : gitea?.username) ?? props.auth.user?.username ?? "",
+    };
+  });
 
   const [step, setStep] = createSignal<1 | 2 | 3>(1, writes);
-  const [provider, setProvider] = createSignal<GitProvider>(initialProvider, writes);
-  const [host, setHost] = createSignal(
-    initialProvider === "github" ? "https://github.com" : (linkedGitea()?.host ?? props.auth.giteaUrl),
-    writes,
-  );
-  const [owner, setOwner] = createSignal(
-    (initialProvider === "github" ? linkedGithub()?.username : linkedGitea()?.username) ?? props.auth.user?.username ?? "",
-    writes,
-  );
+  const [provider, setProvider] = createSignal<GitProvider>(initial.provider, writes);
+  const [host, setHost] = createSignal(initial.host, writes);
+  const [owner, setOwner] = createSignal(initial.owner, writes);
   const [gitToken, setGitToken] = createSignal("", writes);
   const [repos, setRepos] = createSignal<GitRepo[]>([], writes);
   const [repoSearch, setRepoSearch] = createSignal("", writes);
