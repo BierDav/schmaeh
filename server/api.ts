@@ -3,6 +3,7 @@ import type { makeTranslator } from "./ai";
 import {
   createLoginRedirect,
   getFederatedAccessToken,
+  getSessionRecord,
   getSessionUser,
   handleOAuthCallback,
   logoutSession,
@@ -100,10 +101,10 @@ export function createApi(
     );
   }
 
-  async function authorize(request: Request): Promise<{ ok: true; user?: SessionUser } | { ok: false; response: Response }> {
+  async function authorize(request: Request): Promise<{ ok: true; user?: SessionUser; accessToken?: string } | { ok: false; response: Response }> {
     if (hasAdminToken(request)) return { ok: true };
-    const user = await getSessionUser(request, db, auth);
-    if (user) return { ok: true, user };
+    const session = await getSessionRecord(request, db, auth);
+    if (session) return { ok: true, user: session.user, accessToken: session.accessToken };
     if (!adminToken && !auth) return { ok: false, response: fail("Admin API is disabled", 503) };
     return { ok: false, response: fail("Authentication required", 401) };
   }
@@ -162,8 +163,8 @@ export function createApi(
         const headerToken = request.headers.get("X-Git-Token")?.trim() || undefined;
         let token = headerToken;
         let tokenSource: "header" | "vault" | "public" = headerToken ? "header" : "public";
-        if (!token && auth?.m2m && access.user?.sub && linked?.target) {
-          const vaultToken = await getFederatedAccessToken(auth, access.user.sub, linked.target);
+        if (!token && access.accessToken && linked?.target) {
+          const vaultToken = await getFederatedAccessToken(auth, access.accessToken, linked.target);
           if (vaultToken) {
             token = vaultToken;
             tokenSource = "vault";

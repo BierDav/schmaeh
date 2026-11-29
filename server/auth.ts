@@ -24,6 +24,11 @@ export type SessionUser = {
   linkedAccounts: Partial<Record<GitProvider, LinkedAccount>>;
 };
 
+export type SessionRecord = {
+  user: SessionUser;
+  accessToken?: string;
+};
+
 export type OAuthProviderConfig = {
   id: string;
   name: string;
@@ -209,17 +214,20 @@ export function extractLinkedIdentities(
     if (!entry) continue;
     const details = asRecord(entry.details);
     const rawData = asRecord(details?.rawData);
+    const rawUserInfo = asRecord(rawData?.userInfo);
     const userId = asString(entry.userId) ?? asString(details?.id) ?? "";
     const username =
+      asString(rawUserInfo?.login) ??
+      asString(rawUserInfo?.username) ??
       asString(rawData?.login) ??
       asString(rawData?.username) ??
       asString(details?.username) ??
       asString(details?.login) ??
       asString(details?.preferred_username) ??
       asString(details?.name);
-    const name = asString(details?.name) ?? asString(rawData?.full_name) ?? asString(rawData?.name);
-    const email = asString(details?.email) ?? asString(rawData?.email);
-    const avatar = asString(details?.avatar) ?? asString(rawData?.avatar_url);
+    const name = asString(details?.name) ?? asString(rawUserInfo?.name) ?? asString(rawData?.full_name) ?? asString(rawData?.name);
+    const email = asString(details?.email) ?? asString(rawUserInfo?.email) ?? asString(rawData?.email);
+    const avatar = asString(details?.avatar) ?? asString(rawUserInfo?.avatar_url) ?? asString(rawData?.avatar_url);
 
     result[provider] = {
       provider,
@@ -389,8 +397,9 @@ export async function handleOAuthCallback(
 
   const sessionId = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  const stored = { ...profile, _accessToken: tokenData.access_token };
   await db`INSERT INTO sessions (id, subject, provider, profile, expires_at)
-    VALUES (${sessionId}, ${sub}, ${config.id}, ${JSON.stringify(profile)}::text::jsonb, ${expiresAt.toISOString()})`;
+    VALUES (${sessionId}, ${sub}, ${config.id}, ${JSON.stringify(stored)}::text::jsonb, ${expiresAt.toISOString()})`;
 
   const secure = isSecureRequest(request);
   const headers = new Headers({
@@ -402,67 +411,41 @@ export async function handleOAuthCallback(
   return new Response(null, { status: 302, headers });
 }
 
-export async function getSessionUser(
+export async function getSessionRecord(
   request: Request,
   db: SQL | undefined,
   config: OAuthProviderConfig | undefined,
-): Promise<SessionUser | undefined> {
+): Promise<SessionRecord | undefined> {
   if (!db || !config) return undefined;
   const raw = parseCookies(request)[SESSION_COOKIE];
   if (!raw) return undefined;
   const sessionId = verify(raw, config.sessionSecret);
   if (!sessionId) return undefined;
   const [row] = await db`SELECT profile FROM sessions WHERE id = ${sessionId} AND expires_at > now()`;
-  return row?.profile as SessionUser | undefined;
+  if (!row?.profile) return undefined;
+  const { _accessToken, ...user } = row.profile as SessionUser & { _accessToken?: string };
+  return { user, accessToken: typeof _accessToken === "string" ? _accessToken : undefined };
 }
 
-const m2mTokenCache = new Map<string, { token: string; expiresAt: number }>();
-
-async function getM2mAccessToken(
-  config: OAuthProviderConfig,
-  fetcher: typeof fetch = fetch,
-): Promise<string | undefined> {
-  const m2m = config.m2m;
-  if (!m2m) return undefined;
-  const cacheKey = `${config.issuer}|${m2m.clientId}|${m2m.resource}`;
-  const cached = m2mTokenCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now() + 30_000) return cached.token;
-
-  const discovery = await discoverOidc(config.issuer, fetcher);
-  const basic = Buffer.from(`${m2m.clientId}:${m2m.clientSecret}`).toString("base64");
-  const res = await fetcher(discovery.token_endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${basic}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-    },
-    body: new URLSearchParams({
-      grant_type: "client_credentials",
-      resource: m2m.resource,
-      scope: "all",
-    }).toString(),
-  });
-  if (!res.ok) return undefined;
-  const data = (await res.json()) as { access_token?: string; expires_in?: number };
-  if (!data.access_token) return undefined;
-  const ttlMs = (typeof data.expires_in === "number" ? data.expires_in : 3600) * 1000;
-  m2mTokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + ttlMs });
-  return data.access_token;
+export async function getSessionUser(
+  request: Request,
+  db: SQL | undefined,
+  config: OAuthProviderConfig | undefined,
+): Promise<SessionUser | undefined> {
+  return (await getSessionRecord(request, db, config))?.user;
 }
 
 export async function getFederatedAccessToken(
   config: OAuthProviderConfig | undefined,
-  userId: string,
+  userAccessToken: string | undefined,
   target: string,
   fetcher: typeof fetch = fetch,
 ): Promise<string | undefined> {
-  if (!config?.m2m || !userId || !target) return undefined;
-  const m2mToken = await getM2mAccessToken(config, fetcher);
-  if (!m2mToken) return undefined;
-  const url = `${config.m2m.apiBase}/api/users/${encodeURIComponent(userId)}/identities/${encodeURIComponent(target)}/access-token`;
+  if (!config || !userAccessToken || !target) return undefined;
+  const apiBase = config.m2m?.apiBase ?? new URL(config.issuer).origin;
+  const url = `${apiBase}/api/my-account/identities/${encodeURIComponent(target)}/access-token`;
   const res = await fetcher(url, {
-    headers: { Authorization: `Bearer ${m2mToken}`, Accept: "application/json" },
+    headers: { Authorization: `Bearer ${userAccessToken}`, Accept: "application/json" },
   });
   if (!res.ok) return undefined;
   const data = (await res.json()) as { accessToken?: string; access_token?: string };

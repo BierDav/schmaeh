@@ -73,7 +73,7 @@ export async function listRepositories(options: {
     Accept: "application/json",
     "User-Agent": "schmaeh",
   };
-  if (token) headers.Authorization = `token ${token}`;
+  if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetcher(endpoint, { headers });
   if (!res.ok) throw new Error(`Gitea API error (${res.status})`);
