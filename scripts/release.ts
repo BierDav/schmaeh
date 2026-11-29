@@ -43,11 +43,6 @@ if (values.retry) {
       !git("diff", "--name-only", `v${previous}`, "HEAD").split("\n").some(file => shipped.test(file)))) {
     result = { release: false, reason: "No SDK changes since the last release (or no manual release yet)." };
   } else {
-    const registry = await fetch(`https://registry.npmjs.org/${encodeURIComponent(manifest.name)}`);
-    if (registry.ok) {
-      const { versions } = await registry.json() as { versions: Record<string, unknown> };
-      for (const version of Object.keys(versions)) occupied.add(version);
-    } else if (registry.status !== 404) throw new Error(`npm registry returned ${registry.status}`);
     let base = manifest.version;
     if (stable) {
       const [major, minor, patch] = stable.split(".").map(Number) as [number, number, number];
