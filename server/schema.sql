@@ -97,3 +97,23 @@ ALTER TABLE project_connections
   ADD COLUMN IF NOT EXISTS last_maintenance_at timestamptz,
   ADD COLUMN IF NOT EXISTS last_maintenance_status text,
   ADD COLUMN IF NOT EXISTS last_maintenance_summary text;
+
+CREATE TABLE IF NOT EXISTS translation_jobs (
+  id text PRIMARY KEY,
+  project text NOT NULL,
+  locale text NOT NULL,
+  locale_name text NOT NULL DEFAULT '',
+  status text NOT NULL DEFAULT 'running',
+  total_keys integer NOT NULL DEFAULT 0,
+  completed_keys integer NOT NULL DEFAULT 0,
+  failed_keys integer NOT NULL DEFAULT 0,
+  current_chunk integer NOT NULL DEFAULT 0,
+  total_chunks integer NOT NULL DEFAULT 0,
+  message text NOT NULL DEFAULT '',
+  started_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS translation_jobs_project_started
+  ON translation_jobs (project, started_at DESC);
