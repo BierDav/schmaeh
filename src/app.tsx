@@ -157,6 +157,7 @@ export function App() {
   const [error, setError] = createSignal("", writes);
   let running = false;
   let searchField: HTMLInputElement | undefined;
+  let profileMenu: HTMLDetailsElement | undefined;
 
   async function loadConnections(token = "") {
     try {
@@ -186,15 +187,29 @@ export function App() {
         if (cfg.user) void loadConnections();
       })
       .catch(() => {});
-    const slash = (event: KeyboardEvent) => {
+    const closeMenu = (event: MouseEvent) => {
+      if (profileMenu?.open && !profileMenu.contains(event.target as Node)) {
+        profileMenu.open = false;
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && profileMenu?.open) {
+        profileMenu.open = false;
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || !searchField) return;
       if (target?.closest("input, textarea, select, [contenteditable]")) return;
       event.preventDefault();
       searchField.focus();
     };
-    document.addEventListener("keydown", slash);
-    return () => { controller.abort(); document.removeEventListener("keydown", slash); };
+    document.addEventListener("click", closeMenu);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      controller.abort();
+      document.removeEventListener("click", closeMenu);
+      document.removeEventListener("keydown", onKey);
+    };
   });
 
   async function work(task: () => Promise<void>): Promise<boolean> {
@@ -329,7 +344,7 @@ export function App() {
           <span>Schmäh</span>
         </a>
         <div class="chrome-tools">
-          <details class="profile-menu">
+          <details class="profile-menu" ref={el => { profileMenu = el; }}>
             <summary class="profile-trigger" aria-label={auth().user ? (auth().user?.name || auth().user?.username || "Profile") : t("language")}>
               <Show
                 when={auth().user?.picture}
@@ -344,6 +359,9 @@ export function App() {
               <span class="profile-name">
                 {auth().user ? (auth().user?.name || auth().user?.username || auth().user?.email) : (auth().enabled ? t("signInWith", { provider: auth().providerName ?? "Quickme" }) : languages[locale()])}
               </span>
+              <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
             </summary>
             <div class="profile-popover">
               <Show when={auth().user}>
@@ -354,23 +372,42 @@ export function App() {
                   </div>
                 )}
               </Show>
-              <label class="profile-lang">
-                {t("language")}
-                <select aria-label={t("language")} value={locale()} onChange={event => { void setLocale(event.currentTarget.value); }}>
-                  <For each={Object.entries(languages)}>{([tag, name]) => <option value={tag} lang={tag}>{name}</option>}</For>
-                </select>
-              </label>
+              <div class="profile-lang">
+                <span class="profile-section-label">{t("language")}</span>
+                <div class="lang-options" role="radiogroup" aria-label={t("language")}>
+                  <For each={Object.entries(languages)}>{([tag, name]) => (
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={locale() === tag ? "true" : "false"}
+                      class="lang-option"
+                      data-active={locale() === tag ? "" : undefined}
+                      lang={tag}
+                      onClick={() => { void setLocale(tag); }}
+                    >
+                      <span>{name}</span>
+                      <Show when={locale() === tag}>
+                        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                          <path d="M3.5 8.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                      </Show>
+                    </button>
+                  )}</For>
+                </div>
+              </div>
               <Show when={auth().enabled}>
-                <Show
-                  when={auth().user}
-                  fallback={
-                    <a class="auth-link profile-action" href="/api/auth/login">
-                      {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
-                    </a>
-                  }
-                >
-                  <button type="button" class="quiet profile-action" onClick={() => void signOut()}>{t("signOut")}</button>
-                </Show>
+                <div class="profile-footer">
+                  <Show
+                    when={auth().user}
+                    fallback={
+                      <a class="auth-link profile-action" href="/api/auth/login">
+                        {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
+                      </a>
+                    }
+                  >
+                    <button type="button" class="quiet profile-action" onClick={() => { if (profileMenu) profileMenu.open = false; void signOut(); }}>{t("signOut")}</button>
+                  </Show>
+                </div>
               </Show>
             </div>
           </details>
@@ -378,19 +415,73 @@ export function App() {
       </header>
 
       <div class="shell" data-open={workspace() ? "" : undefined}>
-        <aside class="rail" aria-label={t("workspace")}>
+        <Show when={workspace()}>{ws =>
+          <aside class="rail" aria-label={t("workspace")}>
+            <section class="context">
+              <h1>{ws().project}</h1>
+              <p class="direction">
+                <span lang={catalog()?.sourceLocale}>{catalog()?.sourceLocale}</span>
+                <span class="arrow" aria-hidden="true">→</span><span class="visually-hidden">{t("to")}</span>
+                <span lang={ws().locale}>{ws().locale}</span>
+              </p>
+              <dl>
+                <div><dt>{t("channel")}</dt><dd>{ws().channel}</dd></div>
+                <div><dt>{t("catalog")}</dt><dd><code title={ws().catalog}>{ws().catalog.slice(0, 12)}</code></dd></div>
+              </dl>
+            </section>
+
+            <section class="progress" aria-label={t("reviewProgress")}>
+              <div class="meter" role="img"
+                aria-label={t("progressSummary", { ...counts(), total: items().length })}>
+                <span class="seg approved" style={{ width: share(counts().approved) }} />
+                <span class="seg draft" style={{ width: share(counts().draft) }} />
+              </div>
+              <p>{tx("approvedOf", { approved: <strong>{counts().approved}</strong>, total: String(items().length) })}</p>
+              <Show when={unbound()}><p class="hint">{t("unboundFunctions", { count: unbound() })}</p></Show>
+            </section>
+
+            <section class="publish">
+              <button type="button" class="publish-button" onClick={publish} disabled={busy() || !reviewedCount()}>
+                {t("publishButton", { count: reviewedCount(), channel: ws().channel })}
+              </button>
+              <p class="hint">{t("publishHint")}</p>
+            </section>
+
+            <button type="button" class="quiet" onClick={() => setWorkspace(undefined)}>{t("projectsTitle")}</button>
+
+            <div class="feedback" aria-live="polite">
+              <Show when={busy()}><p class="working">{t("working")}</p></Show>
+              <Show when={notice().length}><p class="notice">{notice().map(message => t(...message)).join(" ")}</p></Show>
+              <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
+            </div>
+          </aside>
+        }</Show>
+
+        <main class="stage" aria-busy={busy() ? "true" : undefined}>
+          <Show when={wizardOpen()} fallback={
           <Show when={workspace()} fallback={
-            <section class="setup">
+            <section class="projects-page">
               <div class="projects-head">
-                <h1>{t("projectsTitle")}</h1>
+                <div>
+                  <h1>{t("projectsTitle")}</h1>
+                  <p class="lede">{t("welcome")}</p>
+                </div>
                 <Show when={auth().user}>
                   <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
                 </Show>
               </div>
+
+              <div class="feedback" aria-live="polite">
+                <Show when={busy()}><p class="working">{t("working")}</p></Show>
+                <Show when={notice().length}><p class="notice">{notice().map(message => t(...message)).join(" ")}</p></Show>
+                <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
+              </div>
+
               <Show
                 when={auth().user || !auth().enabled}
                 fallback={
-                  <div class="projects-empty">
+                  <div class="projects-empty-card">
+                    <img src={mark} alt="" width="48" height="48" />
                     <p class="lede">{t("projectsSignInHint")}</p>
                     <a class="auth-link" href="/api/auth/login">
                       {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
@@ -401,83 +492,34 @@ export function App() {
                 <Show
                   when={connections().length > 0}
                   fallback={
-                    <div class="projects-empty">
+                    <div class="projects-empty-card">
+                      <img src={mark} alt="" width="48" height="48" />
                       <p class="lede">{t("projectsEmpty")}</p>
-                      <Show when={!auth().user}>
-                        <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
-                      </Show>
+                      <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
                     </div>
                   }
                 >
-                  <ul class="connection-list">
+                  <ul class="projects-grid">
                     <For each={connections()}>{conn => (
                       <li>
-                        <button type="button" class="connection-item" onClick={() => openProject(conn)}>
-                          <strong>{conn.project}</strong>
-                          <span class="connection-meta">{conn.provider} · {conn.owner}/{conn.repo} ({conn.branch})</span>
-                          <span class="connection-meta">{conn.default_locale} · {conn.default_channel}</span>
+                        <button type="button" class="project-card" onClick={() => openProject(conn)}>
+                          <div class="project-card-top">
+                            <strong>{conn.project}</strong>
+                            <span class="badge">{conn.provider === "gitea" ? "Gitea" : "GitHub"}</span>
+                          </div>
+                          <code class="project-repo">{conn.owner}/{conn.repo}</code>
+                          <div class="project-card-meta">
+                            <span>{conn.branch}</span>
+                            <span>·</span>
+                            <span>{conn.default_locale}</span>
+                            <span>·</span>
+                            <span>{conn.default_channel}</span>
+                          </div>
                         </button>
                       </li>
                     )}</For>
                   </ul>
                 </Show>
-              </Show>
-            </section>
-          }>{ws =>
-            <>
-              <section class="context">
-                <h1>{ws().project}</h1>
-                <p class="direction">
-                  <span lang={catalog()?.sourceLocale}>{catalog()?.sourceLocale}</span>
-                  <span class="arrow" aria-hidden="true">→</span><span class="visually-hidden">{t("to")}</span>
-                  <span lang={ws().locale}>{ws().locale}</span>
-                </p>
-                <dl>
-                  <div><dt>{t("channel")}</dt><dd>{ws().channel}</dd></div>
-                  <div><dt>{t("catalog")}</dt><dd><code title={ws().catalog}>{ws().catalog.slice(0, 12)}</code></dd></div>
-                </dl>
-              </section>
-
-              <section class="progress" aria-label={t("reviewProgress")}>
-                <div class="meter" role="img"
-                  aria-label={t("progressSummary", { ...counts(), total: items().length })}>
-                  <span class="seg approved" style={{ width: share(counts().approved) }} />
-                  <span class="seg draft" style={{ width: share(counts().draft) }} />
-                </div>
-                <p>{tx("approvedOf", { approved: <strong>{counts().approved}</strong>, total: String(items().length) })}</p>
-                <Show when={unbound()}><p class="hint">{t("unboundFunctions", { count: unbound() })}</p></Show>
-              </section>
-
-              <section class="publish">
-                <button type="button" class="publish-button" onClick={publish} disabled={busy() || !reviewedCount()}>
-                  {t("publishButton", { count: reviewedCount(), channel: ws().channel })}
-                </button>
-                <p class="hint">{t("publishHint")}</p>
-              </section>
-
-              <button type="button" class="quiet" onClick={() => setWorkspace(undefined)}>{t("projectsTitle")}</button>
-            </>
-          }</Show>
-          <div class="feedback" aria-live="polite">
-            <Show when={busy()}><p class="working">{t("working")}</p></Show>
-            <Show when={notice().length}><p class="notice">{notice().map(message => t(...message)).join(" ")}</p></Show>
-            <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-          </div>
-        </aside>
-
-        <main class="stage" aria-busy={busy() ? "true" : undefined}>
-          <Show when={wizardOpen()} fallback={
-          <Show when={workspace()} fallback={
-            <section class="welcome">
-              <img src={mark} alt="" width="96" height="96" />
-              <h2>{t("welcome")}</h2>
-              <ol class="flow">
-                <li>{tx("importStep", { action: <strong>{t("importVerb")}</strong> })}</li>
-                <li>{tx("translateStep", { action: <strong>{t("translateVerb")}</strong> })}</li>
-                <li>{tx("approveStep", { action: <strong>{t("approveVerb")}</strong> })}</li>
-              </ol>
-              <Show when={auth().user}>
-                <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
               </Show>
             </section>
           }>
