@@ -7,6 +7,7 @@ on:
       - .github/workflows/container.yml
       - .dockerignore
       - Dockerfile
+      - LICENSE
       - bun.lock
       - index.html
       - package.json
@@ -42,6 +43,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: type=sha,format=long
+          labels: org.opencontainers.image.licenses=Apache-2.0
       - uses: docker/build-push-action@v6
         with:
           context: .
