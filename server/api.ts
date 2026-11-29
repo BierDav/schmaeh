@@ -2,6 +2,7 @@ import type { SQL } from "bun";
 import type { makeTranslator } from "./ai";
 import {
   createLoginRedirect,
+  getFederatedAccessToken,
   getSessionUser,
   handleOAuthCallback,
   logoutSession,
@@ -158,10 +159,19 @@ export function createApi(
         const host = (url.searchParams.get("host")?.trim() || linked?.host ||
           (provider === "github" ? "https://github.com" : auth?.giteaUrl ?? "https://gitea.quickme.at"));
         const username = url.searchParams.get("owner")?.trim() || linked?.username || access.user?.username;
-        const token = request.headers.get("X-Git-Token")?.trim() || undefined;
+        const headerToken = request.headers.get("X-Git-Token")?.trim() || undefined;
+        let token = headerToken;
+        let tokenSource: "header" | "vault" | "public" = headerToken ? "header" : "public";
+        if (!token && auth?.m2m && access.user?.sub && linked?.target) {
+          const vaultToken = await getFederatedAccessToken(auth, access.user.sub, linked.target);
+          if (vaultToken) {
+            token = vaultToken;
+            tokenSource = "vault";
+          }
+        }
         try {
           const repos = await listRepositories({ provider, host, username, token });
-          return data({ provider, host, username: username ?? null, repos });
+          return data({ provider, host, username: username ?? null, tokenSource, repos });
         } catch (err) {
           return fail(err instanceof Error ? err.message : "Could not load repositories", 502);
         }
