@@ -2,7 +2,7 @@ import { SQL } from "bun";
 import { createApi } from "./api";
 import { makeTranslator, proxyOptions } from "./ai";
 import { oauthConfig } from "./auth";
-import { startMaintenanceScheduler } from "./maintenance";
+import { startMaintenanceScheduler, syncSelfCatalog } from "./maintenance";
 
 const db = Bun.env.DATABASE_URL ? new SQL({ url: Bun.env.DATABASE_URL, maxLifetime: 60 }) : undefined;
 const dist = new URL("../dist/", import.meta.url);
@@ -13,6 +13,7 @@ const auth = oauthConfig(Bun.env);
 const translator = proxy && makeTranslator(proxy);
 const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, translator, auth);
 startMaintenanceScheduler(db, { auth, translate: translator });
+void syncSelfCatalog(db, translator);
 
 const server = Bun.serve({
   maxRequestBodySize: 8 * 1024 * 1024,
