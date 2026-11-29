@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: npm release channel (version is computed)
+        description: SDK release channel (version is computed)
         type: choice
         options: [stable, alpha, beta, rc, nightly]
         default: stable
       archive_only:
-        description: Publish the checked tarball on GitHub only (for npm bootstrap)
+        description: Publish the checked tarball on GitHub Releases only
         type: boolean
         default: false
       retry_last_release:
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   version:
     name: Reserve version
-    if: github.event_name != 'schedule' || vars.NPM_PUBLISH_ENABLED == 'true'
+    if: github.event_name != 'schedule' || vars.GHCR_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -81,12 +81,26 @@ jobs:
       - name: Pack the reserved version
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           bun -e 'const path="packages/client/package.json"; const data=await Bun.file(path).json(); data.version=process.env.VERSION; await Bun.write(path,JSON.stringify(data,null,2)+"\n");'
-          mkdir -p "$RUNNER_TEMP/npm"
+          archive="$RUNNER_TEMP/npm"
+          mkdir -p "$archive"
           cd packages/client
-          bun pm pack --destination "$RUNNER_TEMP/npm"
-          mv "$RUNNER_TEMP/npm/schmaeh-client-$VERSION.tgz" "$RUNNER_TEMP/npm/schmaeh-client.tgz"
+          bun pm pack --destination "$archive"
+          mv "$archive/schmaeh-client-$VERSION.tgz" "$archive/schmaeh-client.tgz"
+
+          # A retry may add a registry copy to a release that already has a tarball.
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            mkdir -p "$archive/existing" "$archive/rebuilt"
+            gh release download "v$VERSION" --pattern schmaeh-client.tgz --dir "$archive/existing"
+            tar -xzf "$archive/existing/schmaeh-client.tgz" -C "$archive/existing"
+            tar -xzf "$archive/schmaeh-client.tgz" -C "$archive/rebuilt"
+            diff -qr "$archive/existing/package" "$archive/rebuilt/package"
+            mv "$archive/existing/schmaeh-client.tgz" "$archive/schmaeh-client.tgz"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: npm-client
@@ -94,34 +108,43 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish to npm
+    name: Publish SDK to GHCR
     needs: [version, check]
     if: '!inputs.archive_only'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      id-token: write
+      packages: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: npm-client
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "24"
-          registry-url: https://registry.npmjs.org
-      - name: Publish the checked tarball
+      - uses: oras-project/setup-oras@v1
+      - name: Publish the checked tarball as an OCI artifact
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          DIST_TAG: ${{ needs.version.outputs.tag }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          REVISION: ${{ needs.version.outputs.revision }}
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if existing="$(env -u NODE_AUTH_TOKEN npm view "@schmaeh/client@$VERSION" dist.integrity --json)"; then
-            expected="sha512-$(openssl dgst -sha512 -binary schmaeh-client.tgz | openssl base64 -A)"
-            [ "$(jq -r '.' <<<"$existing")" = "$expected" ]
+          printf '%s' "$GHCR_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="ghcr.io/${GITHUB_REPOSITORY,,}-client:$VERSION"
+          type='application/vnd.schmaeh.client.v1'
+          digest="sha256:$(sha256sum schmaeh-client.tgz | cut -d' ' -f1)"
+          if existing="$(oras manifest fetch "$ref" 2>&1)"; then
+            jq -e --arg type "$type" --arg digest "$digest" --arg revision "$REVISION" \
+              '.artifactType == $type and [.layers[].digest] == [$digest] and .annotations["org.opencontainers.image.revision"] == $revision' \
+              <<<"$existing" >/dev/null
+          elif [[ "$existing" == *'not found'* || "$existing" == *'MANIFEST_UNKNOWN'* ]]; then
+            oras push "$ref" --artifact-type "$type" \
+              --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --annotation "org.opencontainers.image.revision=$REVISION" \
+              --annotation "org.opencontainers.image.version=$VERSION" \
+              schmaeh-client.tgz:application/tar+gzip
           else
-            npm publish ./schmaeh-client.tgz --provenance --access public --tag "$DIST_TAG"
+            printf '%s\n' "$existing" >&2
+            exit 1
           fi
 
   release:

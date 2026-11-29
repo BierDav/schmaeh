@@ -39,10 +39,14 @@ Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to gene
 Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmäh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.
 
 
-## npm releases
+## SDK releases
 
-Run the GitHub **Release** workflow on `main` and pick a channel. It reserves the version and source commit, builds and checks that commit, publishes the exact tarball to npm, and attaches it to a GitHub release. The stable channel uses npm's `latest` tag. Enable scheduled nightlies by setting the Actions repository variable `NPM_PUBLISH_ENABLED=true`. Nightlies skip revisions without SDK changes. Use **Retry the latest reservation** to recover a failed release without changing its source or version.
+Run the GitHub **Release** workflow on `main` and pick a channel. It reserves the version and source commit, builds and checks that commit, publishes the npm tarball as an OCI artifact at `ghcr.io/bierdav/schmaeh-client:<version>`, and attaches the same tarball to a GitHub release. The workflow uses GitHub's Actions token to publish. Enable scheduled nightlies by setting the Actions repository variable `GHCR_PUBLISH_ENABLED=true`. Nightlies skip revisions without SDK changes. Use **Retry the latest reservation** to recover a failed release without changing its source or version.
 
-If registry credentials are still being set up, **Archive only** makes the checked tarball available on GitHub. Use **Retry the latest reservation** later to publish that same version to npm.
+Use the GitHub release URL for direct installs with Bun or npm:
 
-For first publication, configure a scoped npm publishing token in the repository's `NPM_TOKEN` Actions secret. For later releases you can configure npm Trusted Publishing for `BierDav/schmaeh` and `release.yml`, then remove the token.
+```sh
+bun add https://github.com/BierDav/schmaeh/releases/download/v0.1.0/schmaeh-client.tgz
+```
+
+To install a tarball fetched from GHCR, run `oras pull ghcr.io/bierdav/schmaeh-client:0.1.0` and then `bun add ./schmaeh-client.tgz`. The **Archive only** option limits a release to the GitHub download.
