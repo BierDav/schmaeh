@@ -21,7 +21,11 @@ export function safePart(key: string): boolean {
 
 export function localeTag(value: string): string {
   const locale = Intl.getCanonicalLocales(value)[0];
-  if (!locale || new Intl.Locale(locale).baseName !== locale) throw new RangeError("Use a base BCP 47 locale tag");
+  if (!locale) throw new RangeError("Use a valid BCP 47 locale tag");
+  const base = new Intl.Locale(locale).baseName;
+  if (locale !== base && !/^-x(?:-[A-Za-z0-9]{1,8})+$/.test(locale.slice(base.length))) {
+    throw new RangeError("Use a base BCP 47 locale tag or private-use -x- dialect tag");
+  }
   return locale;
 }
 
