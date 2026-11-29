@@ -156,5 +156,11 @@
   "agentsHeading": "Translation agents",
   "agentRunning": "Running",
   "agentCompleted": "Completed",
-  "agentError": "Error"
+  "agentError": "Error",
+  "unusedKeysHeading": "Unused keys",
+  "unusedKeysHint": "Keys kept from earlier catalogs so older app versions or future reuse keep their translations. Never pruned automatically.",
+  "cleanupTitle": "Unused translation keys",
+  "cleanupHint": "Remove stored translations for keys no longer present in the latest synced catalog.",
+  "cleanupButton": "Clean up unused keys",
+  "cleanupDone": "Removed {{ keys }} unused key(s) ({{ rows }} translation rows)."
 }

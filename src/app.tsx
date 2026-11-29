@@ -58,6 +58,7 @@ type ProjectOverview = {
   } | null;
   locales: ProjectLocaleStatus[];
   jobs?: TranslationJob[];
+  unusedKeys?: string[];
 };
 
 type LocalePreset = {
@@ -531,6 +532,19 @@ export function App() {
     }, 2500);
     return () => clearInterval(id);
   });
+
+  function cleanupUnusedKeys() {
+    const project = selectedProject();
+    if (!project) return;
+    void work(async () => {
+      const res = await request<{ removedKeys: number; removedRows: number }>(
+        `/api/projects/${encodeURIComponent(project)}/cleanup`,
+        "POST",
+      );
+      await loadOverview(project);
+      setNotice([["cleanupDone", { keys: res.removedKeys, rows: res.removedRows }]]);
+    });
+  }
 
   function disconnectProject() {
     const project = selectedProject();
@@ -1095,6 +1109,20 @@ export function App() {
                           }}</For>
                         </ul>
                       </Show>
+
+                      <Show when={(ov().unusedKeys?.length ?? 0) > 0}>
+                        <details class="agents-panel">
+                          <summary class="section-head" style={{ cursor: "pointer" }}>
+                            <h2>{t("unusedKeysHeading")} ({ov().unusedKeys?.length ?? 0})</h2>
+                            <span class="hint">{t("unusedKeysHint")}</span>
+                          </summary>
+                          <div class="preset-chips" style={{ "margin-top": "0.65rem" }}>
+                            <For each={ov().unusedKeys ?? []}>{key => (
+                              <code class="locale-code">{key}</code>
+                            )}</For>
+                          </div>
+                        </details>
+                      </Show>
                     </section>
                   </Show>
 
@@ -1305,6 +1333,21 @@ export function App() {
                           <button type="submit" class="primary" disabled={busy()}>{t("maintenanceSave")}</button>
                         </div>
                       </form>
+
+                      <div class="settings-card">
+                        <h2>{t("cleanupTitle")} ({ov().unusedKeys?.length ?? 0})</h2>
+                        <p class="hint">{t("cleanupHint")}</p>
+                        <div class="wizard-actions">
+                          <button
+                            type="button"
+                            class="quiet"
+                            disabled={busy() || (ov().unusedKeys?.length ?? 0) === 0}
+                            onClick={cleanupUnusedKeys}
+                          >
+                            {t("cleanupButton")}
+                          </button>
+                        </div>
+                      </div>
 
                       <div class="settings-card danger-card">
                         <h2>{t("dangerZone")}</h2>
