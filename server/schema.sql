@@ -49,3 +49,31 @@ CREATE TABLE IF NOT EXISTS releases (
   PRIMARY KEY (project, channel, catalog, locale),
   FOREIGN KEY (project, channel, catalog, locale, digest) REFERENCES bundles
 );
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id text PRIMARY KEY,
+  subject text NOT NULL,
+  provider text NOT NULL,
+  profile jsonb NOT NULL,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS sessions_expires_at ON sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS project_connections (
+  project text PRIMARY KEY,
+  provider text NOT NULL,
+  host text NOT NULL,
+  owner text NOT NULL,
+  repo text NOT NULL,
+  branch text NOT NULL DEFAULT 'main',
+  catalog_path text NOT NULL DEFAULT '',
+  default_channel text NOT NULL DEFAULT 'stable',
+  default_locale text NOT NULL DEFAULT 'de-AT',
+  linked_user_id text,
+  linked_username text,
+  created_by text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

@@ -4,6 +4,7 @@ import { compatible, placeholders, wellFormed } from "../packages/client/src/pro
 import mark from "./assets/mark.svg";
 import { buildCatalog, initLocale, languages, locale, setLocale, t, tx, type Message } from "./i18n";
 import { project as selfProject } from "./i18n/catalog";
+import { ConnectionWizard, type AuthConfig, type ProjectConnection } from "./wizard";
 
 type Draft = { key: string; value: string; reviewed: boolean };
 type Workspace = { project: string; channel: string; catalog: string; locale: string; token: string };
@@ -17,8 +18,12 @@ const placeholderPattern = /(\{\{\s*\w+\s*\}\})/g;
 const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 
 async function request<T>(url: string, token: string, method = "GET", data?: unknown): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(url, {
-    method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    method,
+    credentials: "same-origin",
+    headers,
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   const result = await response.json();
@@ -139,6 +144,12 @@ function Row(props: {
 
 export function App() {
   const [health, setHealth] = createSignal<"healthChecking" | "healthConnected" | "healthDatabaseUnavailable" | "healthServerUnavailable">("healthChecking", writes);
+  const [auth, setAuth] = createSignal<AuthConfig>({ enabled: false, giteaUrl: "https://gitea.quickme.at", user: null }, writes);
+  const [connections, setConnections] = createSignal<ProjectConnection[]>([], writes);
+  const [wizardOpen, setWizardOpen] = createSignal(false, writes);
+  const [formProject, setFormProject] = createSignal("heller", writes);
+  const [formLocale, setFormLocale] = createSignal("de-AT", writes);
+  const [formChannel, setFormChannel] = createSignal("stable", writes);
   const [workspace, setWorkspace] = createSignal<Workspace | undefined>(undefined, writes);
   const [catalogId, setCatalogId] = createSignal("", writes);
   const [catalog, setCatalog] = createSignal<Catalog | undefined>(undefined, writes);
@@ -152,13 +163,38 @@ export function App() {
   let running = false;
   let searchField: HTMLInputElement | undefined;
 
+  async function loadConnections(token = "") {
+    try {
+      const result = await request<{ connections: ProjectConnection[] }>("/api/connections", token);
+      setConnections(result.connections ?? []);
+    } catch {
+      // Unauthenticated or DB unavailable; ignore silently until signed in.
+    }
+  }
+
   onSettled(() => {
     void initLocale();
+    const params = new URLSearchParams(window.location.search);
+    const authErr = params.get("authError");
+    if (authErr) {
+      setError(authErr);
+      params.delete("authError");
+      const clean = params.toString();
+      window.history.replaceState({}, "", clean ? `/?${clean}` : "/");
+    }
     const controller = new AbortController();
     void fetch("/api/health", { signal: controller.signal }).then(
       response => { setHealth(response.ok ? "healthConnected" : "healthDatabaseUnavailable"); },
       () => { if (!controller.signal.aborted) setHealth("healthServerUnavailable"); },
     );
+    void fetch("/api/auth/config", { signal: controller.signal, credentials: "same-origin" })
+      .then(res => (res.ok ? res.json() : undefined))
+      .then((cfg: AuthConfig | undefined) => {
+        if (!cfg) return;
+        setAuth(cfg);
+        if (cfg.user) void loadConnections();
+      })
+      .catch(() => {});
     const slash = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || !searchField) return;
@@ -193,7 +229,7 @@ export function App() {
     const ws: Workspace = {
       project: String(input.get("project")).trim(), channel: String(input.get("channel")).trim(),
       catalog: String(input.get("catalog")).trim(), locale: String(input.get("locale")).trim(),
-      token: String(input.get("token")),
+      token: String(input.get("token") ?? ""),
     };
     const file = input.get("file");
     void work(async () => {
@@ -291,14 +327,29 @@ export function App() {
     setPage(0);
   }
 
+  async function signOut() {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    setAuth(current => ({ ...current, user: null }));
+    setConnections([]);
+    setWizardOpen(false);
+  }
+
+  function applyConnection(conn: ProjectConnection) {
+    setFormProject(conn.project);
+    setFormLocale(conn.default_locale);
+    setFormChannel(conn.default_channel);
+  }
+
   const connectForm = () => (
     <form class="connect" onSubmit={connect}>
-      <label>{t("project")}<input name="project" value={workspace()?.project ?? "heller"} required autocomplete="off" spellcheck={false} /></label>
+      <label>{t("project")}<input name="project" value={workspace()?.project ?? formProject()} onInput={e => setFormProject(e.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
       <div class="pair-fields">
-        <label>{t("targetLocale")}<input name="locale" value={workspace()?.locale ?? "de-AT"} required autocomplete="off" spellcheck={false} /></label>
-        <label>{t("channel")}<input name="channel" value={workspace()?.channel ?? "stable"} required autocomplete="off" spellcheck={false} /></label>
+        <label>{t("targetLocale")}<input name="locale" value={workspace()?.locale ?? formLocale()} onInput={e => setFormLocale(e.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
+        <label>{t("channel")}<input name="channel" value={workspace()?.channel ?? formChannel()} onInput={e => setFormChannel(e.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
       </div>
-      <label>{t("adminToken")}<input name="token" type="password" value={workspace()?.token ?? ""} autocomplete="off" required /></label>
+      <Show when={!auth().user}>
+        <label>{t("adminToken")}<input name="token" type="password" value={workspace()?.token ?? ""} autocomplete="off" required /></label>
+      </Show>
       <fieldset class="source-choice">
         <legend>{t("catalog")}</legend>
         <label>{t("importFile")}<input name="file" type="file" accept=".json,application/json" /></label>
@@ -321,6 +372,27 @@ export function App() {
           <p class="health" data-ok={health() === "healthChecking" ? undefined : String(health() === "healthConnected")} aria-live="polite">
             <span class="pip" aria-hidden="true" />{t(health())}
           </p>
+          <Show when={auth().enabled}>
+            <div class="auth-bar">
+              <Show
+                when={auth().user}
+                fallback={
+                  <a class="auth-link" href="/api/auth/login">
+                    {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
+                  </a>
+                }
+              >
+                {user => (
+                  <>
+                    <span class="auth-user">
+                      {t("signedInAs", { user: user().name || user().username || user().email || user().sub })}
+                    </span>
+                    <button type="button" class="quiet auth-signout" onClick={() => void signOut()}>{t("signOut")}</button>
+                  </>
+                )}
+              </Show>
+            </div>
+          </Show>
           <select aria-label={t("language")} value={locale()} onChange={event => { void setLocale(event.currentTarget.value); }}>
             <For each={Object.entries(languages)}>{([tag, name]) => <option value={tag} lang={tag}>{name}</option>}</For>
           </select>
@@ -334,6 +406,24 @@ export function App() {
               <h1>{t("openCatalog")}</h1>
               <p class="lede">{t("openDescription")}</p>
               {connectForm()}
+              <Show when={auth().user || connections().length > 0}>
+                <div class="connections">
+                  <button type="button" class="quiet" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
+                  <Show when={connections().length > 0}>
+                    <h2>{t("savedConnections")}</h2>
+                    <ul class="connection-list">
+                      <For each={connections()}>{conn => (
+                        <li>
+                          <button type="button" class="connection-item" onClick={() => applyConnection(conn)}>
+                            <strong>{conn.project}</strong>
+                            <span class="connection-meta">{conn.provider} · {conn.owner}/{conn.repo} ({conn.branch})</span>
+                          </button>
+                        </li>
+                      )}</For>
+                    </ul>
+                  </Show>
+                </div>
+              </Show>
             </section>
           }>{ws =>
             <>
@@ -381,6 +471,7 @@ export function App() {
         </aside>
 
         <main class="stage" aria-busy={busy() ? "true" : undefined}>
+          <Show when={wizardOpen()} fallback={
           <Show when={workspace()} fallback={
             <section class="welcome">
               <img src={mark} alt="" width="96" height="96" />
@@ -390,6 +481,9 @@ export function App() {
                 <li>{tx("translateStep", { action: <strong>{t("translateVerb")}</strong> })}</li>
                 <li>{tx("approveStep", { action: <strong>{t("approveVerb")}</strong> })}</li>
               </ol>
+              <Show when={auth().user}>
+                <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
+              </Show>
             </section>
           }>
             <div class="toolbar">
@@ -447,6 +541,19 @@ export function App() {
             <p class="keys">
               {tx("shortcuts", { approve: <><kbd>{mod}</kbd><kbd>{t("enter")}</kbd></>, save: <><kbd>{mod}</kbd><kbd>S</kbd></> })}
             </p>
+          </Show>
+          }>
+            <ConnectionWizard
+              auth={auth()}
+              token={workspace()?.token ?? ""}
+              onClose={() => setWizardOpen(false)}
+              onSaved={conn => {
+                setWizardOpen(false);
+                applyConnection(conn);
+                setNotice([["connectionSaved", { project: conn.project, repo: `${conn.owner}/${conn.repo}` }]]);
+                void loadConnections(workspace()?.token ?? "");
+              }}
+            />
           </Show>
         </main>
       </div>

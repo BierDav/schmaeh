@@ -1,5 +1,15 @@
 import type { SQL } from "bun";
 import type { makeTranslator } from "./ai";
+import {
+  createLoginRedirect,
+  getSessionUser,
+  handleOAuthCallback,
+  logoutSession,
+  type GitProvider,
+  type OAuthProviderConfig,
+  type SessionUser,
+} from "./auth";
+import { listRepositories } from "./git";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { timingSafeEqual } from "node:crypto";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release } from "../packages/client/src/protocol";
@@ -75,7 +85,28 @@ function entrySignature(catalog: Catalog, key: string) {
   return sha(canonical({ key, sourceLocale: catalog.sourceLocale, entry: catalog.entries[key] }));
 }
 
-export function createApi(db: SQL | undefined, adminToken: string | undefined, translate?: ReturnType<typeof makeTranslator>) {
+export function createApi(
+  db: SQL | undefined,
+  adminToken: string | undefined,
+  translate?: ReturnType<typeof makeTranslator>,
+  auth?: OAuthProviderConfig,
+) {
+  function hasAdminToken(request: Request): boolean {
+    if (!adminToken) return false;
+    return timingSafeEqual(
+      Buffer.from(sha(request.headers.get("Authorization") ?? "")),
+      Buffer.from(sha(`Bearer ${adminToken}`)),
+    );
+  }
+
+  async function authorize(request: Request): Promise<{ ok: true; user?: SessionUser } | { ok: false; response: Response }> {
+    if (hasAdminToken(request)) return { ok: true };
+    const user = await getSessionUser(request, db, auth);
+    if (user) return { ok: true, user };
+    if (!adminToken && !auth) return { ok: false, response: fail("Admin API is disabled", 503) };
+    return { ok: false, response: fail("Authentication required", 401) };
+  }
+
   return async function api(request: Request, path: string): Promise<Response> {
     try {
       if (path === "/api/health") {
@@ -83,6 +114,127 @@ export function createApi(db: SQL | undefined, adminToken: string | undefined, t
         if (!db) return fail("PostgreSQL unavailable", 503);
         await db`SELECT 1`;
         return data({ status: "ok" });
+      }
+
+      if (path === "/api/auth/config") {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        const user = await getSessionUser(request, db, auth);
+        return data({
+          enabled: Boolean(auth),
+          providerId: auth?.id,
+          providerName: auth?.name,
+          issuer: auth?.issuer,
+          giteaUrl: auth?.giteaUrl ?? "https://gitea.quickme.at",
+          user: user ?? null,
+        });
+      }
+
+      if (path === "/api/auth/login") {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        if (!auth) return fail("OAuth provider is not configured", 503);
+        return await createLoginRedirect(request, auth);
+      }
+
+      if (path === "/api/auth/callback") {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        if (!auth) return fail("OAuth provider is not configured", 503);
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        return await handleOAuthCallback(request, db, auth);
+      }
+
+      if (path === "/api/auth/logout") {
+        if (request.method !== "POST") return fail("Method not allowed", 405);
+        return await logoutSession(request, db, auth);
+      }
+
+      if (path === "/api/git/repos") {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        const url = new URL(request.url);
+        const provider = url.searchParams.get("provider");
+        if (provider !== "gitea" && provider !== "github") return fail("Choose gitea or github");
+        const linked = access.user?.linkedAccounts?.[provider as GitProvider];
+        const host = (url.searchParams.get("host")?.trim() || linked?.host ||
+          (provider === "github" ? "https://github.com" : auth?.giteaUrl ?? "https://gitea.quickme.at"));
+        const username = url.searchParams.get("owner")?.trim() || linked?.username || access.user?.username;
+        const token = request.headers.get("X-Git-Token")?.trim() || undefined;
+        try {
+          const repos = await listRepositories({ provider, host, username, token });
+          return data({ provider, host, username: username ?? null, repos });
+        } catch (err) {
+          return fail(err instanceof Error ? err.message : "Could not load repositories", 502);
+        }
+      }
+
+      if (path === "/api/connections") {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const rows = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
+          default_channel, default_locale, linked_user_id, linked_username, updated_at
+          FROM project_connections ORDER BY updated_at DESC, project ASC`;
+        return data({ connections: rows });
+      }
+
+      const connectionMatch = /^\/api\/connections\/([^/]+)$/.exec(path);
+      if (connectionMatch) {
+        const project = decodeURIComponent(connectionMatch[1]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+
+        if (request.method === "DELETE") {
+          await db`DELETE FROM project_connections WHERE project = ${project}`;
+          return data({ deleted: project });
+        }
+        if (request.method === "PUT") {
+          const value = await body(request);
+          if (!record(value)) return fail("Expected connection details");
+          const provider = value.provider;
+          if (provider !== "gitea" && provider !== "github") return fail("Provider must be gitea or github");
+          const host = typeof value.host === "string" ? value.host.trim().replace(/\/+$/, "") : "";
+          const owner = typeof value.owner === "string" ? value.owner.trim() : "";
+          const repo = typeof value.repo === "string" ? value.repo.trim() : "";
+          const branch = typeof value.branch === "string" && value.branch.trim() ? value.branch.trim() : "main";
+          const catalogPath = typeof value.catalogPath === "string" ? value.catalogPath.trim() : "";
+          const defaultChannel = typeof value.defaultChannel === "string" && slug.test(value.defaultChannel.trim())
+            ? value.defaultChannel.trim() : "stable";
+          const defaultLocale = typeof value.defaultLocale === "string" && tag(value.defaultLocale.trim())
+            ? tag(value.defaultLocale.trim())! : "de-AT";
+          if (!host || !owner || !repo) return fail("Host, owner, and repository are required");
+          const linked = access.user?.linkedAccounts?.[provider];
+          const linkedUserId = linked?.userId ?? null;
+          const linkedUsername = (typeof value.linkedUsername === "string" && value.linkedUsername.trim())
+            ? value.linkedUsername.trim() : (linked?.username ?? null);
+          const createdBy = access.user?.sub ?? null;
+
+          const [saved] = await db`INSERT INTO project_connections (
+              project, provider, host, owner, repo, branch, catalog_path,
+              default_channel, default_locale, linked_user_id, linked_username, created_by, updated_at
+            ) VALUES (
+              ${project}, ${provider}, ${host}, ${owner}, ${repo}, ${branch}, ${catalogPath},
+              ${defaultChannel}, ${defaultLocale}, ${linkedUserId}, ${linkedUsername}, ${createdBy}, now()
+            )
+            ON CONFLICT (project) DO UPDATE SET
+              provider = excluded.provider,
+              host = excluded.host,
+              owner = excluded.owner,
+              repo = excluded.repo,
+              branch = excluded.branch,
+              catalog_path = excluded.catalog_path,
+              default_channel = excluded.default_channel,
+              default_locale = excluded.default_locale,
+              linked_user_id = excluded.linked_user_id,
+              linked_username = excluded.linked_username,
+              updated_at = now()
+            RETURNING project, provider, host, owner, repo, branch, catalog_path,
+              default_channel, default_locale, linked_user_id, linked_username, updated_at`;
+          return data({ connection: saved });
+        }
+        return fail("Method not allowed", 405);
       }
 
       const delivery = /^\/v1\/projects\/([^/]+)\/channels\/([^/]+)\/catalogs\/([^/]+)\/(release\.json|locales\/([^/]+)\/([^/]+)\.json)$/.exec(path);
@@ -112,10 +264,8 @@ export function createApi(db: SQL | undefined, adminToken: string | undefined, t
         string, string, string | undefined, string | undefined, string | undefined,
       ];
       if (!slug.test(project) || revision && !digest.test(revision)) return notFound();
-      if (!adminToken) return fail("Admin API is disabled", 503);
-      if (!timingSafeEqual(Buffer.from(sha(request.headers.get("Authorization") ?? "")), Buffer.from(sha(`Bearer ${adminToken}`)))) {
-        return fail("Authentication required", 401);
-      }
+      const access = await authorize(request);
+      if (!access.ok) return access.response;
       if (!db) return fail("PostgreSQL unavailable", 503);
 
       if (!revision && request.method === "POST") {
