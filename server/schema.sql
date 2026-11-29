@@ -89,3 +89,11 @@ CREATE TABLE IF NOT EXISTS project_locales (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (project, locale)
 );
+
+ALTER TABLE project_connections
+  ADD COLUMN IF NOT EXISTS auto_sync_enabled boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS auto_sync_interval_minutes integer NOT NULL DEFAULT 1440,
+  ADD COLUMN IF NOT EXISTS auto_translate_enabled boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS last_maintenance_at timestamptz,
+  ADD COLUMN IF NOT EXISTS last_maintenance_status text,
+  ADD COLUMN IF NOT EXISTS last_maintenance_summary text;

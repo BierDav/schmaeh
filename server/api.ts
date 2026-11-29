@@ -13,6 +13,7 @@ import {
   type SessionUser,
 } from "./auth";
 import { fetchRepoCatalog, listRepositories } from "./git";
+import { runProjectMaintenance } from "./maintenance";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { timingSafeEqual } from "node:crypto";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release } from "../packages/client/src/protocol";
@@ -256,7 +257,9 @@ export function createApi(
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
         const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
-          default_channel, default_locale, linked_user_id, linked_username, updated_at
+          default_channel, default_locale, linked_user_id, linked_username, updated_at,
+          auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
+          last_maintenance_at, last_maintenance_status, last_maintenance_summary
           FROM project_connections WHERE project = ${project}`;
         if (!conn) return notFound();
 
@@ -420,6 +423,44 @@ export function createApi(
               updated_at = now()
             RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
           return data({ locale: saved });
+        }
+
+        return fail("Method not allowed", 405);
+      }
+
+      const maintMatch = /^\/api\/projects\/([^/]+)\/maintenance(?:\/(run))?$/.exec(path);
+      if (maintMatch) {
+        const project = decodeURIComponent(maintMatch[1]!);
+        const sub = maintMatch[2];
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+
+        if (sub === "run" && request.method === "POST") {
+          void runProjectMaintenance(db, project, { auth, translate, session: access.session });
+          return data({ started: true }, 202);
+        }
+
+        if (!sub && request.method === "PUT") {
+          const value = await body(request);
+          if (!record(value)) return fail("Expected maintenance schedule");
+          const autoSyncEnabled = Boolean(value.autoSyncEnabled);
+          const autoTranslateEnabled = Boolean(value.autoTranslateEnabled);
+          const rawInterval = Number(value.autoSyncIntervalMinutes ?? 1440);
+          const autoSyncIntervalMinutes = Number.isFinite(rawInterval)
+            ? Math.min(43_200, Math.max(15, Math.round(rawInterval)))
+            : 1440;
+          const [saved] = await db`UPDATE project_connections
+            SET auto_sync_enabled = ${autoSyncEnabled},
+                auto_sync_interval_minutes = ${autoSyncIntervalMinutes},
+                auto_translate_enabled = ${autoTranslateEnabled},
+                updated_at = now()
+            WHERE project = ${project}
+            RETURNING auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
+              last_maintenance_at, last_maintenance_status, last_maintenance_summary`;
+          if (!saved) return notFound();
+          return data({ maintenance: saved });
         }
 
         return fail("Method not allowed", 405);
