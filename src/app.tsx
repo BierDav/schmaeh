@@ -24,7 +24,14 @@ type ProjectLocaleStatus = {
 };
 
 type ProjectOverview = {
-  connection: ProjectConnection;
+  connection: ProjectConnection & {
+    auto_sync_enabled?: boolean;
+    auto_sync_interval_minutes?: number;
+    auto_translate_enabled?: boolean;
+    last_maintenance_at?: string | null;
+    last_maintenance_status?: string | null;
+    last_maintenance_summary?: string | null;
+  };
   latest: {
     catalog: string;
     commit: string | null;
@@ -252,6 +259,9 @@ export function App() {
   const [editBranch, setEditBranch] = createSignal("", writes);
   const [editChannel, setEditChannel] = createSignal("", writes);
   const [editCatalogPath, setEditCatalogPath] = createSignal("", writes);
+  const [autoSync, setAutoSync] = createSignal(false, writes);
+  const [autoInterval, setAutoInterval] = createSignal(1440, writes);
+  const [autoTranslate, setAutoTranslate] = createSignal(false, writes);
 
   let running = false;
   let searchField: HTMLInputElement | undefined;
@@ -277,6 +287,9 @@ export function App() {
       setEditBranch(data.connection.branch);
       setEditChannel(data.connection.default_channel);
       setEditCatalogPath(data.connection.catalog_path || "");
+      setAutoSync(Boolean(data.connection.auto_sync_enabled));
+      setAutoInterval(Number(data.connection.auto_sync_interval_minutes ?? 1440));
+      setAutoTranslate(Boolean(data.connection.auto_translate_enabled));
       const current = activeLocale();
       if (!current || !data.locales.some(l => l.locale === current)) {
         setActiveLocale(data.locales[0]?.locale ?? "");
@@ -453,6 +466,31 @@ export function App() {
       await loadOverview(conn.project);
       await loadConnections(false);
       setNotice([["settingsSaved"]]);
+    });
+  }
+
+  function saveMaintenance(event: SubmitEvent) {
+    event.preventDefault();
+    const project = selectedProject();
+    if (!project) return;
+    void work(async () => {
+      await request(`/api/projects/${encodeURIComponent(project)}/maintenance`, "PUT", {
+        autoSyncEnabled: autoSync(),
+        autoSyncIntervalMinutes: autoInterval(),
+        autoTranslateEnabled: autoTranslate(),
+      });
+      await loadOverview(project);
+      setNotice([["maintenanceSaved"]]);
+    });
+  }
+
+  function runMaintenanceNow() {
+    const project = selectedProject();
+    if (!project) return;
+    void work(async () => {
+      await request(`/api/projects/${encodeURIComponent(project)}/maintenance/run`, "POST");
+      setNotice([["maintenanceStarted"]]);
+      setTimeout(() => void loadOverview(project), 2500);
     });
   }
 
@@ -1180,6 +1218,51 @@ export function App() {
                           </ul>
                         </Show>
                       </div>
+
+                      <form class="settings-card" onSubmit={saveMaintenance}>
+                        <h2>{t("maintenanceTitle")}</h2>
+                        <p class="hint">{t("maintenanceSubtitle")}</p>
+                        <label class="toggle-row">
+                          <input type="checkbox" checked={autoSync()} onChange={e => setAutoSync(e.currentTarget.checked)} />
+                          <span>{t("maintenanceEnable")}</span>
+                        </label>
+                        <div class="preset-bar">
+                          <span class="profile-section-label">{t("maintenanceSchedule")}</span>
+                          <div class="preset-chips" role="radiogroup" aria-label={t("maintenanceSchedule")}>
+                            <For each={[
+                              { mins: 60, label: "Hourly" },
+                              { mins: 360, label: "Every 6 hours" },
+                              { mins: 720, label: "Every 12 hours" },
+                              { mins: 1440, label: "Daily" },
+                              { mins: 10080, label: "Weekly" },
+                            ]}>{opt => (
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={autoInterval() === opt.mins ? "true" : "false"}
+                                class="locale-pill"
+                                data-active={autoInterval() === opt.mins ? "" : undefined}
+                                onClick={() => setAutoInterval(opt.mins)}
+                              >
+                                {opt.label}
+                              </button>
+                            )}</For>
+                          </div>
+                        </div>
+                        <label class="toggle-row">
+                          <input type="checkbox" checked={autoTranslate()} onChange={e => setAutoTranslate(e.currentTarget.checked)} />
+                          <span>{t("maintenanceAutoTranslate")}</span>
+                        </label>
+                        <Show when={ov().connection.last_maintenance_summary}>
+                          <p class="hint">
+                            <strong>Last run ({ov().connection.last_maintenance_status ?? "ok"}):</strong> {ov().connection.last_maintenance_summary}
+                          </p>
+                        </Show>
+                        <div class="wizard-actions">
+                          <button type="button" class="quiet" disabled={busy()} onClick={runMaintenanceNow}>{t("maintenanceRunNow")}</button>
+                          <button type="submit" class="primary" disabled={busy()}>{t("maintenanceSave")}</button>
+                        </div>
+                      </form>
 
                       <div class="settings-card danger-card">
                         <h2>{t("dangerZone")}</h2>

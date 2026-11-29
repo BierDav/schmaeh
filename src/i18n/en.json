@@ -139,5 +139,14 @@
   "dangerZone": "Disconnect project",
   "disconnectProject": "Disconnect repository",
   "disconnectHint": "Removes the repository link from Schmäh. Existing catalogs and translations stay in the database.",
-  "chooseLanguageHint": "Add or select a target language in Overview to start translating."
+  "chooseLanguageHint": "Add or select a target language in Overview to start translating.",
+  "maintenanceTitle": "Auto-Maintenance",
+  "maintenanceSubtitle": "Automatically pull updated source catalogs from Git and draft missing translations on a fixed schedule.",
+  "maintenanceEnable": "Enable scheduled auto-maintenance",
+  "maintenanceAutoTranslate": "Automatically draft missing translations with AI (uses each language's dialect instructions & glossary)",
+  "maintenanceSchedule": "Schedule",
+  "maintenanceSave": "Save schedule",
+  "maintenanceSaved": "Saved auto-maintenance schedule.",
+  "maintenanceRunNow": "Run now",
+  "maintenanceStarted": "Auto-maintenance started in the background."
 }
