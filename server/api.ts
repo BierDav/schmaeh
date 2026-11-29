@@ -660,6 +660,16 @@ export function createApi(
         return fail("Method not allowed", 405);
       }
 
+      const publicLocales = /^\/v1\/projects\/([^/]+)\/locales$/.exec(path);
+      if (publicLocales) {
+        const project = decodeURIComponent(publicLocales[1]!);
+        if (!slug.test(project)) return notFound();
+        if (request.method !== "GET" && request.method !== "HEAD") return fail("Method not allowed", 405);
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const rows = await db`SELECT locale, name FROM project_locales WHERE project = ${project} ORDER BY name ASC, locale ASC`;
+        return publicJson(request, canonical({ locales: rows }), "public, max-age=30, must-revalidate");
+      }
+
       const delivery = /^\/v1\/projects\/([^/]+)\/channels\/([^/]+)\/catalogs\/([^/]+)\/(release\.json|locales\/([^/]+)\/([^/]+)\.json)$/.exec(path);
       if (delivery) {
         const [, project, channel, catalog, resource, locale, revision] = delivery as unknown as [
