@@ -1,4 +1,5 @@
 import type { GitProvider } from "./auth";
+import { extractTypeScriptCatalog } from "./extract";
 import { placeholders, record, safePart, wellFormed, type Catalog } from "../packages/client/src/protocol";
 
 export type GitRepo = {
@@ -145,7 +146,15 @@ export async function fetchRepoCatalog(options: {
   const token = options.token?.trim();
   const candidates = options.catalogPath?.trim()
     ? [options.catalogPath.trim().replace(/^\/+/, "")]
-    : ["catalog.json", "src/i18n/en.json", "src/i18n/catalog.json", "locales/en.json", "i18n/en.json"];
+    : [
+        "catalog.json",
+        "src/i18n/en/index.ts",
+        "src/i18n/en.ts",
+        "src/i18n/en.json",
+        "src/i18n/catalog.json",
+        "locales/en.json",
+        "i18n/en.json",
+      ];
 
   const headers: Record<string, string> = { "User-Agent": "schmaeh" };
   if (options.provider === "github") {
@@ -160,11 +169,21 @@ export async function fetchRepoCatalog(options: {
     ? (parsedHost.hostname === "github.com" ? "https://api.github.com" : `${parsedHost.origin}/api/v3`)
     : `${parsedHost.origin}/api/v1`;
 
+  async function readRepoText(filePath: string): Promise<string | undefined> {
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    const fileUrl = `${apiBase}/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(options.branch)}`;
+    const res = await fetcher(fileUrl, { headers });
+    if (!res.ok) return undefined;
+    const fileData = (await res.json()) as { content?: string; encoding?: string };
+    if (!fileData.content) return undefined;
+    return fileData.encoding === "base64"
+      ? Buffer.from(fileData.content.replace(/\s+/g, ""), "base64").toString("utf8")
+      : fileData.content;
+  }
+
   // Fetch branch HEAD commit SHA
   let commit = "0".repeat(40);
-  const branchUrl = options.provider === "github"
-    ? `${apiBase}/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/branches/${encodeURIComponent(options.branch)}`
-    : `${apiBase}/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/branches/${encodeURIComponent(options.branch)}`;
+  const branchUrl = `${apiBase}/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/branches/${encodeURIComponent(options.branch)}`;
   const branchRes = await fetcher(branchUrl, { headers });
   if (branchRes.ok) {
     const branchData = (await branchRes.json()) as { commit?: { sha?: string; id?: string } };
@@ -173,20 +192,18 @@ export async function fetchRepoCatalog(options: {
   }
 
   for (const path of candidates) {
-    const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-    const fileUrl = `${apiBase}/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(options.branch)}`;
-    const res = await fetcher(fileUrl, { headers });
-    if (!res.ok) continue;
-    const fileData = (await res.json()) as { content?: string; encoding?: string };
-    if (!fileData.content) continue;
-    const rawText = fileData.encoding === "base64"
-      ? Buffer.from(fileData.content.replace(/\s+/g, ""), "base64").toString("utf8")
-      : fileData.content;
+    if (path.endsWith(".ts")) {
+      const catalog = await extractTypeScriptCatalog(path, readRepoText);
+      if (catalog) return { catalog, commit, path };
+      continue;
+    }
+    const rawText = await readRepoText(path);
+    if (!rawText) continue;
     let parsed: unknown;
     try { parsed = JSON.parse(rawText); } catch { continue; }
     const catalog = normalizeCatalogJson(parsed);
     if (catalog) return { catalog, commit, path };
   }
 
-  throw new Error(`No catalog JSON found in ${options.owner}/${options.repo} (${candidates.join(", ")})`);
+  throw new Error(`No catalog found in ${options.owner}/${options.repo} (${candidates.join(", ")})`);
 }
