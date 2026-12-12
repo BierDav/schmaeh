@@ -1,5 +1,5 @@
 import type { SQL } from "bun";
-import type { makeTranslator } from "./ai";
+import { listProxyModels, type makeTranslator, type ProxyOptions } from "./ai";
 import {
   createLoginRedirect,
   getFederatedAccessToken,
@@ -95,6 +95,7 @@ export function createApi(
   adminToken: string | undefined,
   translate?: ReturnType<typeof makeTranslator>,
   auth?: OAuthProviderConfig,
+  proxy?: ProxyOptions,
 ) {
   function hasAdminToken(request: Request): boolean {
     if (!adminToken) return false;
@@ -150,6 +151,46 @@ export function createApi(
       if (path === "/api/auth/logout") {
         if (request.method !== "POST") return fail("Method not allowed", 405);
         return await logoutSession(request, db, auth);
+      }
+
+      if (path === "/api/ai/config") {
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const defaultModel = proxy?.model ?? "";
+        if (request.method === "GET") {
+          const [row] = await db`SELECT value FROM app_settings WHERE key = 'ai_model'`;
+          const savedModel = typeof row?.value === "string" && row.value.trim() ? row.value.trim() : "";
+          const models = proxy ? await listProxyModels(proxy) : [];
+          return data({
+            configured: Boolean(proxy),
+            model: savedModel || defaultModel,
+            defaultModel,
+            isCustom: Boolean(savedModel && savedModel !== defaultModel),
+            models,
+          });
+        }
+        if (request.method === "PUT") {
+          const value = await body(request);
+          if (!record(value)) return fail("Expected AI configuration");
+          const nextModel = typeof value.model === "string" ? value.model.trim() : "";
+          if (nextModel.length > 200) return fail("Model name is too long");
+          if (!nextModel) {
+            await db`DELETE FROM app_settings WHERE key = 'ai_model'`;
+          } else {
+            await db`INSERT INTO app_settings (key, value, updated_at)
+              VALUES ('ai_model', ${nextModel}, now())
+              ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now()`;
+          }
+          const activeModel = nextModel || defaultModel;
+          return data({
+            configured: Boolean(proxy),
+            model: activeModel,
+            defaultModel,
+            isCustom: Boolean(nextModel && nextModel !== defaultModel),
+          });
+        }
+        return fail("Method not allowed", 405);
       }
 
       if (path === "/api/git/repos") {
@@ -517,7 +558,9 @@ export function createApi(
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           // Automatically kick off on-the-fly translation for newly added languages when AI is configured.
           if (translate) {
-            void translateLocaleRemaining(db, project, canonicalLocale, { translate });
+            void translateLocaleRemaining(db, project, canonicalLocale, { translate }).catch(err =>
+              console.error("Background locale translation failed:", err instanceof Error ? err.message : err),
+            );
           }
           return data({ locale: saved });
         }
@@ -536,7 +579,9 @@ export function createApi(
         const access = await authorize(request);
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
-        void translateLocaleRemaining(db, project, canonicalLocale, { translate });
+        void translateLocaleRemaining(db, project, canonicalLocale, { translate }).catch(err =>
+          console.error("Background locale translation failed:", err instanceof Error ? err.message : err),
+        );
         return data({ started: true, locale: canonicalLocale }, 202);
       }
 
@@ -573,7 +618,9 @@ export function createApi(
         if (!db) return fail("PostgreSQL unavailable", 503);
 
         if (sub === "run" && request.method === "POST") {
-          void runProjectMaintenance(db, project, { auth, translate, session: access.session, forceTranslate: true });
+          void runProjectMaintenance(db, project, { auth, translate, session: access.session, forceTranslate: true }).catch(err =>
+            console.error("Background project maintenance failed:", err instanceof Error ? err.message : err),
+          );
           return data({ started: true }, 202);
         }
 
