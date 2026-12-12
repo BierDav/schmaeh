@@ -120,3 +120,9 @@ CREATE INDEX IF NOT EXISTS translation_jobs_project_started
 
 ALTER TABLE translation_jobs
   ADD COLUMN IF NOT EXISTS logs jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key text PRIMARY KEY,
+  value text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

@@ -10,7 +10,15 @@ type Draft = { key: string; value: string; reviewed: boolean };
 type Item = { key: string } & Exclude<Entry, { kind: "local" }>;
 type State = "missing" | "translated";
 type Filter = State | "all";
-type Tab = "overview" | "translations" | "agents" | "settings";
+type Tab = "overview" | "translations" | "agents" | "models" | "settings";
+
+type AiConfig = {
+  configured: boolean;
+  model: string;
+  defaultModel: string;
+  isCustom?: boolean;
+  models: string[];
+};
 
 type JobLogEntry = { ts: string; level: "info" | "warn" | "error"; msg: string };
 
@@ -256,6 +264,10 @@ export function App() {
   const [syncing, setSyncing] = createSignal(false, writes);
   const [inspectedJob, setInspectedJob] = createSignal<TranslationJob | undefined>(undefined, writes);
   const [allJobs, setAllJobs] = createSignal<TranslationJob[]>([], writes);
+  const [aiConfig, setAiConfig] = createSignal<AiConfig | undefined>(undefined, writes);
+  const [aiModelInput, setAiModelInput] = createSignal("", writes);
+  const [aiModelSearch, setAiModelSearch] = createSignal("", writes);
+  const [aiLoading, setAiLoading] = createSignal(false, writes);
 
   function setNotice(messages: Message[]) {
     if (!messages.length) return;
@@ -724,6 +736,47 @@ export function App() {
     setWizardOpen(false);
   }
 
+  async function loadAiConfig() {
+    setAiLoading(true);
+    try {
+      const cfg = await request<AiConfig>("/api/ai/config");
+      setAiConfig(cfg);
+      setAiModelInput(cfg.model || "");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("unexpectedError"));
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function openModelsPage() {
+    if (profileMenu) profileMenu.open = false;
+    setTab("models");
+    void loadAiConfig();
+  }
+
+  function saveAiModel(nextModel: string) {
+    void work(async () => {
+      const updated = await request<Omit<AiConfig, "models">>("/api/ai/config", "PUT", { model: nextModel.trim() });
+      setAiConfig(current => ({
+        configured: updated.configured,
+        model: updated.model,
+        defaultModel: updated.defaultModel,
+        isCustom: updated.isCustom,
+        models: current?.models ?? [],
+      }));
+      setAiModelInput(updated.model || "");
+      pushToast(nextModel.trim() ? `Agent model set to ${updated.model}` : `Reset agent model to default (${updated.defaultModel})`, "success");
+    });
+  }
+
+  const filteredAiModels = createMemo(() => {
+    const models = aiConfig()?.models ?? [];
+    const q = aiModelSearch().trim().toLowerCase();
+    if (!q) return models;
+    return models.filter(m => m.toLowerCase().includes(q));
+  });
+
   return (
     <div class="app">
       <header class="chrome">
@@ -776,45 +829,53 @@ export function App() {
                 </div>
               </div>
             </details>
-
-            <Show when={selectedProject() && !wizardOpen()}>
-              <nav class="header-tabs" aria-label={t("workspace")}>
-                <button
-                  type="button"
-                  class="header-tab"
-                  data-active={tab() === "overview" ? "" : undefined}
-                  onClick={() => setTab("overview")}
-                >
-                  {t("tabOverview")}
-                </button>
-                <button
-                  type="button"
-                  class="header-tab"
-                  data-active={tab() === "translations" ? "" : undefined}
-                  onClick={() => openTranslations()}
-                >
-                  {t("tabTranslations")}
-                </button>
-                <button
-                  type="button"
-                  class="header-tab"
-                  data-active={tab() === "agents" ? "" : undefined}
-                  onClick={openAgentsPage}
-                >
-                  Agents
-                </button>
-                <button
-                  type="button"
-                  class="header-tab"
-                  data-active={tab() === "settings" ? "" : undefined}
-                  onClick={() => setTab("settings")}
-                >
-                  {t("tabSettings")}
-                </button>
-              </nav>
-            </Show>
           </Show>
         </div>
+
+        <Show when={(auth().user || !auth().enabled) && selectedProject() && !wizardOpen()}>
+          <nav class="header-tabs" aria-label={t("workspace")}>
+            <button
+              type="button"
+              class="header-tab"
+              data-active={tab() === "overview" ? "" : undefined}
+              onClick={() => setTab("overview")}
+            >
+              {t("tabOverview")}
+            </button>
+            <button
+              type="button"
+              class="header-tab"
+              data-active={tab() === "translations" ? "" : undefined}
+              onClick={() => openTranslations()}
+            >
+              {t("tabTranslations")}
+            </button>
+            <button
+              type="button"
+              class="header-tab"
+              data-active={tab() === "agents" ? "" : undefined}
+              onClick={openAgentsPage}
+            >
+              Agents
+            </button>
+            <button
+              type="button"
+              class="header-tab"
+              data-active={tab() === "models" ? "" : undefined}
+              onClick={openModelsPage}
+            >
+              Models
+            </button>
+            <button
+              type="button"
+              class="header-tab"
+              data-active={tab() === "settings" ? "" : undefined}
+              onClick={() => setTab("settings")}
+            >
+              {t("tabSettings")}
+            </button>
+          </nav>
+        </Show>
 
         <div class="chrome-tools">
           <Show when={selectedProject()}>
@@ -1366,7 +1427,10 @@ export function App() {
                           <h1>{t("agentsHeading")}</h1>
                           <p class="hint">All running and past translation agents for <code>{ov().connection.project}</code>.</p>
                         </div>
-                        <button type="button" class="quiet" onClick={() => void loadAllJobs(ov().connection.project)}>Refresh</button>
+                        <div class="overview-actions">
+                          <button type="button" class="quiet" onClick={openModelsPage}>Configure model</button>
+                          <button type="button" class="quiet" onClick={() => void loadAllJobs(ov().connection.project)}>Refresh</button>
+                        </div>
                       </div>
                       <Show
                         when={allJobs().length > 0}
@@ -1401,6 +1465,104 @@ export function App() {
                             );
                           }}</For>
                         </ul>
+                      </Show>
+                    </section>
+                  </Show>
+
+                  {/* MODELS TAB */}
+                  <Show when={tab() === "models"}>
+                    <section class="settings-page">
+                      <div class="overview-head">
+                        <div>
+                          <h1>Agent Model</h1>
+                          <p class="hint">Choose which model translation agents use via CLIProxyAPI.</p>
+                        </div>
+                        <button type="button" class="quiet" disabled={aiLoading()} onClick={() => void loadAiConfig()}>
+                          {aiLoading() ? "Loading…" : "Refresh models"}
+                        </button>
+                      </div>
+
+                      <Show when={aiConfig()} fallback={<p class="working">{t("working")}</p>}>
+                        {cfg => (
+                          <div class="settings-card">
+                            <div class="overview-head">
+                              <div>
+                                <h2>Active model</h2>
+                                <p class="hint">
+                                  <Show when={cfg().configured} fallback="CLIProxyAPI is not configured on this server.">
+                                    Currently using <code>{cfg().model || "(unset)"}</code>
+                                    <Show when={cfg().defaultModel && cfg().isCustom}>
+                                      {" "}· Default: <code>{cfg().defaultModel}</code>
+                                    </Show>
+                                  </Show>
+                                </p>
+                              </div>
+                            </div>
+
+                            <form
+                              class="wizard-body"
+                              onSubmit={e => {
+                                e.preventDefault();
+                                saveAiModel(aiModelInput());
+                              }}
+                            >
+                              <label>
+                                Model ID
+                                <input
+                                  value={aiModelInput()}
+                                  onInput={e => setAiModelInput(e.currentTarget.value)}
+                                  placeholder={cfg().defaultModel || "e.g. gemini-2.5-flash"}
+                                  autocomplete="off"
+                                  spellcheck={false}
+                                />
+                              </label>
+                              <div class="overview-actions">
+                                <button type="submit" class="primary" disabled={busy() || !aiModelInput().trim()}>
+                                  Save model
+                                </button>
+                                <Show when={cfg().isCustom && cfg().defaultModel}>
+                                  <button type="button" class="quiet" disabled={busy()} onClick={() => saveAiModel("")}>
+                                    Reset to default ({cfg().defaultModel})
+                                  </button>
+                                </Show>
+                              </div>
+                            </form>
+
+                            <Show when={cfg().models.length > 0}>
+                              <div class="wizard-body">
+                                <label>
+                                  Available models ({cfg().models.length})
+                                  <input
+                                    type="search"
+                                    value={aiModelSearch()}
+                                    onInput={e => setAiModelSearch(e.currentTarget.value)}
+                                    placeholder="Filter models…"
+                                  />
+                                </label>
+                                <ul class="model-list">
+                                  <For each={filteredAiModels()}>{modelId => (
+                                    <li>
+                                      <button
+                                        type="button"
+                                        class="model-option"
+                                        data-active={cfg().model === modelId ? "" : undefined}
+                                        onClick={() => {
+                                          setAiModelInput(modelId);
+                                          saveAiModel(modelId);
+                                        }}
+                                      >
+                                        <code>{modelId}</code>
+                                        <Show when={cfg().model === modelId}>
+                                          <span class="badge linked">Active</span>
+                                        </Show>
+                                      </button>
+                                    </li>
+                                  )}</For>
+                                </ul>
+                              </div>
+                            </Show>
+                          </div>
+                        )}
                       </Show>
                     </section>
                   </Show>

@@ -10,8 +10,14 @@ const index = Bun.file(new URL("index.html", dist));
 
 const proxy = proxyOptions(Bun.env);
 const auth = oauthConfig(Bun.env);
-const translator = proxy && makeTranslator(proxy);
-const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, translator, auth);
+const resolveAiModel = db
+  ? async () => {
+      const [row] = await db`SELECT value FROM app_settings WHERE key = 'ai_model'`;
+      return typeof row?.value === "string" && row.value.trim() ? row.value.trim() : undefined;
+    }
+  : undefined;
+const translator = proxy && makeTranslator(proxy, fetch, resolveAiModel);
+const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, translator, auth, proxy);
 startMaintenanceScheduler(db, { auth, translate: translator });
 void syncSelfCatalog(db, translator);
 

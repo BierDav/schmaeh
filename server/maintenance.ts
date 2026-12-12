@@ -38,11 +38,15 @@ async function appendJobLog(
   jobId: string,
   entry: { level: "info" | "warn" | "error"; msg: string },
 ) {
-  const item = JSON.stringify([{ ts: new Date().toISOString(), ...entry }]);
-  await db`UPDATE translation_jobs
-    SET logs = (COALESCE(logs, '[]'::jsonb) || ${item}::text::jsonb), updated_at = now()
-    WHERE id = ${jobId}`;
-  emitProjectEvent(project, { type: "job", jobId });
+  try {
+    const item = JSON.stringify([{ ts: new Date().toISOString(), ...entry }]);
+    await db`UPDATE translation_jobs
+      SET logs = (COALESCE(logs, '[]'::jsonb) || ${item}::text::jsonb), updated_at = now()
+      WHERE id = ${jobId}`;
+    emitProjectEvent(project, { type: "job", jobId });
+  } catch (err) {
+    console.error("Failed to append job log:", err instanceof Error ? err.message : err);
+  }
 }
 
 function entrySignature(catalog: Catalog, key: string) {
