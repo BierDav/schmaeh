@@ -96,7 +96,8 @@
       "locale": "de-AT",
       "pattern": "{n, plural, one {# Eintrag} other {# Einträge}}",
       "args": { "n": 1000 },
-      "expected": "1.000 Einträge"
+      "expected": "1\u00a0000 Einträge",
+      "hostNumber": { "value": 1000, "expected": "1\u00a0000" }
     },
     {
       "name": "plural french zero uses one",

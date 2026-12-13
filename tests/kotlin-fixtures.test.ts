@@ -10,6 +10,8 @@ type IcuFormatCase = {
   pattern: string;
   args: Record<string, string | number>;
   expected: string;
+  /** Host Intl output this case relies on; skipped in JS where it differs. */
+  hostNumber?: { value: number; expected: string };
 };
 
 type CompatibleCase = {
@@ -38,6 +40,12 @@ test("shared ICU formatting and compatibility fixtures pass in JS", async () => 
     compatible: CompatibleCase[];
   };
   for (const item of fixtures.format) {
+    // The JS client formats `#` with the host's Intl data. Cases that need CLDR's grouping are
+    // skipped where the host differs (Apple's ICU groups de-AT with "." instead of U+00A0).
+    if (item.hostNumber && new Intl.NumberFormat(item.locale).format(item.hostNumber.value) !== item.hostNumber.expected) {
+      console.warn(`Skipping "${item.name}": this host's Intl number data differs from CLDR`);
+      continue;
+    }
     const args: IcuArgument[] = Object.entries(item.args).map(([name, value]) => ({
       name,
       type: typeof value === "number" ? "number" : "string",
