@@ -1,8 +1,6 @@
 package io.github.bierdav.schmaeh
 
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -16,6 +14,8 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -150,10 +150,9 @@ public class SchmaehClient(
         val etag = cached?.get("etag")?.jsonPrimitive?.content
         val cachedBody = cached?.get("body")?.jsonPrimitive?.content
         return try {
-            val response = http.get(root + "release.json") {
-                timeout { requestTimeoutMillis = config.timeout.inWholeMilliseconds }
+            val response = withTimeout(config.timeout) { http.get(root + "release.json") {
                 if (etag != null && cachedBody != null) header(HttpHeaders.IfNoneMatch, etag)
-            }
+            } }
             when (response.status) {
                 HttpStatusCode.NotModified -> cachedBody?.let(::parseRelease)?.let { Fetched.Ok(it) } ?: Fetched.Failed
                 HttpStatusCode.NotFound -> {
@@ -172,6 +171,8 @@ public class SchmaehClient(
                 }
                 else -> releaseFromCache(cachedBody)
             }
+        } catch (_: TimeoutCancellationException) {
+            releaseFromCache(cachedBody)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -195,8 +196,8 @@ public class SchmaehClient(
     }.getOrNull()
 
     private suspend fun fetchBundle(link: String, digest: String): Pair<Layer, JsonObject>? = try {
-        val response = http.get(root + "locales/" + link.encodeURLPathPart() + "/" + digest + ".json") {
-            timeout { requestTimeoutMillis = config.timeout.inWholeMilliseconds }
+        val response = withTimeout(config.timeout) {
+            http.get(root + "locales/" + link.encodeURLPathPart() + "/" + digest + ".json")
         }
         if (response.status != HttpStatusCode.OK) {
             null
@@ -204,6 +205,8 @@ public class SchmaehClient(
             val json = Json.parseToJsonElement(response.bodyAsText())
             verifyBundle(json, link, digest)?.let { it to json.jsonObject }
         }
+    } catch (_: TimeoutCancellationException) {
+        null
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
@@ -239,6 +242,3 @@ public class SchmaehClient(
         val hex64 = Regex("^[0-9a-f]{64}$")
     }
 }
-
-/** Creates the [HttpClient] plugin setup the client needs (request timeouts). */
-public fun HttpClient.forSchmaeh(): HttpClient = config { install(HttpTimeout) }
