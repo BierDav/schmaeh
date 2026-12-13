@@ -219,6 +219,8 @@ jobs:
           name: kotlin-maven-published
           path: schmaeh-kotlin-maven.tgz
           if-no-files-found: error
+          # Output only: a re-run of this job may replace its own earlier upload.
+          overwrite: true
 
   release:
     name: Create GitHub release
