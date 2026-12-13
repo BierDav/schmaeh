@@ -44,7 +44,7 @@ function text(input: unknown): input is string {
   return typeof input === "string" && input.length <= 16_384 && !input.includes("\0") && wellFormed(input);
 }
 
-function readCatalog(input: unknown): Catalog | undefined {
+export function readCatalog(input: unknown): Catalog | undefined {
   if (!record(input) || input.v !== 1 || !record(input.entries)) return;
   const sourceLocale = tag(input.sourceLocale);
   const all = Object.entries(input.entries);

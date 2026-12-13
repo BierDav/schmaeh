@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Example</string>
+    <string name="greeting">Hello, %1$s!</string>
+    <string name="progress">%1$d of %2$d done</string>
+    <string name="quote">It\'s {not} an arg</string>
+    <string name="internal" translatable="false">debug</string>
+    <plurals name="episodes">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
+</resources>
