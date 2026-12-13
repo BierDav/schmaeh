@@ -45,8 +45,9 @@ class SchmaehPlugin : Plugin<Project> {
         val generate = target.tasks.register("generateSchmaehCatalog", GenerateCatalogTask::class.java) { task ->
             task.group = "schmaeh"
             task.description = "Converts strings.xml into a Schmäh catalog and a Kotlin constant"
-            task.stringsFiles.from(extension.stringsFiles.ifEmpty {
-                target.fileTree("src/commonMain/composeResources/values") { it.include("strings*.xml") }
+            task.stringsFiles.from(target.provider {
+                if (!extension.stringsFiles.isEmpty) extension.stringsFiles
+                else target.fileTree("src/commonMain/composeResources/values") { it.include("strings*.xml") }
             })
             task.baseUrl.set(extension.baseUrl)
             task.projectName.set(extension.project)
