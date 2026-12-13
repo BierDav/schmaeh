@@ -1,0 +1,10 @@
+[
+  { "input": "en", "chain": ["en"] },
+  { "input": "de-AT", "chain": ["de", "de-AT"] },
+  { "input": "de-at", "chain": ["de", "de-AT"] },
+  { "input": "de-AT-u-nu-latn", "chain": ["de", "de-AT"] },
+  { "input": "de-at-x-wien", "chain": ["de", "de-AT", "de-AT-x-wien"] },
+  { "input": "de-AT-u-ca-gregory-x-wien", "chain": ["de", "de-AT", "de-AT-x-wien"] },
+  { "input": "zh-hans-cn", "chain": ["zh", "zh-Hans", "zh-Hans-CN"] },
+  { "input": "es-419", "chain": ["es", "es-419"] }
+]

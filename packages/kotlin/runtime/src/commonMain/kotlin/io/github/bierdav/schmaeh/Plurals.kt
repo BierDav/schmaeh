@@ -8,7 +8,10 @@ import kotlin.math.floor
  * (copied from CLDR's plurals.xml / ordinals.xml), not code.
  */
 public object Plurals {
-    private val cardinal: Map<String, Map<String, String>> = run {
+    private val order = listOf("zero", "one", "two", "few", "many")
+    private val relationRegex = Regex("^([niftvwec])\\s*(?:%\\s*(\\d+))?\\s*(!=|=)\\s*(.+)$")
+
+    private val cardinalRules: Map<String, Map<String, String>> = run {
         val oneIntV0 = mapOf("one" to "i = 1 and v = 0")
         val millionMany = "e = 0 and i != 0 and i % 1000000 = 0 and v = 0"
         val slavic = mapOf(
@@ -41,7 +44,7 @@ public object Plurals {
         )
     }
 
-    private val ordinal: Map<String, Map<String, String>> = mapOf(
+    private val ordinalRules: Map<String, Map<String, String>> = mapOf(
         "en" to mapOf(
             "one" to "n % 10 = 1 and n % 100 != 11",
             "two" to "n % 10 = 2 and n % 100 != 12",
@@ -54,24 +57,23 @@ public object Plurals {
         "hu" to mapOf("one" to "n = 1,5"),
     )
 
-    private val order = listOf("zero", "one", "two", "few", "many")
-    private val compiled = HashMap<String, (Operands) -> Boolean>()
+    // Pre-compiled immutable rule tables for thread-safe lookups across all platforms.
+    private val cardinal: Map<String, List<Pair<String, (Operands) -> Boolean>>> = compileTable(cardinalRules)
+    private val ordinal: Map<String, List<Pair<String, (Operands) -> Boolean>>> = compileTable(ordinalRules)
 
     /** Returns the CLDR plural category (`zero`, `one`, `two`, `few`, `many` or `other`) of [n] in [locale]. */
     public fun select(locale: String, n: Number, ordinal: Boolean = false): String {
         val rules = lookup(if (ordinal) this.ordinal else cardinal, locale) ?: return "other"
         val operands = Operands.of(n.toDouble())
-        for (category in order) {
-            val rule = rules[category] ?: continue
-            if (compile(rule)(operands)) return category
+        for ((category, matcher) in rules) {
+            if (matcher(operands)) return category
         }
         return "other"
     }
 
-    private fun lookup(table: Map<String, Map<String, String>>, locale: String): Map<String, String>? {
-        val parts = locale.replace('_', '-').split('-')
-        for (n in parts.size downTo 1) {
-            table[parts.subList(0, n).joinToString("-")]?.let { return it }
+    private fun <T> lookup(table: Map<String, T>, locale: String): T? {
+        for (tag in localeChain(locale).asReversed()) {
+            table[tag]?.let { return it }
         }
         return null
     }
@@ -106,14 +108,24 @@ public object Plurals {
         }
     }
 
-    private fun compile(rule: String): (Operands) -> Boolean = compiled.getOrPut(rule) {
+    private fun compileTable(
+        raw: Map<String, Map<String, String>>,
+    ): Map<String, List<Pair<String, (Operands) -> Boolean>>> {
+        val cache = HashMap<String, (Operands) -> Boolean>()
+        return raw.mapValues { (_, rules) ->
+            order.mapNotNull { category ->
+                val expr = rules[category] ?: return@mapNotNull null
+                category to cache.getOrPut(expr) { compile(expr) }
+            }
+        }
+    }
+
+    private fun compile(rule: String): (Operands) -> Boolean {
         val alternatives = rule.split(" or ").map { and ->
             and.split(" and ").map { relation(it.trim()) }
         }
-        return@getOrPut { op -> alternatives.any { all -> all.all { it(op) } } }
+        return { op -> alternatives.any { all -> all.all { it(op) } } }
     }
-
-    private val relationRegex = Regex("^([niftvwec])\\s*(?:%\\s*(\\d+))?\\s*(!=|=)\\s*(.+)$")
 
     private fun relation(text: String): (Operands) -> Boolean {
         val m = relationRegex.matchEntire(text) ?: throw IllegalArgumentException("Bad plural rule: $text")
@@ -140,20 +152,19 @@ internal object NumberFormat {
     private val en = Symbols('.', ",")
     private val symbols = mapOf(
         "en" to en,
-        "de" to Symbols(',', "."), "de-CH" to Symbols('.', "’"), "de-LI" to Symbols('.', "’"),
+        "de" to Symbols(',', "."), "de-CH" to Symbols('.', "'"), "de-LI" to Symbols('.', "'"),
         "nl" to Symbols(',', "."), "it" to Symbols(',', "."), "pt" to Symbols(',', "."),
         "da" to Symbols(',', "."), "id" to Symbols(',', "."), "tr" to Symbols(',', "."),
-        "es" to Symbols(',', ".", minGrouping = 2), "pl" to Symbols(',', " ", minGrouping = 2),
-        "pt-PT" to Symbols(',', " ", minGrouping = 2),
-        "fr" to Symbols(',', " "), "ru" to Symbols(',', " "), "uk" to Symbols(',', " "),
-        "cs" to Symbols(',', " "), "sk" to Symbols(',', " "), "sv" to Symbols(',', " "),
-        "fi" to Symbols(',', " "), "nb" to Symbols(',', " "), "hu" to Symbols(',', " "),
+        "es" to Symbols(',', ".", minGrouping = 2), "pl" to Symbols(',', "\u00a0", minGrouping = 2),
+        "pt-PT" to Symbols(',', "\u00a0", minGrouping = 2),
+        "fr" to Symbols(',', "\u202f"), "ru" to Symbols(',', "\u00a0"), "uk" to Symbols(',', "\u00a0"),
+        "cs" to Symbols(',', "\u00a0"), "sk" to Symbols(',', "\u00a0"), "sv" to Symbols(',', "\u00a0"),
+        "fi" to Symbols(',', "\u00a0"), "nb" to Symbols(',', "\u00a0"), "hu" to Symbols(',', "\u00a0"),
         "ja" to en, "zh" to en, "ko" to en,
     )
 
     fun format(locale: String, value: Double): String {
-        val parts = locale.replace('_', '-').split('-')
-        val sym = (parts.size downTo 1).firstNotNullOfOrNull { symbols[parts.subList(0, it).joinToString("-")] } ?: en
+        val sym = localeChain(locale).asReversed().firstNotNullOfOrNull { symbols[it] } ?: en
         val negative = value < 0
         val text = Icu.display(abs(value))
         if ('E' in text || 'e' in text || !value.isFinite()) return Icu.display(value)

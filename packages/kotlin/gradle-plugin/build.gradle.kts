@@ -9,6 +9,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     compileOnly(libs.kotlin.gradle.plugin.api)
     testImplementation(kotlin("test"))
+    testImplementation(gradleTestKit())
 }
 
 gradlePlugin {

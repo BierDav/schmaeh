@@ -1,0 +1,462 @@
+{
+  "format": [
+    {
+      "name": "plain string and number args",
+      "locale": "en",
+      "pattern": "Hello, {name}! You have {count} messages.",
+      "args": { "name": "Ada", "count": 3 },
+      "expected": "Hello, Ada! You have 3 messages."
+    },
+    {
+      "name": "reordered args",
+      "locale": "de",
+      "pattern": "{b} vor {a}",
+      "args": { "a": "eins", "b": "zwei" },
+      "expected": "zwei vor eins"
+    },
+    {
+      "name": "select matching choice",
+      "locale": "en",
+      "pattern": "{gender, select, female {She} male {He} other {They}} left",
+      "args": { "gender": "female" },
+      "expected": "She left"
+    },
+    {
+      "name": "select other fallback",
+      "locale": "en",
+      "pattern": "{gender, select, female {She} male {He} other {They}} left",
+      "args": { "gender": "unknown" },
+      "expected": "They left"
+    },
+    {
+      "name": "plural exact zero",
+      "locale": "en",
+      "pattern": "{n, plural, =0 {none} one {# item} other {# items}}",
+      "args": { "n": 0 },
+      "expected": "none"
+    },
+    {
+      "name": "plural exact negative",
+      "locale": "en",
+      "pattern": "{n, plural, =-1 {minus one} one {# item} other {# items}}",
+      "args": { "n": -1 },
+      "expected": "minus one"
+    },
+    {
+      "name": "plural negative other",
+      "locale": "en",
+      "pattern": "{n, plural, one {# item} other {# items}}",
+      "args": { "n": -2 },
+      "expected": "-2 items"
+    },
+    {
+      "name": "plural english one",
+      "locale": "en",
+      "pattern": "{n, plural, =0 {none} one {# item} other {# items}}",
+      "args": { "n": 1 },
+      "expected": "1 item"
+    },
+    {
+      "name": "plural english fraction",
+      "locale": "en",
+      "pattern": "{n, plural, one {# item} other {# items}}",
+      "args": { "n": 1.5 },
+      "expected": "1.5 items"
+    },
+    {
+      "name": "plural english grouped number",
+      "locale": "en",
+      "pattern": "{n, plural, =0 {none} one {# item} other {# items}}",
+      "args": { "n": 1000 },
+      "expected": "1,000 items"
+    },
+    {
+      "name": "plural german one",
+      "locale": "de",
+      "pattern": "{n, plural, one {# Eintrag} other {# Einträge}}",
+      "args": { "n": 1 },
+      "expected": "1 Eintrag"
+    },
+    {
+      "name": "plural german fraction",
+      "locale": "de",
+      "pattern": "{n, plural, one {# Teil} other {# Teile}}",
+      "args": { "n": 1.5 },
+      "expected": "1,5 Teile"
+    },
+    {
+      "name": "plural german grouped number",
+      "locale": "de",
+      "pattern": "{n, plural, one {# Eintrag} other {# Einträge}}",
+      "args": { "n": 1000 },
+      "expected": "1.000 Einträge"
+    },
+    {
+      "name": "plural austrian german grouped number",
+      "locale": "de-AT",
+      "pattern": "{n, plural, one {# Eintrag} other {# Einträge}}",
+      "args": { "n": 1000 },
+      "expected": "1.000 Einträge"
+    },
+    {
+      "name": "plural french zero uses one",
+      "locale": "fr",
+      "pattern": "{n, plural, one {# fichier} other {# fichiers}}",
+      "args": { "n": 0 },
+      "expected": "0 fichier"
+    },
+    {
+      "name": "plural french grouped number",
+      "locale": "fr",
+      "pattern": "{n, plural, one {# fichier} other {# fichiers}}",
+      "args": { "n": 1000 },
+      "expected": "1\u202f000 fichiers"
+    },
+    {
+      "name": "plural polish one",
+      "locale": "pl",
+      "pattern": "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "args": { "n": 1 },
+      "expected": "1 plik"
+    },
+    {
+      "name": "plural polish few",
+      "locale": "pl",
+      "pattern": "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "args": { "n": 3 },
+      "expected": "3 pliki"
+    },
+    {
+      "name": "plural polish many",
+      "locale": "pl",
+      "pattern": "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "args": { "n": 5 },
+      "expected": "5 plików"
+    },
+    {
+      "name": "plural polish twelve is many",
+      "locale": "pl",
+      "pattern": "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "args": { "n": 12 },
+      "expected": "12 plików"
+    },
+    {
+      "name": "plural polish twenty-two is few",
+      "locale": "pl",
+      "pattern": "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "args": { "n": 22 },
+      "expected": "22 pliki"
+    },
+    {
+      "name": "plural polish min grouping 4 digits ungrouped",
+      "locale": "pl",
+      "pattern": "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "args": { "n": 1000 },
+      "expected": "1000 plików"
+    },
+    {
+      "name": "plural polish 5 digits grouped",
+      "locale": "pl",
+      "pattern": "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "args": { "n": 10000 },
+      "expected": "10\u00a0000 plików"
+    },
+    {
+      "name": "plural russian twenty-one is one",
+      "locale": "ru",
+      "pattern": "{n, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}",
+      "args": { "n": 21 },
+      "expected": "21 файл"
+    },
+    {
+      "name": "plural russian eleven is many",
+      "locale": "ru",
+      "pattern": "{n, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}",
+      "args": { "n": 11 },
+      "expected": "11 файлов"
+    },
+    {
+      "name": "plural japanese always other",
+      "locale": "ja",
+      "pattern": "{n, plural, other {#件}}",
+      "args": { "n": 1 },
+      "expected": "1件"
+    },
+    {
+      "name": "selectordinal english 1st",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "args": { "n": 1 },
+      "expected": "1st"
+    },
+    {
+      "name": "selectordinal english 2nd",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "args": { "n": 2 },
+      "expected": "2nd"
+    },
+    {
+      "name": "selectordinal english 3rd",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "args": { "n": 3 },
+      "expected": "3rd"
+    },
+    {
+      "name": "selectordinal english 11th",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "args": { "n": 11 },
+      "expected": "11th"
+    },
+    {
+      "name": "selectordinal english 12th",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "args": { "n": 12 },
+      "expected": "12th"
+    },
+    {
+      "name": "selectordinal english 13th",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "args": { "n": 13 },
+      "expected": "13th"
+    },
+    {
+      "name": "selectordinal english 23rd",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "args": { "n": 23 },
+      "expected": "23rd"
+    },
+    {
+      "name": "selectordinal english 1003rd grouped",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+      "args": { "n": 1003 },
+      "expected": "1,003rd"
+    },
+    {
+      "name": "selectordinal french 1er",
+      "locale": "fr",
+      "pattern": "{n, selectordinal, one {#er} other {#e}}",
+      "args": { "n": 1 },
+      "expected": "1er"
+    },
+    {
+      "name": "selectordinal french 2e",
+      "locale": "fr",
+      "pattern": "{n, selectordinal, one {#er} other {#e}}",
+      "args": { "n": 2 },
+      "expected": "2e"
+    },
+    {
+      "name": "nested plural inside select",
+      "locale": "en",
+      "pattern": "{g, select, female {{n, plural, one {She has # file} other {She has # files}}} other {{n, plural, one {They have # file} other {They have # files}}}}",
+      "args": { "g": "female", "n": 2 },
+      "expected": "She has 2 files"
+    },
+    {
+      "name": "nested select inside plural keeps pound literal",
+      "locale": "en",
+      "pattern": "{n, plural, one {{g, select, female {She has # item} other {They have # item}}} other {# items}}",
+      "args": { "n": 1, "g": "female" },
+      "expected": "She has # item"
+    },
+    {
+      "name": "nested plural inside plural scopes pound",
+      "locale": "en",
+      "pattern": "{a, plural, one {{b, plural, one {# inner} other {# inner}} and # outer} other {#}}",
+      "args": { "a": 1, "b": 2 },
+      "expected": "2 inner and 1 outer"
+    },
+    {
+      "name": "apostrophe doubled and single",
+      "locale": "en",
+      "pattern": "It''s {a} and It's {b}",
+      "args": { "a": "one", "b": "two" },
+      "expected": "It's one and It's two"
+    },
+    {
+      "name": "apostrophe quoting braces and nested quote",
+      "locale": "en",
+      "pattern": "It''s '{literal}' and '{''}'",
+      "args": {},
+      "expected": "It's {literal} and {'}"
+    },
+    {
+      "name": "apostrophe quoting angle bracket",
+      "locale": "en",
+      "pattern": "Press '<'Enter> to save {name}",
+      "args": { "name": "doc" },
+      "expected": "Press <Enter> to save doc"
+    },
+    {
+      "name": "apostrophe before pound outside plural stays literal",
+      "locale": "en",
+      "pattern": "It's '#' and {name}",
+      "args": { "name": "x" },
+      "expected": "It's '#' and x"
+    },
+    {
+      "name": "apostrophe escapes pound inside plural",
+      "locale": "en",
+      "pattern": "{n, plural, one {'#'1} other {#}}",
+      "args": { "n": 1 },
+      "expected": "#1"
+    }
+  ],
+  "compatible": [
+    {
+      "name": "text accepts plain translation",
+      "entry": { "kind": "text", "source": "Files" },
+      "candidate": "Dateien",
+      "expected": true
+    },
+    {
+      "name": "text rejects empty translation",
+      "entry": { "kind": "text", "source": "Files" },
+      "candidate": "",
+      "expected": false
+    },
+    {
+      "name": "text rejects template placeholder",
+      "entry": { "kind": "text", "source": "Files" },
+      "candidate": "{{ count }} Dateien",
+      "expected": false
+    },
+    {
+      "name": "template accepts reordered slots",
+      "entry": { "kind": "template", "source": "See {{ link }} for {{ topic }}" },
+      "candidate": "Für {{ topic }} siehe {{ link }}",
+      "expected": true
+    },
+    {
+      "name": "template accepts repeated slot",
+      "entry": { "kind": "template", "source": "Owned by {{ name }}" },
+      "candidate": "{{ name }} ({{ name }})",
+      "expected": true
+    },
+    {
+      "name": "template rejects missing slot",
+      "entry": { "kind": "template", "source": "See {{ link }} for {{ topic }}" },
+      "candidate": "Siehe {{ link }}",
+      "expected": false
+    },
+    {
+      "name": "template rejects stray brace",
+      "entry": { "kind": "template", "source": "Owned by {{ name }}" },
+      "candidate": "Gehört { {{ name }}",
+      "expected": false
+    },
+    {
+      "name": "local rejects all translations",
+      "entry": { "kind": "local" },
+      "candidate": "Anything",
+      "expected": false
+    },
+    {
+      "name": "icu accepts language-specific plural categories",
+      "entry": {
+        "kind": "icu",
+        "source": "{count, plural, one {# file} other {# files}}",
+        "args": [{ "name": "count", "type": "number" }]
+      },
+      "candidate": "{count, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+      "expected": true
+    },
+    {
+      "name": "icu accepts other-only plural for japanese",
+      "entry": {
+        "kind": "icu",
+        "source": "{count, plural, one {# file} other {# files}}",
+        "args": [{ "name": "count", "type": "number" }]
+      },
+      "candidate": "{count, plural, other {#件}}",
+      "expected": true
+    },
+    {
+      "name": "icu rejects dropped exact match",
+      "entry": {
+        "kind": "icu",
+        "source": "{count, plural, =0 {None} one {# file} other {# files}}",
+        "args": [{ "name": "count", "type": "number" }]
+      },
+      "candidate": "{count, plural, one {# Datei} other {# Dateien}}",
+      "expected": false
+    },
+    {
+      "name": "icu rejects missing select branch",
+      "entry": {
+        "kind": "icu",
+        "source": "{role, select, admin {Admin} member {Member} other {Guest}}",
+        "args": [{ "name": "role", "type": "string" }]
+      },
+      "candidate": "{role, select, admin {Verwalter} other {Gast}}",
+      "expected": false
+    },
+    {
+      "name": "icu rejects missing other clause",
+      "entry": {
+        "kind": "icu",
+        "source": "{count, plural, one {# file} other {# files}}",
+        "args": [{ "name": "count", "type": "number" }]
+      },
+      "candidate": "{count, plural, one {# Datei}}",
+      "expected": false
+    },
+    {
+      "name": "icu rejects undeclared argument",
+      "entry": {
+        "kind": "icu",
+        "source": "Hello, {name}!",
+        "args": [{ "name": "name", "type": "string" }]
+      },
+      "candidate": "Hallo, {user}!",
+      "expected": false
+    },
+    {
+      "name": "icu rejects plural offset",
+      "entry": {
+        "kind": "icu",
+        "source": "{count, plural, one {# file} other {# files}}",
+        "args": [{ "name": "count", "type": "number" }]
+      },
+      "candidate": "{count, plural, offset:1 one {# Datei} other {# Dateien}}",
+      "expected": false
+    },
+    {
+      "name": "icu rejects number style",
+      "entry": {
+        "kind": "icu",
+        "source": "{count} files",
+        "args": [{ "name": "count", "type": "number" }]
+      },
+      "candidate": "{count, number} Dateien",
+      "expected": false
+    },
+    {
+      "name": "icu rejects xml markup",
+      "entry": {
+        "kind": "icu",
+        "source": "Hello, {name}!",
+        "args": [{ "name": "name", "type": "string" }]
+      },
+      "candidate": "Hallo, <b>{name}</b>!",
+      "expected": false
+    },
+    {
+      "name": "icu accepts escaped angle bracket",
+      "entry": {
+        "kind": "icu",
+        "source": "Press '<'Enter> to save {name}",
+        "args": [{ "name": "name", "type": "string" }]
+      },
+      "candidate": "Drücke '<'Enter> um {name} zu speichern",
+      "expected": true
+    }
+  ]
+}

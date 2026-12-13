@@ -21,6 +21,7 @@ import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.TaskProvider
 
 /** `schmaeh { … }` in the consuming build. */
 abstract class SchmaehExtension {
@@ -36,18 +37,22 @@ abstract class SchmaehExtension {
 class SchmaehPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         val extension = target.extensions.create("schmaeh", SchmaehExtension::class.java).apply {
-            channel.convention("production")
+            channel.convention("stable")
             keyPrefix.convention("")
             sourceLocale.convention("en")
             packageName.convention("schmaeh.generated")
         }
         val generated = target.layout.buildDirectory.dir("generated/schmaeh/kotlin")
+        val defaultStrings = target.layout.projectDirectory
+            .dir("src/commonMain/composeResources/values")
+            .asFileTree
+            .matching { it.include("strings*.xml") }
+        val configuredStrings = extension.stringsFiles
         val generate = target.tasks.register("generateSchmaehCatalog", GenerateCatalogTask::class.java) { task ->
             task.group = "schmaeh"
             task.description = "Converts strings.xml into a Schmäh catalog and a Kotlin constant"
             task.stringsFiles.from(target.provider {
-                if (!extension.stringsFiles.isEmpty) extension.stringsFiles
-                else target.fileTree("src/commonMain/composeResources/values") { it.include("strings*.xml") }
+                if (!configuredStrings.isEmpty) configuredStrings else defaultStrings
             })
             task.baseUrl.set(extension.baseUrl)
             task.projectName.set(extension.project)
@@ -61,14 +66,19 @@ class SchmaehPlugin : Plugin<Project> {
         target.tasks.register("uploadSchmaehCatalog", UploadCatalogTask::class.java) { task ->
             task.group = "schmaeh"
             task.description = "Uploads the catalog; reads the admin token from SCHMAEH_ADMIN_TOKEN"
-            task.dependsOn(generate)
-            task.catalog.set(target.layout.buildDirectory.file("schmaeh/catalog.json"))
+            task.catalog.set(generate.flatMap { it.catalogDir.file("catalog.json") })
             task.baseUrl.set(extension.baseUrl)
             task.projectName.set(extension.project)
-            task.gitCommit.set(target.providers.gradleProperty("schmaeh.gitCommit")
-                .orElse(target.providers.environmentVariable("GITHUB_SHA"))
-                .orElse(target.providers.exec { it.commandLine("git", "rev-parse", "HEAD") }
-                    .standardOutput.asText.map { it.trim() }))
+            task.gitCommit.set(
+                target.providers.gradleProperty("schmaeh.gitCommit")
+                    .orElse(target.providers.environmentVariable("GITHUB_SHA"))
+                    .orElse(
+                        target.providers.exec {
+                            it.commandLine("git", "rev-parse", "HEAD")
+                            it.isIgnoreExitValue = true
+                        }.standardOutput.asText.map { it.trim() },
+                    ),
+            )
         }
         target.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
             addSource(target, "commonMain", generate)
@@ -78,7 +88,7 @@ class SchmaehPlugin : Plugin<Project> {
     }
 
     /** Adds the generated directory to a Kotlin source set without a compile-time Kotlin plugin dependency. */
-    private fun addSource(project: Project, sourceSet: String, task: org.gradle.api.tasks.TaskProvider<GenerateCatalogTask>) {
+    private fun addSource(project: Project, sourceSet: String, task: TaskProvider<GenerateCatalogTask>) {
         val kotlin = project.extensions.getByName("kotlin")
         val sets = kotlin.javaClass.getMethod("getSourceSets").invoke(kotlin) as org.gradle.api.NamedDomainObjectContainer<*>
         sets.matching { (it as org.gradle.api.Named).name == sourceSet }.configureEach { set ->
@@ -120,6 +130,7 @@ abstract class GenerateCatalogTask : DefaultTask() {
             |    public const val BASE_URL: String = ${lit(baseUrl.orNull)}
             |    public const val PROJECT: String = ${lit(projectName.orNull)}
             |    public const val CHANNEL: String = ${lit(channel.get())}
+            |    public const val KEY_PREFIX: String = ${lit(keyPrefix.get())}
             |    public val JSON: String = listOf(
             |        $chunks
             |    ).joinToString("")

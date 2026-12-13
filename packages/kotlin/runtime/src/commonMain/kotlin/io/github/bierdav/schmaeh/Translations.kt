@@ -27,27 +27,43 @@ public class Translations(
     public operator fun contains(key: String): Boolean = key in source.entries
 
     /**
+     * Renders the published translation of [key] with [args], or returns `null` when no compatible
+     * translation is present or formatting it fails.
+     */
+    public fun formatOrNull(key: String, args: Map<String, Any?> = emptyMap()): String? {
+        val entry = source.entries[key] ?: return null
+        val found = lookup(key) ?: return null
+        return render(entry, found.first, found.second, args)
+    }
+
+    /**
      * Renders [key] with [args]. Falls back to the source text when the translation cannot be
      * formatted, and returns [key] itself for keys that are not in the catalog.
      */
     public fun text(key: String, args: Map<String, Any?> = emptyMap()): String {
         val entry = source.entries[key] ?: return key
-        val found = lookup(key)
-        if (found != null) render(entry.kind, found.first, found.second, args)?.let { return it }
-        return render(entry.kind, entry.source, source.sourceLocale, args) ?: entry.source
+        formatOrNull(key, args)?.let { return it }
+        return render(entry, entry.source, source.sourceLocale, args) ?: entry.source
     }
 
-    private fun render(kind: EntryKind, value: String, locale: String, args: Map<String, Any?>): String? = when (kind) {
-        EntryKind.Text, EntryKind.Local -> value
-        EntryKind.Template -> templatePattern.replace(value) { m ->
-            args[m.groupValues[1]]?.let(Icu::display) ?: m.value
+    private fun render(entry: CatalogEntry, value: String, locale: String, args: Map<String, Any?>): String? =
+        when (entry.kind) {
+            EntryKind.Text, EntryKind.Local -> value
+            EntryKind.Template -> templatePattern.replace(value) { m ->
+                args[m.groupValues[1]]?.let(Icu::display) ?: m.value
+            }
+            EntryKind.Icu -> try {
+                for (arg in entry.args) {
+                    if (arg.type == ArgType.Number) {
+                        val v = args[arg.name]
+                        if (v is Number && !v.toDouble().isFinite()) return null
+                    }
+                }
+                Icu.format(value, locale, args)
+            } catch (_: IcuException) {
+                null
+            }
         }
-        EntryKind.Icu -> try {
-            Icu.format(value, locale, args)
-        } catch (_: IcuException) {
-            null
-        }
-    }
 
     private companion object {
         val templatePattern = Regex("""\{\{\s*([A-Za-z0-9_]+)\s*\}\}""")

@@ -42,7 +42,7 @@ private fun canonicalNumber(text: String): String {
     val value = text.toDoubleOrNull()
     require(value != null && value.isFinite()) { "Expected a finite JSON number" }
     if (value == 0.0) return "0"
-    if (value % 1.0 == 0.0 && kotlin.math.abs(value) < 1e15) return value.toLong().toString()
+    if (value % 1.0 == 0.0 && kotlin.math.abs(value) <= 9007199254740991.0) return value.toLong().toString()
     return value.toString()
 }
 
@@ -79,6 +79,8 @@ internal fun wellFormed(value: String): Boolean {
     return true
 }
 
+internal val slugPattern = Regex("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
+internal val hex64Pattern = Regex("^[0-9a-f]{64}$")
 private val partPattern = Regex("^[A-Za-z0-9_$-]+$")
 private val forbiddenParts = setOf("__proto__", "constructor", "prototype")
 private val placeholderPattern = Regex("""\{\{\s*([A-Za-z0-9_]+)\s*\}\}""")
@@ -87,7 +89,7 @@ internal fun safeKey(key: String): Boolean =
     key.isNotEmpty() && key.split('.').all { partPattern.matches(it) && it !in forbiddenParts }
 
 internal fun placeholders(value: String): List<String> =
-    placeholderPattern.findAll(value).map { it.groupValues[1] }.toSortedSet().toList()
+    placeholderPattern.findAll(value).map { it.groupValues[1] }.toSet().sorted()
 
 /** Whether [value] may replace [entry]'s source, with the same rules as the JS client. */
 internal fun compatible(entry: CatalogEntry, value: String): Boolean {

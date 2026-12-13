@@ -38,7 +38,7 @@ if (values.retry) {
   const stable = tags.filter(tag => /^v\d+\.\d+\.\d+$/.test(tag)).map(tag => tag.slice(1)).sort(compare).at(-1);
   const previous = tags.filter(tag => tag.startsWith("v") && versionPattern.test(tag.slice(1)))
     .map(tag => tag.slice(1)).sort(compare).at(-1);
-  const shipped = /^(packages\/client\/|scripts\/extract-heller\.ts$|bun\.lock$|LICENSE$)/;
+  const shipped = /^(packages\/(?:client|kotlin)\/|scripts\/extract-heller\.ts$|bun\.lock$|LICENSE$)/;
   if (values.scheduled && (!previous ||
       !git("diff", "--name-only", `v${previous}`, "HEAD").split("\n").some(file => shipped.test(file)))) {
     result = { release: false, reason: "No SDK changes since the last release (or no manual release yet)." };
@@ -46,7 +46,7 @@ if (values.retry) {
     let base = manifest.version;
     if (stable) {
       const [major, minor, patch] = stable.split(".").map(Number) as [number, number, number];
-      const log = git("log", "--format=%B%x00", `v${stable}..HEAD`, "--", "packages/client", "scripts/extract-heller.ts", "bun.lock", "LICENSE");
+      const log = git("log", "--format=%B%x00", `v${stable}..HEAD`, "--", "packages/client", "packages/kotlin", "scripts/extract-heller.ts", "bun.lock", "LICENSE");
       const subjects = log.split("\0").map(commit => commit.trim());
       base = subjects.some(commit => /^[^\n:]+!:|^BREAKING[ -]CHANGE:/m.test(commit)) ? `${major + 1}.0.0`
         : subjects.some(commit => /^feat(?:\([^)]*\))?:/.test(commit)) ? `${major}.${minor + 1}.0`

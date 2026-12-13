@@ -22,7 +22,7 @@ kotlin {
         commonMain.dependencies {
             api(libs.coroutines.core)
             api(libs.ktor.client.core)
-            implementation(libs.serialization.json)
+            api(libs.serialization.json)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
