@@ -76,19 +76,25 @@ object StringsXml {
         var last = 0
         for (m in specifier.findAll(value)) {
             out.append(quote(value.substring(last, m.range.first), plural))
-            out.append("{arg").append(m.groupValues[1]).append('}')
+            out.append("{arg").append(m.groupValues[1].toInt()).append('}')
             last = m.range.last + 1
         }
         out.append(quote(value.substring(last), plural))
         return out.toString()
     }
 
-    /** Doubles apostrophes and quotes each run of syntax characters as a whole (`{}` -> `'{}'`). */
+    /**
+     * Quotes each run of syntax characters and apostrophes as one section (`{'}` -> `'{''}'`).
+     * Apostrophes are doubled inside and outside quotes.
+     */
     private fun quote(text: String, plural: Boolean): String =
-        text.replace("'", "''").replace(if (plural) pluralSyntax else syntax) { "'${it.value}'" }
+        text.replace(if (plural) pluralRun else run) { match ->
+            val doubled = match.value.replace("'", "''")
+            if (match.value.all { it == '\'' }) doubled else "'$doubled'"
+        }
 
-    private val syntax = Regex("[{}<]+")
-    private val pluralSyntax = Regex("[{}<#]+")
+    private val run = Regex("[{}<']+")
+    private val pluralRun = Regex("[{}<#']+")
 
     /** Undoes Android resource escapes (`\'`, `\"`, `\n`, `\t`, `\\`, `\@`, `\?`, `\uXXXX`). */
     fun unescape(raw: String): String {

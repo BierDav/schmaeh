@@ -27,6 +27,9 @@ class StringsXmlTest {
         // Runs of syntax characters are quoted together: `'{''}'` would render `{'}`.
         assertEquals("'{}' {arg1}", StringsXml.string("{} %1\$s").source)
         assertEquals("'''{' {arg1} '{'''", StringsXml.string("'{ %1\$s {'").source)
+        assertEquals("'{''}' {arg1}", StringsXml.string("{'} %1\$s").source)
+        // Compose parses the index as an integer: %01$s is argument 1.
+        assertEquals(Entry("icu", "{arg1}", listOf("arg1" to "string")), StringsXml.string("%01\$s"))
         assertEquals("Press '<'Enter> to save {arg1}", StringsXml.string("Press <Enter> to save %1\$s").source)
     }
 
