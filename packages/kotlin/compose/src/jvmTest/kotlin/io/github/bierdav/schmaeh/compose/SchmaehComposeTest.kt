@@ -8,6 +8,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalProvidableLocaleList
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.unit.Density
 import io.github.bierdav.schmaeh.ArgType
 import io.github.bierdav.schmaeh.Catalog
 import io.github.bierdav.schmaeh.CatalogEntry
@@ -130,7 +134,13 @@ class SchmaehComposeTest {
         }
         try {
             composition.setContent {
-                CompositionLocalProvider(LocalResourceReader provides resources.reader, content = content)
+                CompositionLocalProvider(
+                    LocalResourceReader provides resources.reader,
+                    // The resource environment reads these; without a window they have no owner to come from.
+                    LocalDensity provides Density(1f),
+                    LocalProvidableLocaleList provides LocaleList("en"),
+                    content = content,
+                )
             }
             pump()
             block(pump)

@@ -16,8 +16,8 @@ Releases publish a static Maven repository tarball (`schmaeh-kotlin-maven.tgz`) 
 at `ghcr.io/bierdav/schmaeh-kotlin:<version>` and as a GitHub Release asset. Public consumers need
 no credentials.
 
-Pull from GHCR with [ORAS](https://oras.land/) (or download the matching GitHub Release tarball)
-and extract into a local Maven directory:
+Pull it from GHCR with [ORAS](https://oras.land/) and extract it into a local Maven directory
+(in CI, `oras-project/setup-oras@v1` installs ORAS):
 
 ```sh
 oras pull ghcr.io/bierdav/schmaeh-kotlin:<version>
@@ -25,22 +25,24 @@ mkdir -p .gradle/schmaeh-maven
 tar -xzf schmaeh-kotlin-maven.tgz -C .gradle/schmaeh-maven
 ```
 
-Point Gradle at the extracted directory in `settings.gradle.kts`:
+Without ORAS, the same tarball is attached to the GitHub release:
+`curl -fL https://github.com/bierdav/schmaeh/releases/download/v<version>/schmaeh-kotlin-maven.tgz`.
+
+Point Gradle at the extracted directory in `settings.gradle.kts`. `pluginManagement` must stay the
+first block and cannot read values declared outside it, so repeat the path:
 
 ```kotlin
 // settings.gradle.kts
-val schmaehMaven = file(".gradle/schmaeh-maven").toURI()
-
 pluginManagement {
     repositories {
-        maven(schmaehMaven)
+        maven(file(".gradle/schmaeh-maven"))
         gradlePluginPortal()
         mavenCentral()
     }
 }
 dependencyResolutionManagement {
     repositories {
-        maven(schmaehMaven)
+        maven(file(".gradle/schmaeh-maven"))
         google()
         mavenCentral()
     }
