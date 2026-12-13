@@ -89,4 +89,22 @@ class FormattingTest {
         )
         for ((input, expected) in cases) assertEquals(expected, NumberFormat.format(input.first, input.second), input.toString())
     }
+
+    @Test
+    fun pluralRulesMatchCldrFixture() {
+        // tests/fixtures/plurals.json is generated from Intl.PluralRules (CLDR 48), which the npm client uses.
+        val root = Json.parseToJsonElement(File(fixtures, "plurals.json").readText()).jsonObject
+        val mismatches = mutableListOf<String>()
+        for ((kind, numbersKey) in listOf("cardinal" to "numbers", "ordinal" to "ordinalNumbers")) {
+            val numbers = root.getValue(numbersKey).jsonArray.map { it.jsonPrimitive.content.toDouble() }
+            for ((locale, categories) in root.getValue(kind).jsonObject) {
+                val expected = categories.jsonPrimitive.content.split(" ")
+                numbers.forEachIndexed { index, n ->
+                    val actual = Plurals.select(locale, n, ordinal = kind == "ordinal")
+                    if (actual != expected[index]) mismatches += "$kind $locale $n: expected ${expected[index]}, got $actual"
+                }
+            }
+        }
+        assertEquals(emptyList(), mismatches)
+    }
 }

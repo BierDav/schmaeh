@@ -181,10 +181,21 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
           publish_oci() {
-            local suffix="$1" type="$2" file="$3"
+            local suffix="$1" type="$2" file="$3" reuse="${4:-}"
             local ref="ghcr.io/${GITHUB_REPOSITORY,,}-${suffix}:$VERSION"
             local digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
             if existing="$(oras manifest fetch "$ref" 2>&1)"; then
+              if [[ "$reuse" == reuse ]]; then
+                # Gradle archives are not byte-reproducible: on a retry, keep the bytes already
+                # published for this reserved revision and hand them to the release job.
+                jq -e --arg type "$type" --arg revision "$REVISION" \
+                  '.artifactType == $type and (.layers | length) == 1 and .annotations["org.opencontainers.image.revision"] == $revision' \
+                  <<<"$existing" >/dev/null
+                rm -rf "$RUNNER_TEMP/oci-$suffix"
+                oras pull "$ref" -o "$RUNNER_TEMP/oci-$suffix"
+                mv "$RUNNER_TEMP/oci-$suffix/$file" "$file"
+                return
+              fi
               jq -e --arg type "$type" --arg digest "$digest" --arg revision "$REVISION" \
                 '.artifactType == $type and [.layers[].digest] == [$digest] and .annotations["org.opencontainers.image.revision"] == $revision' \
                 <<<"$existing" >/dev/null
@@ -201,7 +212,14 @@ jobs:
           }
 
           publish_oci client 'application/vnd.schmaeh.client.v1' schmaeh-client.tgz
-          publish_oci kotlin 'application/vnd.schmaeh.kotlin.v1' schmaeh-kotlin-maven.tgz
+          publish_oci kotlin 'application/vnd.schmaeh.kotlin.v1' schmaeh-kotlin-maven.tgz reuse
+      - name: Hand the published Kotlin archive to the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotlin-maven
+          path: schmaeh-kotlin-maven.tgz
+          if-no-files-found: error
+          overwrite: true
 
   release:
     name: Create GitHub release

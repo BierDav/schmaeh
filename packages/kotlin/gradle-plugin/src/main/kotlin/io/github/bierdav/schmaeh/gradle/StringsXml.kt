@@ -8,7 +8,8 @@ import org.w3c.dom.Element
 /** One v1 catalog entry: `text` or `icu` with declared arguments (name to "string" | "number"). */
 data class Entry(val kind: String, val source: String, val args: List<Pair<String, String>> = emptyList())
 
-private val specifier = Regex("""%(?:(\d+)\$)?([sd])|%%""")
+// Compose Multiplatform substitutes only positional `%n$s` / `%n$d`; `%s` and `%%` stay literal text.
+private val specifier = Regex("""%(\d+)\$([ds])""")
 
 /**
  * Converts Compose Multiplatform `strings.xml` files into catalog entries.
@@ -42,13 +43,10 @@ object StringsXml {
 
     fun string(value: String): Entry {
         val args = sortedMapOf<Int, String>()
-        var next = 1
         specifier.findAll(value).forEach { m ->
-            if (m.value == "%%") return@forEach
-            val index = m.groupValues[1].toIntOrNull() ?: next++
-            args[index] = if (m.groupValues[2] == "d") "number" else "string"
+            args[m.groupValues[1].toInt()] = if (m.groupValues[2] == "d") "number" else "string"
         }
-        if (args.isEmpty()) return Entry("text", value.replace("%%", "%"))
+        if (args.isEmpty()) return Entry("text", value)
         return Entry("icu", icuBody(value, plural = false), args.map { (i, type) -> "arg$i" to type })
     }
 
@@ -62,11 +60,8 @@ object StringsXml {
         for (quantity in order) {
             val item = byQuantity[quantity] ?: continue
             val text = unescape(item.textContent)
-            var next = 1
             specifier.findAll(text).forEach { m ->
-                if (m.value == "%%") return@forEach
-                val index = m.groupValues[1].toIntOrNull() ?: next++
-                args[index] = if (m.groupValues[2] == "d") "number" else "string"
+                args[m.groupValues[1].toInt()] = if (m.groupValues[2] == "d") "number" else "string"
             }
             options.append(' ').append(quantity).append(" {").append(icuBody(text, plural = true)).append('}')
         }
@@ -79,20 +74,21 @@ object StringsXml {
     private fun icuBody(value: String, plural: Boolean): String {
         val out = StringBuilder()
         var last = 0
-        var next = 1
         for (m in specifier.findAll(value)) {
             out.append(quote(value.substring(last, m.range.first), plural))
-            if (m.value == "%%") out.append('%') else out.append("{arg").append(m.groupValues[1].toIntOrNull() ?: next++).append('}')
+            out.append("{arg").append(m.groupValues[1]).append('}')
             last = m.range.last + 1
         }
         out.append(quote(value.substring(last), plural))
         return out.toString()
     }
 
-    private fun quote(text: String, plural: Boolean): String {
-        val quoted = text.replace("'", "''").replace("{", "'{'").replace("}", "'}'").replace("<", "'<'")
-        return if (plural) quoted.replace("#", "'#'") else quoted
-    }
+    /** Doubles apostrophes and quotes each run of syntax characters as a whole (`{}` -> `'{}'`). */
+    private fun quote(text: String, plural: Boolean): String =
+        text.replace("'", "''").replace(if (plural) pluralSyntax else syntax) { "'${it.value}'" }
+
+    private val syntax = Regex("[{}<]+")
+    private val pluralSyntax = Regex("[{}<#]+")
 
     /** Undoes Android resource escapes (`\'`, `\"`, `\n`, `\t`, `\\`, `\@`, `\?`, `\uXXXX`). */
     fun unescape(raw: String): String {

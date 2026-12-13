@@ -20,8 +20,13 @@ class StringsXmlTest {
 
     @Test
     fun escapesIcuSyntaxOnlyWhereNeeded() {
-        assertEquals(Entry("text", "50% off {now}"), StringsXml.string("50%% off {now}"))
-        assertEquals("It''s '{'%'}' {arg1}", StringsXml.string("It's {%%} %1\$s").source)
+        // Compose substitutes only `%n$s` / `%n$d`; `%%` and bare `%s` are literal text.
+        assertEquals(Entry("text", "50%% off {now}"), StringsXml.string("50%% off {now}"))
+        assertEquals(Entry("text", "printf %s"), StringsXml.string("printf %s"))
+        assertEquals("It''s '{'%%'}' {arg1}", StringsXml.string("It's {%%} %1\$s").source)
+        // Runs of syntax characters are quoted together: `'{''}'` would render `{'}`.
+        assertEquals("'{}' {arg1}", StringsXml.string("{} %1\$s").source)
+        assertEquals("'''{' {arg1} '{'''", StringsXml.string("'{ %1\$s {'").source)
         assertEquals("Press '<'Enter> to save {arg1}", StringsXml.string("Press <Enter> to save %1\$s").source)
     }
 
@@ -45,5 +50,13 @@ class StringsXmlTest {
         } finally {
             xml.delete()
         }
+    }
+
+    @Test
+    fun chunksNeverSplitSurrogatePairs() {
+        val text = "ab\uD83D\uDE00cd"
+        val chunks = codePointChunks(text, 3)
+        assertEquals(listOf("ab", "\uD83D\uDE00c", "d"), chunks)
+        assertEquals(text, chunks.joinToString(""))
     }
 }
