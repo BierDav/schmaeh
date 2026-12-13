@@ -4,3 +4,9 @@ dist/
 .env.*
 !.env.example
 .DS_Store
+
+# Gradle
+.gradle/
+build/
+.kotlin/
+local.properties
