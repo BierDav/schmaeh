@@ -2,8 +2,10 @@ package io.github.bierdav.schmaeh
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -36,27 +38,37 @@ public class Catalog(public val sourceLocale: String, public val entries: Map<St
     public companion object {
         public fun parse(json: String): Catalog {
             val root = Json.parseToJsonElement(json).jsonObject
-            require(root["v"]?.jsonPrimitive?.content == "1") { "Unsupported catalog version" }
+            val version = root["v"]?.jsonPrimitive
+            require(version != null && !version.isString && version.intOrNull == 1) { "Unsupported catalog version" }
+            val sourceLocalePrimitive = root.getValue("sourceLocale").jsonPrimitive
+            require(sourceLocalePrimitive.isString) { "Invalid sourceLocale" }
             val entries = root.getValue("entries").jsonObject.mapValues { (_, value) ->
                 val entry = value.jsonObject
-                val kind = EntryKind.entries.first { it.wire == entry.getValue("kind").jsonPrimitive.content }
+                val kindPrimitive = entry.getValue("kind").jsonPrimitive
+                require(kindPrimitive.isString) { "Invalid entry kind" }
+                val kind = EntryKind.entries.first { it.wire == kindPrimitive.content }
+                val sourcePrimitive = entry["source"]?.jsonPrimitive
+                require(sourcePrimitive == null || sourcePrimitive.isString) { "Invalid entry source" }
                 CatalogEntry(
                     kind = kind,
-                    source = entry["source"]?.jsonPrimitive?.content ?: "",
+                    source = sourcePrimitive?.content ?: "",
                     args = entry["args"]?.jsonArray?.map {
                         val arg = it.jsonObject
+                        val namePrimitive = arg.getValue("name").jsonPrimitive
+                        val typePrimitive = arg.getValue("type").jsonPrimitive
+                        require(namePrimitive.isString && typePrimitive.isString) { "Invalid ICU argument" }
                         IcuArg(
-                            arg.getValue("name").jsonPrimitive.content,
-                            ArgType.entries.first { type -> type.wire == arg.getValue("type").jsonPrimitive.content },
+                            namePrimitive.content,
+                            ArgType.entries.first { type -> type.wire == typePrimitive.content },
                         )
                     } ?: emptyList(),
                 )
             }
-            return Catalog(root.getValue("sourceLocale").jsonPrimitive.content, entries)
+            return Catalog(sourceLocalePrimitive.content, entries)
         }
 
         private fun entryJson(entry: CatalogEntry): JsonObject {
-            val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>("kind" to JsonPrimitive(entry.kind.wire))
+            val fields = linkedMapOf<String, JsonElement>("kind" to JsonPrimitive(entry.kind.wire))
             if (entry.kind != EntryKind.Local) fields["source"] = JsonPrimitive(entry.source)
             if (entry.kind == EntryKind.Icu) fields["args"] = JsonArray(
                 entry.args.map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "type" to JsonPrimitive(it.type.wire))) },

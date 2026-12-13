@@ -12,25 +12,42 @@ It speaks the same protocol as the npm client in [`packages/client`](../client/R
 
 ## Install
 
-The artifacts are published as a static Maven repository; no credentials are needed.
+Releases publish a static Maven repository tarball (`schmaeh-kotlin-maven.tgz`) as an OCI artifact
+at `ghcr.io/bierdav/schmaeh-kotlin:<version>` and as a GitHub Release asset. Public consumers need
+no credentials.
+
+Pull from GHCR with [ORAS](https://oras.land/) (or download the matching GitHub Release tarball)
+and extract into a local Maven directory:
+
+```sh
+oras pull ghcr.io/bierdav/schmaeh-kotlin:<version>
+mkdir -p .gradle/schmaeh-maven
+tar -xzf schmaeh-kotlin-maven.tgz -C .gradle/schmaeh-maven
+```
+
+Point Gradle at the extracted directory in `settings.gradle.kts`:
 
 ```kotlin
 // settings.gradle.kts
+val schmaehMaven = file(".gradle/schmaeh-maven").toURI()
+
 pluginManagement {
     repositories {
-        maven("https://bierdav.github.io/schmaeh/maven")
+        maven(schmaehMaven)
         gradlePluginPortal()
         mavenCentral()
     }
 }
 dependencyResolutionManagement {
     repositories {
-        maven("https://bierdav.github.io/schmaeh/maven")
+        maven(schmaehMaven)
         google()
         mavenCentral()
     }
 }
 ```
+
+Then apply the plugin and depend on the Compose (or runtime) module:
 
 ```kotlin
 // shared/build.gradle.kts
@@ -39,7 +56,7 @@ plugins { id("io.github.bierdav.schmaeh") version "<version>" }
 schmaeh {
     baseUrl = "https://translations.example.com"
     project = "my-app"
-    channel = "production"
+    channel = "stable"
     packageName = "com.example.i18n"
 }
 
@@ -60,7 +77,7 @@ kotlin.sourceSets.commonMain.dependencies {
 - skips `translatable="false"`.
 
 It writes `build/schmaeh/catalog.json`, its digest (SHA-256 of the RFC 8785 canonical JSON) and the
-generated object `SchmaehCatalog` with `DIGEST`, `BASE_URL`, `PROJECT`, `CHANNEL` and `JSON`.
+generated object `SchmaehCatalog` with `DIGEST`, `BASE_URL`, `PROJECT`, `CHANNEL`, `KEY_PREFIX` and `JSON`.
 
 Upload a catalog from CI after each release build:
 
@@ -82,7 +99,7 @@ val client = SchmaehClient(
         catalog = Catalog.parse(SchmaehCatalog.JSON),
     ),
     http = HttpClient(),
-    storage = defaultStorage("my-app"), // JVM; Android: defaultStorage(context)
+    storage = defaultStorage("my-app"), // JVM / Apple; Android: defaultStorage(context)
 )
 client.start(appScope) // revalidates release.json every 60 s with If-None-Match
 ```
@@ -94,31 +111,33 @@ values whose placeholders or ICU branches don't match the catalog, and formats w
 when a translation fails. A release 404 means "no translations"; network errors keep the cached
 bundle. Bundles are verified against their digest before they are used or stored.
 
-Storage is pluggable (`SchmaehStorage`). `FileStorage` is the default on the JVM and Android;
-other targets use `MemoryStorage` unless you pass your own.
+Storage is pluggable (`SchmaehStorage`). `FileStorage` (`defaultStorage`) is provided on JVM,
+Android, and Apple (iOS/macOS) targets; `MemoryStorage` is available everywhere.
 
 ## Compose
 
 ```kotlin
-SchmaehProvider(client) {
+SchmaehProvider(client, keyPrefix = SchmaehCatalog.KEY_PREFIX) {
     Text(schmaehString(Res.string.greeting, name))
     Text(schmaehPluralString(Res.plurals.episodes, count, count))
 }
 ```
 
-Lookups use the resource key. Without a Schmäh translation, the compiled resource is used.
-Positional arguments become `arg1`, `arg2`, …; plural strings also get `quantity`.
+Lookups use the resource key (prefixed with `keyPrefix` if configured). Without a Schmäh
+translation, or if formatting fails, the compiled Compose resource is used. Positional arguments
+become `arg1`, `arg2`, …; plural strings also receive `quantity`.
 
 ## Formatting
 
 ICU MessageFormat 1 subset, shared with the npm client: plain arguments, `select`, `plural`,
-`selectordinal`, `#`, exact `=N` matches, `offset:` and apostrophe escaping. CLDR plural rules are
-data in `Plurals.kt`; to add a locale, add its rule strings. No ICU4J.
+`selectordinal`, `#`, exact `=N` matches, and apostrophe escaping. Plural offsets, markup, and
+custom formatters are rejected per the protocol. CLDR plural rules are data in `Plurals.kt`; to
+add a locale, add its rule strings. No ICU4J.
 
 ## Build and publish
 
 ```sh
 cd packages/kotlin
-./gradlew :runtime:jvmTest :gradle-plugin:test
+./gradlew :runtime:jvmTest :compose:jvmTest :gradle-plugin:test
 ./gradlew publishAllPublicationsToReleaseRepository   # static Maven repo in build/maven
 ```

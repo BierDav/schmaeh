@@ -39,8 +39,8 @@ public object Icu {
             if (!argName.matches(arg.name) || arg.name in forbidden) throw IcuException("Invalid ICU argument name")
             if (declared.put(arg.name, arg.type) != null) throw IcuException("Duplicate ICU argument")
         }
-        val used = sortedSetOf<String>()
-        val branches = sortedSetOf<String>()
+        val used = HashSet<String>()
+        val branches = HashSet<String>()
         fun walk(nodes: List<IcuNode>, depth: Int) {
             if (depth > MAX_DEPTH) throw IcuException("ICU message is nested too deeply")
             for (node in nodes) {
@@ -82,7 +82,7 @@ public object Icu {
             }
         }
         walk(parse(pattern), 0)
-        return Shape(used.joinToString(","), branches.joinToString(","))
+        return Shape(used.sorted().joinToString(","), branches.sorted().joinToString(","))
     }
 
     /**
@@ -108,6 +108,7 @@ public object Icu {
             is IcuNode.Plural -> {
                 val raw = value(args, node.name)
                 val number = (raw as? Number)?.toDouble() ?: throw IcuException("ICU plural value must be a number")
+                if (!number.isFinite()) throw IcuException("ICU plural value must be finite")
                 val exact = node.options.entries.firstOrNull { (key, _) ->
                     key.startsWith("=") && key.substring(1).toDoubleOrNull() == number
                 }?.value
@@ -169,7 +170,7 @@ public object Icu {
                     }
                     c == '{' -> {
                         flush()
-                        nodes += argument(inPlural)
+                        nodes += argument()
                     }
                     c == '#' && inPlural -> {
                         flush()
@@ -235,7 +236,7 @@ public object Icu {
             i++
         }
 
-        private fun argument(inPlural: Boolean): IcuNode {
+        private fun argument(): IcuNode {
             expect('{')
             ws()
             val name = word()
@@ -252,7 +253,8 @@ public object Icu {
             return when (type) {
                 "select" -> {
                     expect(',')
-                    IcuNode.Select(name, options(plural = false, inPlural = inPlural))
+                    // FormatJS scopes `#` to direct plural/selectordinal options, not nested `select` clauses.
+                    IcuNode.Select(name, options(plural = false, inPlural = false))
                 }
                 "plural", "selectordinal" -> {
                     expect(',')

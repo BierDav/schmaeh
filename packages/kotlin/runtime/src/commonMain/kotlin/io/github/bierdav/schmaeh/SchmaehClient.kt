@@ -6,6 +6,8 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLProtocol
+import io.ktor.http.Url
 import io.ktor.http.encodeURLPathPart
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -15,7 +17,6 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -45,7 +47,22 @@ public class SchmaehConfig(
     /** How long a release is used before it is revalidated (the server sends `max-age=60`). */
     public val revalidateAfter: Duration = 60.seconds,
     public val timeout: Duration = 4.seconds,
-)
+) {
+    init {
+        require(slugPattern.matches(project)) { "Invalid Schmäh project: $project" }
+        require(slugPattern.matches(channel)) { "Invalid Schmäh channel: $channel" }
+        val parsed = runCatching { Url(baseUrl) }.getOrNull()
+        require(
+            parsed != null &&
+                (parsed.protocol == URLProtocol.HTTP || parsed.protocol == URLProtocol.HTTPS) &&
+                parsed.host.isNotEmpty() &&
+                parsed.user == null &&
+                parsed.password == null &&
+                parsed.parameters.isEmpty() &&
+                parsed.fragment.isEmpty(),
+        ) { "Expected an HTTP(S) base URL without credentials, query or fragment" }
+    }
+}
 
 /**
  * Fetches and caches Schmäh translations for one locale at a time.
@@ -63,6 +80,7 @@ public class SchmaehClient(
         "/channels/" + config.channel.encodeURLPathPart() + "/catalogs/" + config.catalog.digest + "/"
     private val state = MutableStateFlow(Translations(config.catalog.sourceLocale, config.catalog))
     private val mutex = Mutex()
+    private val memory = HashMap<String, Cached>()
     private var locale: String = config.catalog.sourceLocale
     private var release: Release? = null
     private var checkedAt: TimeMark? = null
@@ -90,10 +108,8 @@ public class SchmaehClient(
                     checkedAt = timeSource.markNow()
                 }
                 Fetched.Missing -> {
-                    release = null
+                    release = Release(emptyMap())
                     checkedAt = timeSource.markNow()
-                    state.value = Translations(tag, config.catalog)
-                    return@withLock
                 }
                 Fetched.Failed -> Unit
             }
@@ -119,18 +135,21 @@ public class SchmaehClient(
     private suspend fun loadLayer(link: String): Layer? {
         val key = "schmaeh:$root:$link"
         val current = release
-        val cached = storage.read(key)?.let(::parseCached)
+        val cached = memory[link] ?: readStorage(key)?.let { parseCached(it, link) }?.also { memory[link] = it }
         if (current == null) return cached?.layer // offline or not yet checked
         val digest = current.bundles[link]
         if (digest == null) {
-            if (cached != null) storage.remove(key)
+            memory.remove(link)
+            if (cached != null) removeStorage(key)
             return null
         }
         if (cached != null && cached.revision == digest) return cached.layer
         val fetched = fetchBundle(link, digest)
         if (fetched != null) {
-            storage.write(key, buildJsonObject { put("revision", digest); put("bundle", fetched.second) }.toString())
-            return fetched.first
+            val verified = Cached(digest, fetched.first)
+            memory[link] = verified
+            writeStorage(key, buildJsonObject { put("revision", digest); put("bundle", fetched.second) }.toString())
+            return verified.layer
         }
         return cached?.layer
     }
@@ -146,51 +165,58 @@ public class SchmaehClient(
 
     private suspend fun fetchRelease(): Fetched {
         val key = "schmaeh:$root:release"
-        val cached = storage.read(key)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
-        val etag = cached?.get("etag")?.jsonPrimitive?.content
-        val cachedBody = cached?.get("body")?.jsonPrimitive?.content
+        val cached = readStorage(key)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+        val etag = cached?.get("etag")?.jsonPrimitive?.takeIf { it.isString }?.content
+        val cachedBody = cached?.get("body")?.jsonPrimitive?.takeIf { it.isString }?.content
+        val cachedRelease = cachedBody?.let(::parseRelease)
         return try {
-            val response = withTimeout(config.timeout) { http.get(root + "release.json") {
-                if (etag != null && cachedBody != null) header(HttpHeaders.IfNoneMatch, etag)
-            } }
+            val response = withTimeout(config.timeout) {
+                http.get(root + "release.json") {
+                    if (etag != null && cachedRelease != null) header(HttpHeaders.IfNoneMatch, etag)
+                }
+            }
             when (response.status) {
-                HttpStatusCode.NotModified -> cachedBody?.let(::parseRelease)?.let { Fetched.Ok(it) } ?: Fetched.Failed
+                HttpStatusCode.NotModified -> cachedRelease?.let { Fetched.Ok(it) } ?: Fetched.Failed
                 HttpStatusCode.NotFound -> {
-                    storage.remove(key)
+                    removeStorage(key)
                     Fetched.Missing
                 }
                 HttpStatusCode.OK -> {
                     val body = response.bodyAsText()
-                    val parsed = parseRelease(body) ?: return releaseFromCache(cachedBody)
+                    val parsed = parseRelease(body) ?: return Fetched.Failed
                     val tag = response.headers[HttpHeaders.ETag]
-                    storage.write(key, buildJsonObject {
-                        put("body", body)
-                        if (tag != null) put("etag", tag)
-                    }.toString())
+                    writeStorage(
+                        key,
+                        buildJsonObject {
+                            put("body", body)
+                            if (tag != null) put("etag", tag)
+                        }.toString(),
+                    )
                     Fetched.Ok(parsed)
                 }
-                else -> releaseFromCache(cachedBody)
+                else -> Fetched.Failed
             }
         } catch (_: TimeoutCancellationException) {
-            releaseFromCache(cachedBody)
+            Fetched.Failed
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            releaseFromCache(cachedBody)
+            Fetched.Failed
         }
     }
 
-    private fun releaseFromCache(body: String?): Fetched =
-        if (release == null) body?.let(::parseRelease)?.let { Fetched.Ok(it) } ?: Fetched.Failed else Fetched.Failed
-
     private fun parseRelease(body: String): Release? = runCatching {
         val json = Json.parseToJsonElement(body).jsonObject
-        if (json["v"]?.jsonPrimitive?.intOrNull != 1) return null
-        if (json["catalog"]?.jsonPrimitive?.content != config.catalog.digest) return null
-        val bundles = json.getValue("bundles").jsonObject.mapValues { (_, value) ->
-            val digest = (value as JsonPrimitive).content
-            if (!value.isString || !hex64.matches(digest)) return null
-            digest
+        val v = json["v"]?.jsonPrimitive
+        if (v == null || v.isString || v.intOrNull != 1) return null
+        val catalog = json["catalog"]?.jsonPrimitive
+        if (catalog == null || !catalog.isString || catalog.content != config.catalog.digest) return null
+        val bundles = HashMap<String, String>()
+        for ((localeKey, value) in json.getValue("bundles").jsonObject) {
+            val primitive = value as? JsonPrimitive ?: continue
+            if (primitive.isString && hex64Pattern.matches(primitive.content)) {
+                bundles[localeKey] = primitive.content
+            }
         }
         Release(bundles)
     }.getOrNull()
@@ -213,23 +239,27 @@ public class SchmaehClient(
         null
     }
 
-    private fun parseCached(text: String): Cached? = runCatching {
+    private fun parseCached(text: String, expectedLocale: String): Cached? = runCatching {
         val json = Json.parseToJsonElement(text).jsonObject
-        val revision = json.getValue("revision").jsonPrimitive.content
+        val revPrimitive = json.getValue("revision").jsonPrimitive
+        if (!revPrimitive.isString || !hex64Pattern.matches(revPrimitive.content)) return null
         val bundle = json.getValue("bundle")
-        val locale = bundle.jsonObject.getValue("locale").jsonPrimitive.content
-        verifyBundle(bundle, locale, revision)?.let { Cached(revision, it) }
+        verifyBundle(bundle, expectedLocale, revPrimitive.content)?.let { Cached(revPrimitive.content, it) }
     }.getOrNull()
 
     /** Checks shape, catalog, locale and digest, and drops unknown keys and incompatible values. */
     private fun verifyBundle(json: JsonElement, link: String, digest: String): Layer? = runCatching {
         if (digestOf(json) != digest) return null
         val obj = json.jsonObject
-        if (obj["v"]?.jsonPrimitive?.intOrNull != 1) return null
-        if (obj["catalog"]?.jsonPrimitive?.content != config.catalog.digest) return null
-        if (obj["locale"]?.jsonPrimitive?.content != link) return null
+        val v = obj["v"]?.jsonPrimitive
+        if (v == null || v.isString || v.intOrNull != 1) return null
+        val catalog = obj["catalog"]?.jsonPrimitive
+        if (catalog == null || !catalog.isString || catalog.content != config.catalog.digest) return null
+        val bundleLocale = obj["locale"]?.jsonPrimitive
+        if (bundleLocale == null || !bundleLocale.isString || bundleLocale.content != link) return null
         val messages = HashMap<String, String>()
         for ((key, value) in obj.getValue("messages").jsonObject) {
+            if (!safeKey(key)) continue
             val primitive = value as? JsonPrimitive ?: continue
             if (!primitive.isString) continue
             val entry = config.catalog.entries[key] ?: continue
@@ -238,7 +268,31 @@ public class SchmaehClient(
         Layer(link, messages)
     }.getOrNull()
 
-    private companion object {
-        val hex64 = Regex("^[0-9a-f]{64}$")
+    private suspend fun readStorage(key: String): String? = try {
+        storage.read(key)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+
+    private suspend fun writeStorage(key: String, value: String) {
+        try {
+            storage.write(key, value)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Storage is best-effort.
+        }
+    }
+
+    private suspend fun removeStorage(key: String) {
+        try {
+            storage.remove(key)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Storage is best-effort.
+        }
     }
 }

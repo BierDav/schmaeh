@@ -3,43 +3,78 @@ package io.github.bierdav.schmaeh
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 class FormattingTest {
     private val fixtures = File(System.getProperty("schmaeh.fixtures"))
 
     @Test
-    fun pluralRules() {
-        assertEquals("one", Plurals.select("en", 1))
-        assertEquals("other", Plurals.select("en", 1.5))
-        assertEquals("one", Plurals.select("de-AT", 1))
-        assertEquals("few", Plurals.select("pl", 3))
-        assertEquals("many", Plurals.select("pl", 5))
-        assertEquals("two", Plurals.select("en", 2, ordinal = true))
-        assertEquals("few", Plurals.select("en", 23, ordinal = true))
-        assertEquals("other", Plurals.select("en", 11, ordinal = true))
+    fun sharedIcuFixturesMatchFormatAndCompatibility() {
+        val root = Json.parseToJsonElement(File(fixtures, "icu.json").readText()).jsonObject
+
+        for (element in root.getValue("format").jsonArray) {
+            val item = element.jsonObject
+            val name = item.getValue("name").jsonPrimitive.content
+            val locale = item.getValue("locale").jsonPrimitive.content
+            val pattern = item.getValue("pattern").jsonPrimitive.content
+            val expected = item.getValue("expected").jsonPrimitive.content
+            val args = item.getValue("args").jsonObject.mapValues { (_, v) ->
+                val p = v as JsonPrimitive
+                if (p.isString) p.content else (p.longOrNull ?: p.doubleOrNull ?: p.content)
+            }
+            assertEquals(expected, Icu.format(pattern, locale, args), name)
+        }
+
+        for (element in root.getValue("compatible").jsonArray) {
+            val item = element.jsonObject
+            val name = item.getValue("name").jsonPrimitive.content
+            val entryObj = item.getValue("entry").jsonObject
+            val kind = EntryKind.entries.first { it.wire == entryObj.getValue("kind").jsonPrimitive.content }
+            val source = entryObj["source"]?.jsonPrimitive?.content ?: ""
+            val args = entryObj["args"]?.jsonArray?.map {
+                val a = it.jsonObject
+                IcuArg(
+                    a.getValue("name").jsonPrimitive.content,
+                    ArgType.entries.first { t -> t.wire == a.getValue("type").jsonPrimitive.content },
+                )
+            } ?: emptyList()
+            val candidate = item.getValue("candidate").jsonPrimitive.content
+            val expected = item.getValue("expected").jsonPrimitive.boolean
+            assertEquals(expected, compatible(CatalogEntry(kind, source, args), candidate), name)
+        }
     }
 
     @Test
-    fun icuSubset() {
-        val plural = "{n, plural, =0 {none} one {# item} other {# items}}"
-        assertEquals("none", Icu.format(plural, "en", mapOf("n" to 0)))
-        assertEquals("1 item", Icu.format(plural, "en", mapOf("n" to 1)))
-        assertEquals("1,000 items", Icu.format(plural, "en", mapOf("n" to 1000)))
-        assertEquals("1.000 items", Icu.format(plural, "de", mapOf("n" to 1000)))
-        assertEquals("She left", Icu.format("{g, select, female {She} other {They}} left", "en", mapOf("g" to "female")))
-        assertEquals("3rd", Icu.format("{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}", "en", mapOf("n" to 3)))
-        assertEquals("It's {literal}", Icu.format("It''s '{literal}'", "en", emptyMap()))
-    }
-
-    @Test
-    fun localeFallbackChain() {
-        assertEquals(setOf("de", "de-AT", "de-AT-x-wien"), localeChain("de-at-x-wien").toSet())
-        assertEquals(true, localeChain("de-AT").containsAll(listOf("de", "de-AT")))
+    fun sharedLocaleFallbackChainFixtures() {
+        val cases = Json.parseToJsonElement(File(fixtures, "locales.json").readText()).jsonArray
+        for (element in cases) {
+            val item = element.jsonObject
+            val input = item.getValue("input").jsonPrimitive.content
+            val expected = item.getValue("chain").jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(expected, localeChain(input), input)
+        }
+        // Kotlin also normalizes Java/Android underscore locale strings.
+        assertEquals(listOf("de", "de-AT"), localeChain("de_at"))
+        assertEquals(emptyList(), localeChain("x-private-only"))
     }
 
     @Test
     fun catalogDigestMatchesServer() {
         val catalog = Catalog.parse(File(fixtures, "catalog/catalog.json").readText())
         assertEquals(File(fixtures, "catalog/catalog.sha256").readText().trim(), catalog.digest)
+    }
+
+    @Test
+    fun pluralRulesAreCaseInsensitive() {
+        assertEquals("one", Plurals.select("DE-at", 1))
+        assertEquals("few", Plurals.select("PL-pl", 3))
+        assertEquals("two", Plurals.select("EN-us", 2, ordinal = true))
     }
 }

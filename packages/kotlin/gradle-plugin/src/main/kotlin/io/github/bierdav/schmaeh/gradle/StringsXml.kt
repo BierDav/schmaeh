@@ -28,7 +28,9 @@ object StringsXml {
             for (i in 0 until nodes.length) {
                 val node = nodes.item(i) as? Element ?: continue
                 if (node.getAttribute("translatable") == "false") continue
-                val key = keyPrefix + node.getAttribute("name")
+                val rawName = node.getAttribute("name")
+                require(rawName.isNotEmpty()) { "<${node.localName ?: node.tagName}> in ${file.name} is missing a name attribute" }
+                val key = keyPrefix + rawName
                 when (node.localName ?: node.tagName) {
                     "string" -> entries[key] = string(unescape(node.textContent))
                     "plurals" -> entries[key] = plurals(node)
@@ -88,7 +90,7 @@ object StringsXml {
     }
 
     private fun quote(text: String, plural: Boolean): String {
-        val quoted = text.replace("'", "''").replace("{", "'{'").replace("}", "'}'")
+        val quoted = text.replace("'", "''").replace("{", "'{'").replace("}", "'}'").replace("<", "'<'")
         return if (plural) quoted.replace("#", "'#'") else quoted
     }
 
