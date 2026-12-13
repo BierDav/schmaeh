@@ -272,6 +272,53 @@ class SchmaehClientTest {
     }
 
     @Test
+    fun keepsCacheForMalformedPointerAndHandlesStatusesWithExpectSuccess() = runTest {
+        val (deDigest, deBody) = bundleJson("de", mapOf("app.title" to "Dateien"))
+        val storage = MemoryStorage()
+        var release = releaseJson(mapOf("de" to deDigest))
+        var releaseStatus = HttpStatusCode.OK
+        val http = HttpClient(MockEngine) {
+            expectSuccess = true // An app-wide setting must not turn 304/404 into exceptions.
+            engine {
+                dispatcher = StandardTestDispatcher(testScheduler)
+                addHandler { req ->
+                    when {
+                        req.url.encodedPath.endsWith("/release.json") ->
+                            respond(release, releaseStatus, headersOf(HttpHeaders.ETag, "\"r1\""))
+                        req.url.encodedPath.endsWith("/locales/de/$deDigest.json") -> respond(deBody, HttpStatusCode.OK)
+                        else -> respond("", HttpStatusCode.NotFound)
+                    }
+                }
+            }
+        }
+        val client = SchmaehClient(config(), http, storage)
+        client.setLocale("de")
+        assertEquals("Dateien", client.translations.value.text("app.title"))
+
+        // 304 reuses the cached release.
+        releaseStatus = HttpStatusCode.NotModified
+        client.refresh(force = true)
+        assertEquals("Dateien", client.translations.value.text("app.title"))
+
+        // A present but malformed pointer keeps the verified cache (npm client behaviour).
+        releaseStatus = HttpStatusCode.OK
+        release = releaseJson(mapOf("de" to "not-a-digest"))
+        val restarted = SchmaehClient(config(), http, storage)
+        restarted.setLocale("de")
+        assertEquals("Dateien", restarted.translations.value.text("app.title"))
+
+        // A malformed cached release envelope is a cache miss, not an exception.
+        storage.write("schmaeh:https://translations.example.test/subpath/v1/projects/pilot/channels/stable/catalogs/${catalog.digest}/:release", """{"etag":{},"body":[]}""")
+        release = releaseJson(mapOf("de" to deDigest))
+        SchmaehClient(config(), http, storage).setLocale("de")
+
+        // 404 clears translations.
+        releaseStatus = HttpStatusCode.NotFound
+        client.refresh(force = true)
+        assertEquals("Files", client.translations.value.text("app.title"))
+    }
+
+    @Test
     fun timeoutAndStorageFailuresNeverThrowAndStartPeriodicallyRefreshes() = runTest {
         val (deDigest, deBody) = bundleJson("de", mapOf("app.title" to "Dateien"))
         val release = releaseJson(mapOf("de" to deDigest))

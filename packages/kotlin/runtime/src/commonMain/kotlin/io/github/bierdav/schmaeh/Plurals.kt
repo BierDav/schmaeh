@@ -19,6 +19,10 @@ public object Plurals {
             "few" to "v = 0 and i % 10 = 2..4 and i % 100 != 12..14",
             "many" to "v = 0 and i % 10 = 0 or v = 0 and i % 10 = 5..9 or v = 0 and i % 100 = 11..14",
         )
+        val serboCroatian = mapOf(
+            "one" to "v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11",
+            "few" to "v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14",
+        )
         val westSlavic = mapOf("one" to "i = 1 and v = 0", "few" to "i = 2..4 and v = 0", "many" to "v != 0")
         mapOf(
             "en" to oneIntV0, "de" to oneIntV0, "nl" to oneIntV0, "sv" to oneIntV0,
@@ -41,6 +45,26 @@ public object Plurals {
             "cs" to westSlavic, "sk" to westSlavic,
             "ja" to emptyMap(), "zh" to emptyMap(), "ko" to emptyMap(), "vi" to emptyMap(), "th" to emptyMap(),
             "id" to emptyMap(),
+            "ar" to mapOf(
+                "zero" to "n = 0", "one" to "n = 1", "two" to "n = 2",
+                "few" to "n % 100 = 3..10", "many" to "n % 100 = 11..99",
+            ),
+            "he" to mapOf("one" to "i = 1 and v = 0 or i = 0 and v != 0", "two" to "i = 2 and v = 0"),
+            "ro" to mapOf("one" to "i = 1 and v = 0", "few" to "v != 0 or n = 0 or n != 1 and n % 100 = 1..19"),
+            "hr" to serboCroatian, "sr" to serboCroatian, "bs" to serboCroatian,
+            "sl" to mapOf(
+                "one" to "v = 0 and i % 100 = 1", "two" to "v = 0 and i % 100 = 2",
+                "few" to "v = 0 and i % 100 = 3..4 or v != 0",
+            ),
+            "lt" to mapOf(
+                "one" to "n % 10 = 1 and n % 100 != 11..19",
+                "few" to "n % 10 = 2..9 and n % 100 != 11..19",
+                "many" to "f != 0",
+            ),
+            "lv" to mapOf(
+                "zero" to "n % 10 = 0 or n % 100 = 11..19 or v = 2 and f % 100 = 11..19",
+                "one" to "n % 10 = 1 and n % 100 != 11 or v = 2 and f % 10 = 1 and f % 100 != 11 or v != 2 and f % 10 = 1",
+            ),
         )
     }
 
@@ -55,6 +79,9 @@ public object Plurals {
         "ca" to mapOf("one" to "n = 1,3", "two" to "n = 2", "few" to "n = 4"),
         "sv" to mapOf("one" to "n % 10 = 1,2 and n % 100 != 11,12"),
         "hu" to mapOf("one" to "n = 1,5"),
+        "uk" to mapOf("few" to "n % 10 = 3 and n % 100 != 13"),
+        "be" to mapOf("few" to "n % 10 = 2,3 and n % 100 != 12,13"),
+        "vi" to mapOf("one" to "n = 1"), "ro" to mapOf("one" to "n = 1"),
     )
 
     // Pre-compiled immutable rule tables for thread-safe lookups across all platforms.

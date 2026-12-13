@@ -1,6 +1,7 @@
 package io.github.bierdav.schmaeh
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -137,12 +138,13 @@ public class SchmaehClient(
         val current = release
         val cached = memory[link] ?: readStorage(key)?.let { parseCached(it, link) }?.also { memory[link] = it }
         if (current == null) return cached?.layer // offline or not yet checked
-        val digest = current.bundles[link]
-        if (digest == null) {
+        if (link !in current.bundles) {
             memory.remove(link)
             if (cached != null) removeStorage(key)
             return null
         }
+        // A present but malformed pointer keeps the verified cache, as in the npm client.
+        val digest = current.bundles[link] ?: return cached?.layer
         if (cached != null && cached.revision == digest) return cached.layer
         val fetched = fetchBundle(link, digest)
         if (fetched != null) {
@@ -154,7 +156,8 @@ public class SchmaehClient(
         return cached?.layer
     }
 
-    private class Release(val bundles: Map<String, String>)
+    /** Locale to bundle digest; `null` marks a locale whose pointer is malformed. */
+    private class Release(val bundles: Map<String, String?>)
     private class Cached(val revision: String, val layer: Layer)
 
     private sealed class Fetched {
@@ -166,12 +169,13 @@ public class SchmaehClient(
     private suspend fun fetchRelease(): Fetched {
         val key = "schmaeh:$root:release"
         val cached = readStorage(key)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
-        val etag = cached?.get("etag")?.jsonPrimitive?.takeIf { it.isString }?.content
-        val cachedBody = cached?.get("body")?.jsonPrimitive?.takeIf { it.isString }?.content
+        val etag = (cached?.get("etag") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val cachedBody = (cached?.get("body") as? JsonPrimitive)?.takeIf { it.isString }?.content
         val cachedRelease = cachedBody?.let(::parseRelease)
         return try {
             val response = withTimeout(config.timeout) {
                 http.get(root + "release.json") {
+                    expectSuccess = false
                     if (etag != null && cachedRelease != null) header(HttpHeaders.IfNoneMatch, etag)
                 }
             }
@@ -211,19 +215,17 @@ public class SchmaehClient(
         if (v == null || v.isString || v.intOrNull != 1) return null
         val catalog = json["catalog"]?.jsonPrimitive
         if (catalog == null || !catalog.isString || catalog.content != config.catalog.digest) return null
-        val bundles = HashMap<String, String>()
+        val bundles = HashMap<String, String?>()
         for ((localeKey, value) in json.getValue("bundles").jsonObject) {
-            val primitive = value as? JsonPrimitive ?: continue
-            if (primitive.isString && hex64Pattern.matches(primitive.content)) {
-                bundles[localeKey] = primitive.content
-            }
+            val primitive = value as? JsonPrimitive
+            bundles[localeKey] = primitive?.takeIf { it.isString && hex64Pattern.matches(it.content) }?.content
         }
         Release(bundles)
     }.getOrNull()
 
     private suspend fun fetchBundle(link: String, digest: String): Pair<Layer, JsonObject>? = try {
         val response = withTimeout(config.timeout) {
-            http.get(root + "locales/" + link.encodeURLPathPart() + "/" + digest + ".json")
+            http.get(root + "locales/" + link.encodeURLPathPart() + "/" + digest + ".json") { expectSuccess = false }
         }
         if (response.status != HttpStatusCode.OK) {
             null

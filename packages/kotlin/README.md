@@ -106,6 +106,17 @@ val client = SchmaehClient(
 client.start(appScope) // revalidates release.json every 60 s with If-None-Match
 ```
 
+The SDK depends only on `ktor-client-core`, so `HttpClient()` needs a Ktor engine on the classpath
+of each target, for example (version `3.6.2`):
+
+```kotlin
+kotlin.sourceSets {
+    androidMain.dependencies { implementation("io.ktor:ktor-client-okhttp:3.6.2") }
+    jvmMain.dependencies { implementation("io.ktor:ktor-client-okhttp:3.6.2") }
+    appleMain.dependencies { implementation("io.ktor:ktor-client-darwin:3.6.2") }
+}
+```
+
 `client.translations` is a `StateFlow<Translations>`. It starts with the bundled source strings,
 so the first frame never waits for the network. For each key it walks the RFC 4647 lookup chain
 (`de-AT-x-formal` → `de-AT-x-formal`, `de-AT`, `de`) down to the source, ignores unknown keys and
