@@ -77,4 +77,16 @@ class FormattingTest {
         assertEquals("few", Plurals.select("PL-pl", 3))
         assertEquals("two", Plurals.select("EN-us", 2, ordinal = true))
     }
+
+    @Test
+    fun numberSymbolsFollowCldr() {
+        // Expected values from Intl.NumberFormat on CLDR 48.
+        val cases = mapOf(
+            "de-AT" to 1234.0 to "1\u00a0234", "it" to 1234.0 to "1234", "it" to 12345.0 to "12.345",
+            "hu" to 1234.0 to "1234", "el" to 1234.5 to "1.234,5", "ca" to 1234.0 to "1.234",
+            "vi" to 1234.0 to "1.234", "no" to 1234.0 to "1\u00a0234", "et" to 1234.0 to "1234",
+            "be" to 12345.0 to "12\u00a0345", "de-CH" to 1234.5 to "1'234.5", "th" to 1234.0 to "1,234",
+        )
+        for ((input, expected) in cases) assertEquals(expected, NumberFormat.format(input.first, input.second), input.toString())
+    }
 }

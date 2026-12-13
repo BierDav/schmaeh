@@ -152,14 +152,19 @@ internal object NumberFormat {
     private val en = Symbols('.', ",")
     private val symbols = mapOf(
         "en" to en,
-        "de" to Symbols(',', "."), "de-CH" to Symbols('.', "'"), "de-LI" to Symbols('.', "'"),
-        "nl" to Symbols(',', "."), "it" to Symbols(',', "."), "pt" to Symbols(',', "."),
+        // Checked against CLDR 48 (Intl.NumberFormat in Node 24 / ICU 78).
+        "de" to Symbols(',', "."), "de-AT" to Symbols(',', "\u00a0"),
+        "de-CH" to Symbols('.', "'"), "de-LI" to Symbols('.', "'"),
+        "nl" to Symbols(',', "."), "it" to Symbols(',', ".", minGrouping = 2), "pt" to Symbols(',', "."),
         "da" to Symbols(',', "."), "id" to Symbols(',', "."), "tr" to Symbols(',', "."),
+        "el" to Symbols(',', "."), "ca" to Symbols(',', "."), "vi" to Symbols(',', "."),
         "es" to Symbols(',', ".", minGrouping = 2), "pl" to Symbols(',', "\u00a0", minGrouping = 2),
         "pt-PT" to Symbols(',', "\u00a0", minGrouping = 2),
         "fr" to Symbols(',', "\u202f"), "ru" to Symbols(',', "\u00a0"), "uk" to Symbols(',', "\u00a0"),
         "cs" to Symbols(',', "\u00a0"), "sk" to Symbols(',', "\u00a0"), "sv" to Symbols(',', "\u00a0"),
-        "fi" to Symbols(',', "\u00a0"), "nb" to Symbols(',', "\u00a0"), "hu" to Symbols(',', "\u00a0"),
+        "fi" to Symbols(',', "\u00a0"), "nb" to Symbols(',', "\u00a0"), "no" to Symbols(',', "\u00a0"),
+        "hu" to Symbols(',', "\u00a0", minGrouping = 2), "et" to Symbols(',', "\u00a0", minGrouping = 2),
+        "be" to Symbols(',', "\u00a0", minGrouping = 2),
         "ja" to en, "zh" to en, "ko" to en,
     )
 
