@@ -11,7 +11,7 @@ kotlin {
     jvm()
     android {
         namespace = "io.github.bierdav.schmaeh"
-        compileSdk = 36
+        compileSdk { version = release(37) { minorApiLevel = 1 } } // Compose 1.13 requires API 37.1
         minSdk = 24
     }
     iosArm64()
