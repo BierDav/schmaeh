@@ -30,7 +30,7 @@ Open the Schmäh workspace, import the generated file, and choose a target local
 
 Common positional function messages, including plural branches, become ICU patterns automatically. For an app-specific function, commit a portable ICU pattern and map its arguments or rich output in the app. See [function bindings](packages/client/README.md#function-messages).
 
-The [npm client workspace](packages/client/README.md) explains how to consume published translations while keeping Heller's existing `t`, `tx`, and design-system locale signal. The [draft protocol](docs/protocol.md) defines client and admin APIs so future Kotlin and Rust SDKs can use the same data.
+The [npm client workspace](packages/client/README.md) explains how to consume published translations while keeping Heller's existing `t`, `tx`, and design-system locale signal. The [draft protocol](docs/protocol.md) defines client and admin APIs so future Kotlin and Rust SDKs can use the same data. The [Kotlin Multiplatform SDK](packages/kotlin/README.md) consumes the same data on Android, the JVM and Compose Multiplatform, and its Gradle plugin builds catalogs from Compose `strings.xml`.
 
 ## AI drafts
 
