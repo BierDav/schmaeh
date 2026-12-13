@@ -1,0 +1,6 @@
+{"v":1,"sourceLocale":"en","entries":{
+"app_name":{"kind":"text","source":"Example"},
+"episodes":{"kind":"icu","source":"{quantity, plural, one {{arg1} episode} other {{arg1} episodes}}","args":[{"name":"quantity","type":"number"},{"name":"arg1","type":"number"}]},
+"greeting":{"kind":"icu","source":"Hello, {arg1}!","args":[{"name":"arg1","type":"string"}]},
+"progress":{"kind":"icu","source":"{arg1} of {arg2} done","args":[{"name":"arg1","type":"number"},{"name":"arg2","type":"number"}]},
+"quote":{"kind":"text","source":"It's {not} an arg"}}}

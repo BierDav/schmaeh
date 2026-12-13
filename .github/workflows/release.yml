@@ -11,7 +11,7 @@ on:
         options: [stable, alpha, beta, rc, nightly]
         default: stable
       archive_only:
-        description: Publish the checked tarball on GitHub Releases only
+        description: Publish the checked archives on GitHub Releases only
         type: boolean
         default: false
       retry_last_release:
@@ -63,7 +63,7 @@ jobs:
           jq -r 'to_entries[] | "\(.key)=\(.value)"' <<<"$reservation" >>"$GITHUB_OUTPUT"
 
   check:
-    name: Check and pack
+    name: Check and pack npm client
     needs: version
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
@@ -107,9 +107,56 @@ jobs:
           path: ${{ runner.temp }}/npm/schmaeh-client.tgz
           if-no-files-found: error
 
+  check-kotlin:
+    name: Check and pack Kotlin SDK
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          build-root-directory: packages/kotlin
+      - name: Test and pack static Maven repository
+        working-directory: packages/kotlin
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./gradlew --console=plain \
+            :runtime:jvmTest :runtime:macosArm64Test :compose:jvmTest :gradle-plugin:test \
+            :runtime:compileAndroidMain :compose:compileAndroidMain
+          rm -rf build/maven
+          ./gradlew --console=plain -Pversion="$VERSION" publishAllPublicationsToReleaseRepository
+          archive="$RUNNER_TEMP/kotlin"
+          mkdir -p "$archive"
+          tar -czf "$archive/schmaeh-kotlin-maven.tgz" -C build/maven .
+
+          # A retry may add a GHCR copy to a release that already has the Maven archive.
+          if gh release view "v$VERSION" >/dev/null 2>&1 && \
+              gh release view "v$VERSION" --json assets --jq '.assets[].name' | grep -qx 'schmaeh-kotlin-maven.tgz'; then
+            gh release download "v$VERSION" --pattern schmaeh-kotlin-maven.tgz --dir "$archive/existing"
+            mv "$archive/existing/schmaeh-kotlin-maven.tgz" "$archive/schmaeh-kotlin-maven.tgz"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kotlin-maven
+          path: ${{ runner.temp }}/kotlin/schmaeh-kotlin-maven.tgz
+          if-no-files-found: error
+
   publish:
-    name: Publish SDK to GHCR
-    needs: [version, check]
+    name: Publish SDKs to GHCR
+    needs: [version, check, check-kotlin]
     if: '!inputs.archive_only'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -120,8 +167,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: npm-client
+      - uses: actions/download-artifact@v4
+        with:
+          name: kotlin-maven
       - uses: oras-project/setup-oras@v1
-      - name: Publish the checked tarball as an OCI artifact
+      - name: Publish the checked archives as OCI artifacts
         env:
           VERSION: ${{ needs.version.outputs.version }}
           REVISION: ${{ needs.version.outputs.revision }}
@@ -129,30 +179,56 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          ref="ghcr.io/${GITHUB_REPOSITORY,,}-client:$VERSION"
-          type='application/vnd.schmaeh.client.v1'
-          digest="sha256:$(sha256sum schmaeh-client.tgz | cut -d' ' -f1)"
-          if existing="$(oras manifest fetch "$ref" 2>&1)"; then
-            jq -e --arg type "$type" --arg digest "$digest" --arg revision "$REVISION" \
-              '.artifactType == $type and [.layers[].digest] == [$digest] and .annotations["org.opencontainers.image.revision"] == $revision' \
-              <<<"$existing" >/dev/null
-          elif [[ "$existing" == *'not found'* || "$existing" == *'MANIFEST_UNKNOWN'* ]]; then
-            oras push "$ref" --artifact-type "$type" \
-              --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-              --annotation "org.opencontainers.image.revision=$REVISION" \
-              --annotation "org.opencontainers.image.version=$VERSION" \
-              schmaeh-client.tgz:application/tar+gzip
-          else
-            printf '%s\n' "$existing" >&2
-            exit 1
-          fi
+
+          publish_oci() {
+            local suffix="$1" type="$2" file="$3" reuse="${4:-}"
+            local ref="ghcr.io/${GITHUB_REPOSITORY,,}-${suffix}:$VERSION"
+            local digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            if existing="$(oras manifest fetch "$ref" 2>&1)"; then
+              if [[ "$reuse" == reuse ]]; then
+                # Gradle archives are not byte-reproducible: on a retry, keep the bytes already
+                # published for this reserved revision and hand them to the release job.
+                jq -e --arg type "$type" --arg revision "$REVISION" \
+                  '.artifactType == $type and (.layers | length) == 1 and .annotations["org.opencontainers.image.revision"] == $revision' \
+                  <<<"$existing" >/dev/null
+                rm -rf "$RUNNER_TEMP/oci-$suffix"
+                oras pull "$ref" -o "$RUNNER_TEMP/oci-$suffix"
+                mv "$RUNNER_TEMP/oci-$suffix/$file" "$file"
+                return
+              fi
+              jq -e --arg type "$type" --arg digest "$digest" --arg revision "$REVISION" \
+                '.artifactType == $type and [.layers[].digest] == [$digest] and .annotations["org.opencontainers.image.revision"] == $revision' \
+                <<<"$existing" >/dev/null
+            elif [[ "$existing" == *'not found'* || "$existing" == *'MANIFEST_UNKNOWN'* ]]; then
+              oras push "$ref" --artifact-type "$type" \
+                --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+                --annotation "org.opencontainers.image.revision=$REVISION" \
+                --annotation "org.opencontainers.image.version=$VERSION" \
+                "$file:application/tar+gzip"
+            else
+              printf '%s\n' "$existing" >&2
+              exit 1
+            fi
+          }
+
+          publish_oci client 'application/vnd.schmaeh.client.v1' schmaeh-client.tgz
+          publish_oci kotlin 'application/vnd.schmaeh.kotlin.v1' schmaeh-kotlin-maven.tgz reuse
+      - name: Hand the published Kotlin archive to the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotlin-maven-published
+          path: schmaeh-kotlin-maven.tgz
+          if-no-files-found: error
+          # Output only: a re-run of this job may replace its own earlier upload.
+          overwrite: true
 
   release:
     name: Create GitHub release
-    needs: [version, check, publish]
+    needs: [version, check, check-kotlin, publish]
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
       needs.version.outputs.release == 'true' && needs.check.result == 'success' &&
+      needs.check-kotlin.result == 'success' &&
       (needs.publish.result == 'success' || inputs.archive_only)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -165,7 +241,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: npm-client
-      - name: Publish release notes and tarball
+      # The release asset must be the bytes on GHCR, which a retried publish may have reused.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.publish.result == 'success' && 'kotlin-maven-published' || 'kotlin-maven' }}
+      - name: Publish release notes and archives
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -177,6 +257,9 @@ jobs:
           set -euo pipefail
           tag="v$VERSION"
           if gh release view "$tag" >/dev/null 2>&1; then
+            if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx 'schmaeh-kotlin-maven.tgz'; then
+              gh release upload "$tag" "schmaeh-kotlin-maven.tgz#Kotlin Maven repository"
+            fi
             if [[ "$DIST_TAG" == latest && "$ARCHIVE_ONLY" != true ]]; then gh release edit "$tag" --latest; fi
             exit 0
           fi
@@ -192,5 +275,7 @@ jobs:
           if [[ "$DIST_TAG" != latest ]]; then flags+=(--prerelease)
           elif [[ "$ARCHIVE_ONLY" != true ]]; then flags=(--latest)
           fi
-          gh release create "$tag" "schmaeh-client.tgz#npm package" --verify-tag \
-            --title "$tag" --generate-notes "${flags[@]}"
+          gh release create "$tag" \
+            "schmaeh-client.tgz#npm package" \
+            "schmaeh-kotlin-maven.tgz#Kotlin Maven repository" \
+            --verify-tag --title "$tag" --generate-notes "${flags[@]}"
