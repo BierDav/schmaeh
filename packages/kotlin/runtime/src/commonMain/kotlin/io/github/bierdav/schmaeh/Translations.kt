@@ -1,7 +1,7 @@
 package io.github.bierdav.schmaeh
 
 /** One verified bundle: the messages published for [locale]. */
-public class Layer(public val locale: String, public val messages: Map<String, String>)
+public data class Layer(public val locale: String, public val messages: Map<String, String>)
 
 /**
  * An immutable snapshot of the translations for one locale. [layers] go from least to most
