@@ -1,0 +1,159 @@
+package io.github.bierdav.schmaeh.gradle
+
+import io.github.bierdav.schmaeh.gradle.CatalogJson.string
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.Plugin
+import org.gradle.api.Project
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+/** `schmaeh { … }` in the consuming build. */
+abstract class SchmaehExtension {
+    abstract val baseUrl: Property<String>
+    abstract val project: Property<String>
+    abstract val channel: Property<String>
+    abstract val packageName: Property<String>
+    abstract val keyPrefix: Property<String>
+    abstract val sourceLocale: Property<String>
+    abstract val stringsFiles: ConfigurableFileCollection
+}
+
+class SchmaehPlugin : Plugin<Project> {
+    override fun apply(target: Project) {
+        val extension = target.extensions.create("schmaeh", SchmaehExtension::class.java).apply {
+            channel.convention("production")
+            keyPrefix.convention("")
+            sourceLocale.convention("en")
+            packageName.convention("schmaeh.generated")
+        }
+        val generated = target.layout.buildDirectory.dir("generated/schmaeh/kotlin")
+        val generate = target.tasks.register("generateSchmaehCatalog", GenerateCatalogTask::class.java) { task ->
+            task.group = "schmaeh"
+            task.description = "Converts strings.xml into a Schmäh catalog and a Kotlin constant"
+            task.stringsFiles.from(extension.stringsFiles.ifEmpty {
+                target.fileTree("src/commonMain/composeResources/values") { it.include("strings*.xml") }
+            })
+            task.baseUrl.set(extension.baseUrl)
+            task.projectName.set(extension.project)
+            task.channel.set(extension.channel)
+            task.packageName.set(extension.packageName)
+            task.keyPrefix.set(extension.keyPrefix)
+            task.sourceLocale.set(extension.sourceLocale)
+            task.kotlinDir.set(generated)
+            task.catalogDir.set(target.layout.buildDirectory.dir("schmaeh"))
+        }
+        target.tasks.register("uploadSchmaehCatalog", UploadCatalogTask::class.java) { task ->
+            task.group = "schmaeh"
+            task.description = "Uploads the catalog; reads the admin token from SCHMAEH_ADMIN_TOKEN"
+            task.dependsOn(generate)
+            task.catalog.set(target.layout.buildDirectory.file("schmaeh/catalog.json"))
+            task.baseUrl.set(extension.baseUrl)
+            task.projectName.set(extension.project)
+            task.gitCommit.set(target.providers.gradleProperty("schmaeh.gitCommit")
+                .orElse(target.providers.environmentVariable("GITHUB_SHA"))
+                .orElse(target.providers.exec { it.commandLine("git", "rev-parse", "HEAD") }
+                    .standardOutput.asText.map { it.trim() }))
+        }
+        target.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
+            addSource(target, "commonMain", generate)
+        }
+        target.pluginManager.withPlugin("org.jetbrains.kotlin.jvm") { addSource(target, "main", generate) }
+        target.pluginManager.withPlugin("org.jetbrains.kotlin.android") { addSource(target, "main", generate) }
+    }
+
+    /** Adds the generated directory to a Kotlin source set without a compile-time Kotlin plugin dependency. */
+    private fun addSource(project: Project, sourceSet: String, task: org.gradle.api.tasks.TaskProvider<GenerateCatalogTask>) {
+        val kotlin = project.extensions.getByName("kotlin")
+        val sets = kotlin.javaClass.getMethod("getSourceSets").invoke(kotlin) as org.gradle.api.NamedDomainObjectContainer<*>
+        sets.matching { (it as org.gradle.api.Named).name == sourceSet }.configureEach { set ->
+            val dirs = set.javaClass.getMethod("getKotlin").invoke(set) as org.gradle.api.file.SourceDirectorySet
+            dirs.srcDir(task.flatMap { it.kotlinDir })
+        }
+    }
+}
+
+abstract class GenerateCatalogTask : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val stringsFiles: ConfigurableFileCollection
+    @get:Input @get:Optional abstract val baseUrl: Property<String>
+    @get:Input @get:Optional abstract val projectName: Property<String>
+    @get:Input abstract val channel: Property<String>
+    @get:Input abstract val packageName: Property<String>
+    @get:Input abstract val keyPrefix: Property<String>
+    @get:Input abstract val sourceLocale: Property<String>
+    @get:OutputDirectory abstract val kotlinDir: DirectoryProperty
+    @get:OutputDirectory abstract val catalogDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val entries = StringsXml.read(stringsFiles.files.sortedBy { it.path }, keyPrefix.get())
+        val json = CatalogJson.of(sourceLocale.get(), entries)
+        val digest = CatalogJson.digest(json)
+        catalogDir.get().file("catalog.json").asFile.writeText(json)
+        catalogDir.get().file("catalog.sha256").asFile.writeText(digest + "\n")
+        val pkg = packageName.get()
+        val out = kotlinDir.get().asFile.resolve(pkg.replace('.', '/')).apply { mkdirs() }
+        // Split the JSON into string literals that each stay well below the 65535-byte class-file limit.
+        val chunks = json.chunked(16_000).joinToString(",\n        ") { chunk -> buildString { string(chunk) }.replace("$", "\${'$'}") }
+        out.resolve("SchmaehCatalog.kt").writeText(
+            """
+            |// Generated by the Schmäh Gradle plugin. Do not edit.
+            |package $pkg
+            |
+            |public object SchmaehCatalog {
+            |    public const val DIGEST: String = "$digest"
+            |    public const val BASE_URL: String = ${lit(baseUrl.orNull)}
+            |    public const val PROJECT: String = ${lit(projectName.orNull)}
+            |    public const val CHANNEL: String = ${lit(channel.get())}
+            |    public val JSON: String = listOf(
+            |        $chunks
+            |    ).joinToString("")
+            |}
+            |""".trimMargin(),
+        )
+    }
+
+    private fun lit(value: String?): String = buildString { string(value ?: "") }.replace("$", "\${'$'}")
+}
+
+abstract class UploadCatalogTask : DefaultTask() {
+    @get:InputFile abstract val catalog: RegularFileProperty
+    @get:Input abstract val baseUrl: Property<String>
+    @get:Input abstract val projectName: Property<String>
+    @get:Input abstract val gitCommit: Property<String>
+
+    init { outputs.upToDateWhen { false } }
+
+    @TaskAction
+    fun upload() {
+        val token = System.getenv("SCHMAEH_ADMIN_TOKEN")?.takeIf { it.isNotBlank() }
+            ?: throw GradleException("Set SCHMAEH_ADMIN_TOKEN to upload the catalog")
+        val commit = gitCommit.get()
+        if (!Regex("^(?:[a-f0-9]{40}|[a-f0-9]{64})$").matches(commit)) throw GradleException("Invalid git commit: $commit")
+        val body = buildString { append("{\"gitCommit\":"); string(commit); append(",\"catalog\":"); append(catalog.get().asFile.readText()); append('}') }
+        val url = baseUrl.get().trimEnd('/') + "/api/projects/" + java.net.URLEncoder.encode(projectName.get(), "UTF-8").replace("+", "%20") + "/catalogs"
+        val response = HttpClient.newHttpClient().send(
+            HttpRequest.newBuilder(URI(url))
+                .header("authorization", "Bearer $token")
+                .header("content-type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+        if (response.statusCode() !in 200..299) throw GradleException("Catalog upload failed: HTTP ${response.statusCode()} ${response.body().take(500)}")
+        logger.lifecycle("Uploaded Schmäh catalog (HTTP ${response.statusCode()})")
+    }
+}
