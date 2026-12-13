@@ -44,4 +44,4 @@ jobs:
           build-root-directory: packages/kotlin
       - name: Run Kotlin tests and compile Android targets
         working-directory: packages/kotlin
-        run: ./gradlew --console=plain :runtime:jvmTest :compose:jvmTest :gradle-plugin:test :runtime:compileAndroidMain :compose:compileAndroidMain
+        run: ./gradlew --console=plain :runtime:jvmTest :compose:jvmTest :gradle-plugin:test :runtime:compileAndroidMain :compose:compileAndroidMain :runtime:checkAndroidMainAarMetadata :compose:checkAndroidMainAarMetadata
