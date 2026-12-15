@@ -31,6 +31,8 @@ export type AuthConfig = {
   issuer?: string;
   giteaUrl: string;
   user: AuthUser | null;
+  /** The signed-in account's saved interface language. */
+  uiLocale?: string;
 };
 
 export type GitRepo = {
