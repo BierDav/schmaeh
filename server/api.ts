@@ -1,5 +1,5 @@
 import type { SQL } from "bun";
-import { listProxyModels, type makeTranslator, type ProxyOptions } from "./ai";
+import type { AccountSettings, Translator } from "./settings";
 import {
   createLoginRedirect,
   getFederatedAccessToken,
@@ -93,10 +93,13 @@ function entrySignature(catalog: Catalog, key: string) {
 export function createApi(
   db: SQL | undefined,
   adminToken: string | undefined,
-  translate?: ReturnType<typeof makeTranslator>,
+  /** Builds the AI translator for the user who triggers a job (the server default without a user). */
+  ai?: { translatorFor(subject: string | undefined): Promise<Translator | undefined> },
   auth?: OAuthProviderConfig,
-  proxy?: ProxyOptions,
+  account?: AccountSettings,
 ) {
+  const translatorFor = async (subject: string | undefined) => ai?.translatorFor(subject);
+
   function hasAdminToken(request: Request): boolean {
     if (!adminToken) return false;
     return timingSafeEqual(
@@ -132,6 +135,7 @@ export function createApi(
           issuer: auth?.issuer,
           giteaUrl: auth?.giteaUrl ?? "https://gitea.quickme.at",
           user: user ?? null,
+          uiLocale: user && account ? (await account.load(user.sub).catch(() => undefined))?.uiLocale || undefined : undefined,
         });
       }
 
@@ -153,44 +157,39 @@ export function createApi(
         return await logoutSession(request, db, auth);
       }
 
-      if (path === "/api/ai/config") {
+      if (path === "/api/account/settings") {
         const access = await authorize(request);
         if (!access.ok) return access.response;
-        if (!db) return fail("PostgreSQL unavailable", 503);
-        const defaultModel = proxy?.model ?? "";
-        if (request.method === "GET") {
-          const [row] = await db`SELECT value FROM app_settings WHERE key = 'ai_model'`;
-          const savedModel = typeof row?.value === "string" && row.value.trim() ? row.value.trim() : "";
-          const models = proxy ? await listProxyModels(proxy) : [];
-          return data({
-            configured: Boolean(proxy),
-            model: savedModel || defaultModel,
-            defaultModel,
-            isCustom: Boolean(savedModel && savedModel !== defaultModel),
-            models,
-          });
-        }
+        const subject = access.user?.sub;
+        if (!subject) return fail("Sign in to use account settings", 403);
+        if (!db || !account) return fail("PostgreSQL unavailable", 503);
         if (request.method === "PUT") {
           const value = await body(request);
-          if (!record(value)) return fail("Expected AI configuration");
-          const nextModel = typeof value.model === "string" ? value.model.trim() : "";
-          if (nextModel.length > 200) return fail("Model name is too long");
-          if (!nextModel) {
-            await db`DELETE FROM app_settings WHERE key = 'ai_model'`;
-          } else {
-            await db`INSERT INTO app_settings (key, value, updated_at)
-              VALUES ('ai_model', ${nextModel}, now())
-              ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now()`;
+          if (!record(value)) return fail("Expected account settings");
+          const ai = record(value.ai) ? value.ai : undefined;
+          const optional = (input: unknown) => (typeof input === "string" ? input : undefined);
+          try {
+            await account.update(subject, {
+              uiLocale: optional(value.uiLocale),
+              ai: ai && { baseUrl: optional(ai.baseUrl), apiKey: optional(ai.apiKey), model: optional(ai.model) },
+            }, tag);
+          } catch (err) {
+            return fail(err instanceof Error ? err.message : "Invalid account settings");
           }
-          const activeModel = nextModel || defaultModel;
-          return data({
-            configured: Boolean(proxy),
-            model: activeModel,
-            defaultModel,
-            isCustom: Boolean(nextModel && nextModel !== defaultModel),
-          });
+        } else if (request.method !== "GET") {
+          return fail("Method not allowed", 405);
         }
-        return fail("Method not allowed", 405);
+        return data({ user: access.user, ...await account.view(subject) });
+      }
+
+      if (path === "/api/account/models") {
+        if (request.method !== "GET") return fail("Method not allowed", 405);
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        const subject = access.user?.sub;
+        if (!subject) return fail("Sign in to use account settings", 403);
+        if (!db || !account) return fail("PostgreSQL unavailable", 503);
+        return data({ models: await account.models(subject) });
       }
 
       if (path === "/api/git/repos") {
@@ -557,6 +556,7 @@ export function createApi(
             RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           // Automatically kick off on-the-fly translation for newly added languages when AI is configured.
+          const translate = await translatorFor(access.user?.sub);
           if (translate) {
             void translateLocaleRemaining(db, project, canonicalLocale, { translate }).catch(err =>
               console.error("Background locale translation failed:", err instanceof Error ? err.message : err),
@@ -579,6 +579,7 @@ export function createApi(
         const access = await authorize(request);
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
+        const translate = await translatorFor(access.user?.sub);
         void translateLocaleRemaining(db, project, canonicalLocale, { translate }).catch(err =>
           console.error("Background locale translation failed:", err instanceof Error ? err.message : err),
         );
@@ -618,7 +619,7 @@ export function createApi(
         if (!db) return fail("PostgreSQL unavailable", 503);
 
         if (sub === "run" && request.method === "POST") {
-          void runProjectMaintenance(db, project, { auth, translate, session: access.session, forceTranslate: true }).catch(err =>
+          void runProjectMaintenance(db, project, { auth, translatorFor, session: access.session, forceTranslate: true }).catch(err =>
             console.error("Background project maintenance failed:", err instanceof Error ? err.message : err),
           );
           return data({ started: true }, 202);
@@ -834,8 +835,9 @@ export function createApi(
         }
         const candidates: Record<string, unknown> = { ...reused };
         let inferenceError: string | undefined;
+        const translate = inputs.length ? await translatorFor(access.user?.sub) : undefined;
         if (inputs.length) {
-          if (!translate) inferenceError = "Configure CLIProxyAPI URL, inference API key and model to generate new translations";
+          if (!translate) inferenceError = "Configure an AI proxy and model in your account settings (or CLIPROXY_* on the server) to generate new translations";
           else {
             try {
               const [localeCfg] = await db`SELECT name, parent_locale, instructions, glossary

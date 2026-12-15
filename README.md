@@ -36,6 +36,17 @@ The [npm client workspace](packages/client/README.md) explains how to consume pu
 
 Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to generate drafts. [CLIProxyAPI's management key](https://help.router-for.me/management/apiv8) grants administrative access; use it in CLIProxyAPI to provision a client key. Schmäh sends the client key only to the configured inference endpoint. With no inference configuration you can still import, edit, review and publish manually.
 
+Each signed-in user can override this under **Account settings** in the profile menu. They can
+enter their own proxy URL (HTTPS only), API key and model, or change only the model. Agents a
+user starts, and scheduled syncs of projects that user connected, use that user's settings. Admin
+API calls and Schmäh's own catalog use the `CLIPROXY_*` defaults. The server never sends its own
+key to a URL a user entered. User API keys are encrypted at rest (AES-256-GCM) with a key derived
+from `SCHMAEH_SECRETS_KEY`. If that variable is not set, the server derives the key from
+`OAUTH_SESSION_SECRET`, `SESSION_SECRET`, `SCHMAEH_ADMIN_TOKEN` or `OAUTH_CLIENT_SECRET`, in that
+order. Set `SCHMAEH_SECRETS_KEY` to a random value of at least 16 characters. Changing it makes
+saved keys unreadable, and users have to enter them again. The account page also stores the
+interface language and shows the user's profile and linked Git accounts.
+
 Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmäh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.
 
 ## Translate Schmäh

@@ -318,7 +318,7 @@ export async function translateLocaleRemaining(
     : { locale: targetLocale, name: targetLocale, parent_locale: "", instructions: "", glossary: {} };
 
   if (!options.translate) {
-    const msg = "Configure CLIProxyAPI URL, API key and model to run AI translation";
+    const msg = "Configure an AI proxy and model in your account settings (or CLIPROXY_* on the server) to run AI translation";
     await db`UPDATE project_connections
       SET last_maintenance_at = now(), last_maintenance_status = 'error', last_maintenance_summary = ${msg}
       WHERE project = ${project}`;
@@ -361,7 +361,8 @@ export async function runProjectMaintenance(
   project: string,
   options: {
     auth?: OAuthProviderConfig;
-    translate?: ReturnType<typeof makeTranslator>;
+    /** The translator for a user: the one who started the run, else the user who connected the project. */
+    translatorFor?: (subject: string | undefined) => Promise<ReturnType<typeof makeTranslator> | undefined>;
     session?: SessionRecord;
     forceTranslate?: boolean;
   },
@@ -412,6 +413,7 @@ export async function runProjectMaintenance(
     let localesProcessed = 0;
 
     if (shouldTranslate) {
+      const translate = await options.translatorFor?.(options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined);
       const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
         FROM project_locales WHERE project = ${project} ORDER BY locale ASC` as {
           locale: string;
@@ -431,7 +433,7 @@ export async function runProjectMaintenance(
           catalog,
           catalogId,
           loc,
-          options.translate,
+          translate,
           async summary => {
             await db`UPDATE project_connections SET last_maintenance_summary = ${summary} WHERE project = ${project}`;
           },
@@ -461,7 +463,10 @@ export async function runProjectMaintenance(
 
 export function startMaintenanceScheduler(
   db: SQL | undefined,
-  options: { auth?: OAuthProviderConfig; translate?: ReturnType<typeof makeTranslator> },
+  options: {
+    auth?: OAuthProviderConfig;
+    translatorFor?: (subject: string | undefined) => Promise<ReturnType<typeof makeTranslator> | undefined>;
+  },
 ) {
   if (!db) return;
   let busy = false;

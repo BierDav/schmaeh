@@ -29,7 +29,7 @@ const translate = makeTranslator({ baseUrl: "https://proxy.example/v1", apiKey: 
     }) } }] });
   }) as typeof fetch,
 );
-const api = createApi(db, token, translate);
+const api = createApi(db, token, { translatorFor: async () => translate });
 const origin = "http://localhost";
 async function request(path: string, method = "GET", value?: unknown, authenticated = true) {
   return api(new Request(origin + path, {
