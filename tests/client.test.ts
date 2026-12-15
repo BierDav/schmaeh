@@ -65,6 +65,32 @@ test("client uses exact catalog, layers locale parents and retains only verified
   expect(await createClient(config).load("de-AT")).toEqual({});
 });
 
+test("availableLocales lists published locales, survives offline reloads and empties on 404", async () => {
+  const revision = "b".repeat(64);
+  let mode: "online" | "offline" | "missing" | "broken" = "online";
+  const mock = (async (_url: URL) => {
+    if (mode === "offline") throw new TypeError("Offline");
+    if (mode === "missing") return new Response("", { status: 404 });
+    if (mode === "broken") return new Response("", { status: 500 });
+    return Response.json({ v: 1, catalog, bundles: { fr: revision, de: revision, it: "not-a-digest" } });
+  }) as typeof fetch;
+  const cache = new Map<string, string>();
+  const config = {
+    baseUrl: "https://example.test/", project: "pilot", channel: "stable", catalog, fetch: mock,
+    storage: { getItem: (key: string) => cache.get(key) ?? null, setItem: (key: string, value: string) => cache.set(key, value) },
+  };
+  expect(await createClient(config).availableLocales()).toEqual(["de", "fr"]);
+  mode = "offline";
+  expect(await createClient(config).availableLocales()).toEqual(["de", "fr"]);
+  mode = "broken";
+  expect(await createClient(config).availableLocales()).toEqual(["de", "fr"]);
+  expect(await createClient({ ...config, storage: undefined }).availableLocales()).toEqual([]);
+  mode = "missing";
+  expect(await createClient(config).availableLocales()).toEqual([]);
+  mode = "offline";
+  expect(await createClient(config).availableLocales()).toEqual([]);
+});
+
 test("positional ICU functions keep t call sites and select the bundle locale's plural rules", () => {
   const source = {
     app: {
