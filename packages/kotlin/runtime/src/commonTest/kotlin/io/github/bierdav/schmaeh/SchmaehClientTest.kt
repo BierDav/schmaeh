@@ -175,11 +175,12 @@ class SchmaehClientTest {
         client.refresh()
         assertEquals(3, requests.size)
 
-        // After 60 s, revalidation sends If-None-Match and 304 skips bundle downloads.
+        // After 60 s, revalidation sends If-None-Match and 304 skips bundle downloads. Browsers leave
+        // revalidation to their HTTP cache; an unchanged release still skips bundle downloads.
         time += 31.seconds
         client.refresh()
         assertEquals(4, requests.size)
-        assertEquals(etag, requests[3].second)
+        assertEquals(if (sendsIfNoneMatch) etag else null, requests[3].second)
         assertEquals("Servus", client.translations.value.text("app.hello"))
     }
 
@@ -356,6 +357,71 @@ class SchmaehClientTest {
         runCurrent()
         assertTrue(calls >= 3)
         job.cancel()
+    }
+
+    @Test
+    fun availableLocalesFollowTheReleaseAndSurviveOfflineRestarts() = runTest {
+        val (deDigest, deBody) = bundleJson("de", mapOf("app.title" to "Dateien"))
+        val (frDigest, _) = bundleJson("fr", mapOf("app.title" to "Fichiers"))
+        var release = canonicalJson(
+            JsonObject(
+                mapOf(
+                    "v" to JsonPrimitive(1),
+                    "catalog" to JsonPrimitive(catalog.digest),
+                    "bundles" to JsonObject(
+                        mapOf(
+                            "fr" to JsonPrimitive(frDigest),
+                            "de" to JsonPrimitive(deDigest),
+                            "it" to JsonPrimitive("not-a-digest"), // malformed pointer: not offered
+                        ),
+                    ),
+                ),
+            ),
+        )
+        var mode = "online"
+        val storage = MemoryStorage()
+        val time = TestTimeSource()
+        val http = mockHttp { req ->
+            when {
+                mode == "offline" -> throw RuntimeException("Network unavailable")
+                req.url.encodedPath.endsWith("/release.json") ->
+                    if (mode == "missing") respond("", HttpStatusCode.NotFound) else respond(release, HttpStatusCode.OK)
+                req.url.encodedPath.endsWith("/locales/de/$deDigest.json") -> respond(deBody, HttpStatusCode.OK)
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        }
+
+        val client = SchmaehClient(config(), http, storage, time)
+        assertEquals("en", client.sourceLocale)
+        assertEquals(emptySet(), client.availableLocales.value) // nothing before the first refresh
+        client.setLocale("de")
+        assertEquals(listOf("de", "fr"), client.availableLocales.value.toList())
+
+        // A cold start while offline reports the cached release.
+        mode = "offline"
+        val offline = SchmaehClient(config(), http, storage, time)
+        offline.setLocale("de")
+        assertEquals(listOf("de", "fr"), offline.availableLocales.value.toList())
+        assertEquals("Dateien", offline.translations.value.text("app.title"))
+
+        // A failed revalidation keeps the last known list.
+        client.refresh(force = true)
+        assertEquals(listOf("de", "fr"), client.availableLocales.value.toList())
+
+        // A new release replaces it.
+        mode = "online"
+        release = releaseJson(mapOf("de" to deDigest))
+        client.refresh(force = true)
+        assertEquals(setOf("de"), client.availableLocales.value)
+
+        // 404: nothing is published, and the cached release is dropped for later offline starts.
+        mode = "missing"
+        client.refresh(force = true)
+        assertEquals(emptySet(), client.availableLocales.value)
+        mode = "offline"
+        val afterRemoval = SchmaehClient(config(), http, storage, time)
+        afterRemoval.refresh()
+        assertEquals(emptySet(), afterRemoval.availableLocales.value)
     }
 
     @Test

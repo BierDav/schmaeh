@@ -80,6 +80,7 @@ public class SchmaehClient(
     private val root: String = config.baseUrl.trimEnd('/') + "/v1/projects/" + config.project.encodeURLPathPart() +
         "/channels/" + config.channel.encodeURLPathPart() + "/catalogs/" + config.catalog.digest + "/"
     private val state = MutableStateFlow(Translations(config.catalog.sourceLocale, config.catalog))
+    private val published = MutableStateFlow<Set<String>>(emptySet())
     private val mutex = Mutex()
     private val memory = HashMap<String, Cached>()
     private var locale: String = config.catalog.sourceLocale
@@ -88,6 +89,17 @@ public class SchmaehClient(
 
     /** The current translations; recomposes or re-renders whenever a new bundle is verified. */
     public val translations: StateFlow<Translations> = state.asStateFlow()
+
+    /** The locale of the bundled source strings ([Catalog.sourceLocale]); always available. */
+    public val sourceLocale: String get() = config.catalog.sourceLocale
+
+    /**
+     * Locales (BCP 47, sorted) that have a published bundle for this catalog, from the last
+     * validated `release.json`. Empty until the first [refresh] and when no release exists (404).
+     * Offline, it comes from the release cached in storage. A language picker usually offers
+     * [sourceLocale] plus these.
+     */
+    public val availableLocales: StateFlow<Set<String>> = published.asStateFlow()
 
     /** Switches to [tag] (BCP 47) and loads its translations. */
     public suspend fun setLocale(tag: String) {
@@ -102,17 +114,24 @@ public class SchmaehClient(
     public suspend fun refresh(force: Boolean = false): Unit = mutex.withLock {
         val tag = locale
         val fresh = !force && checkedAt?.let { it.elapsedNow() < config.revalidateAfter } == true
+        // Offer the cached release's locales right away instead of after a slow or failing fetch.
+        if (release == null && published.value.isEmpty()) {
+            storedRelease()?.let { published.value = it.locales() }
+        }
         if (!fresh) {
             when (val result = fetchRelease()) {
                 is Fetched.Ok -> {
                     release = result.value
                     checkedAt = timeSource.markNow()
+                    published.value = result.value.locales()
                 }
                 Fetched.Missing -> {
                     release = Release(emptyMap())
                     checkedAt = timeSource.markNow()
+                    published.value = emptySet()
                 }
-                Fetched.Failed -> Unit
+                // Offline before anything was fetched in this process: report the cached release.
+                is Fetched.Failed -> if (release == null) result.cached?.let { published.value = it.locales() }
             }
         }
         val layers = ArrayList<Layer>()
@@ -157,17 +176,28 @@ public class SchmaehClient(
     }
 
     /** Locale to bundle digest; `null` marks a locale whose pointer is malformed. */
-    private class Release(val bundles: Map<String, String?>)
+    private class Release(val bundles: Map<String, String?>) {
+        /** Locales with a well-formed bundle pointer. */
+        fun locales(): Set<String> = bundles.filterValues { it != null }.keys.sorted().toSet()
+    }
     private class Cached(val revision: String, val layer: Layer)
 
     private sealed class Fetched {
         class Ok(val value: Release) : Fetched()
         data object Missing : Fetched()
-        data object Failed : Fetched()
+        /** The fetch failed; [cached] is the last stored release, if any. */
+        class Failed(val cached: Release?) : Fetched()
     }
 
+    private suspend fun storedRelease(): Release? =
+        readStorage(releaseKey)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+            ?.let { (it["body"] as? JsonPrimitive)?.takeIf { body -> body.isString }?.content }
+            ?.let(::parseRelease)
+
+    private val releaseKey: String get() = "schmaeh:$root:release"
+
     private suspend fun fetchRelease(): Fetched {
-        val key = "schmaeh:$root:release"
+        val key = releaseKey
         val cached = readStorage(key)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
         val etag = (cached?.get("etag") as? JsonPrimitive)?.takeIf { it.isString }?.content
         val cachedBody = (cached?.get("body") as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -176,18 +206,18 @@ public class SchmaehClient(
             val response = withTimeout(config.timeout) {
                 http.get(root + "release.json") {
                     expectSuccess = false
-                    if (etag != null && cachedRelease != null) header(HttpHeaders.IfNoneMatch, etag)
+                    if (sendsIfNoneMatch && etag != null && cachedRelease != null) header(HttpHeaders.IfNoneMatch, etag)
                 }
             }
             when (response.status) {
-                HttpStatusCode.NotModified -> cachedRelease?.let { Fetched.Ok(it) } ?: Fetched.Failed
+                HttpStatusCode.NotModified -> cachedRelease?.let { Fetched.Ok(it) } ?: Fetched.Failed(null)
                 HttpStatusCode.NotFound -> {
                     removeStorage(key)
                     Fetched.Missing
                 }
                 HttpStatusCode.OK -> {
                     val body = response.bodyAsText()
-                    val parsed = parseRelease(body) ?: return Fetched.Failed
+                    val parsed = parseRelease(body) ?: return Fetched.Failed(cachedRelease)
                     val tag = response.headers[HttpHeaders.ETag]
                     writeStorage(
                         key,
@@ -198,14 +228,14 @@ public class SchmaehClient(
                     )
                     Fetched.Ok(parsed)
                 }
-                else -> Fetched.Failed
+                else -> Fetched.Failed(cachedRelease)
             }
         } catch (_: TimeoutCancellationException) {
-            Fetched.Failed
+            Fetched.Failed(cachedRelease)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            Fetched.Failed
+            Fetched.Failed(cachedRelease)
         }
     }
 

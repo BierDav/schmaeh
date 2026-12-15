@@ -28,7 +28,7 @@ jobs:
       - run: bun run check && bun test && bun run build
 
   kotlin:
-    name: Kotlin SDK (JVM, Android, plugin)
+    name: Kotlin SDK (JVM, Android, web, plugin)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -42,6 +42,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           build-root-directory: packages/kotlin
-      - name: Run Kotlin tests and compile Android targets
+      - name: Run Kotlin tests and compile Android and web targets
         working-directory: packages/kotlin
-        run: ./gradlew --console=plain :runtime:jvmTest :compose:jvmTest :gradle-plugin:test :runtime:compileAndroidMain :compose:compileAndroidMain :runtime:checkAndroidMainAarMetadata :compose:checkAndroidMainAarMetadata
+        run: >-
+          ./gradlew --console=plain
+          :runtime:jvmTest :compose:jvmTest :gradle-plugin:test
+          :runtime:wasmJsNodeTest :runtime:jsNodeTest
+          :compose:compileKotlinWasmJs :compose:compileKotlinJs
+          :runtime:compileAndroidMain :compose:compileAndroidMain
+          :runtime:checkAndroidMainAarMetadata :compose:checkAndroidMainAarMetadata

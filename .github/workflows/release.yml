@@ -135,6 +135,7 @@ jobs:
           set -euo pipefail
           ./gradlew --console=plain \
             :runtime:jvmTest :runtime:macosArm64Test :compose:jvmTest :gradle-plugin:test \
+            :runtime:wasmJsNodeTest :runtime:jsNodeTest :compose:compileKotlinWasmJs :compose:compileKotlinJs \
             :runtime:compileAndroidMain :compose:compileAndroidMain
           rm -rf build/maven
           ./gradlew --console=plain -Pversion="$VERSION" publishAllPublicationsToReleaseRepository

@@ -1,6 +1,5 @@
 package io.github.bierdav.schmaeh
 
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.serialization.json.Json
@@ -12,12 +11,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
+/** Shared protocol fixtures from tests/fixtures, run on every target (see generateTestFixtures). */
 class FormattingTest {
-    private val fixtures = File(System.getProperty("schmaeh.fixtures"))
-
     @Test
     fun sharedIcuFixturesMatchFormatAndCompatibility() {
-        val root = Json.parseToJsonElement(File(fixtures, "icu.json").readText()).jsonObject
+        val root = Json.parseToJsonElement(Fixtures.ICU).jsonObject
 
         for (element in root.getValue("format").jsonArray) {
             val item = element.jsonObject
@@ -53,7 +51,7 @@ class FormattingTest {
 
     @Test
     fun sharedLocaleFallbackChainFixtures() {
-        val cases = Json.parseToJsonElement(File(fixtures, "locales.json").readText()).jsonArray
+        val cases = Json.parseToJsonElement(Fixtures.LOCALES).jsonArray
         for (element in cases) {
             val item = element.jsonObject
             val input = item.getValue("input").jsonPrimitive.content
@@ -67,8 +65,8 @@ class FormattingTest {
 
     @Test
     fun catalogDigestMatchesServer() {
-        val catalog = Catalog.parse(File(fixtures, "catalog/catalog.json").readText())
-        assertEquals(File(fixtures, "catalog/catalog.sha256").readText().trim(), catalog.digest)
+        val catalog = Catalog.parse(Fixtures.CATALOG)
+        assertEquals(Fixtures.CATALOG_SHA256.trim(), catalog.digest)
     }
 
     @Test
@@ -93,7 +91,7 @@ class FormattingTest {
     @Test
     fun pluralRulesMatchCldrFixture() {
         // tests/fixtures/plurals.json is generated from Intl.PluralRules (CLDR 48), which the npm client uses.
-        val root = Json.parseToJsonElement(File(fixtures, "plurals.json").readText()).jsonObject
+        val root = Json.parseToJsonElement(Fixtures.PLURALS).jsonObject
         val mismatches = mutableListOf<String>()
         for ((kind, numbersKey) in listOf("cardinal" to "numbers", "ordinal" to "ordinalNumbers")) {
             val numbers = root.getValue(numbersKey).jsonArray.map { it.jsonPrimitive.content.toDouble() }
