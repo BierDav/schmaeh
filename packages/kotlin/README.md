@@ -103,7 +103,7 @@ val client = SchmaehClient(
     http = HttpClient(),
     storage = defaultStorage("my-app"), // JVM, Apple, web; Android: defaultStorage(context)
 )
-client.start(appScope) // revalidates release.json every 60 s with If-None-Match
+client.start(appScope) // revalidates release.json every 60 s (If-None-Match; on web via the browser cache)
 ```
 
 The SDK depends only on `ktor-client-core`, so `HttpClient()` needs a Ktor engine on the classpath
@@ -181,5 +181,11 @@ add a locale, add its rule strings. No ICU4J.
 cd packages/kotlin
 ./gradlew :runtime:jvmTest :compose:jvmTest :gradle-plugin:test
 ./gradlew :runtime:wasmJsNodeTest :runtime:jsNodeTest :runtime:macosArm64Test   # same common tests on other targets
+```
+
+The common tests run on Node.js for wasmJs and JS. The browser test tasks are disabled, so
+`./gradlew check` does not need Chrome.
+
+```sh
 ./gradlew publishAllPublicationsToReleaseRepository   # static Maven repo in build/maven
 ```
