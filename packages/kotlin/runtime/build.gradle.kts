@@ -81,12 +81,13 @@ kotlin {
     iosSimulatorArm64()
     macosArm64()
     @OptIn(ExperimentalWasmDsl::class)
+    // Common tests run on Node.js; Karma browser tests would make `check` require Chrome.
     wasmJs {
-        browser()
+        browser { testTask { enabled = false } }
         nodejs()
     }
     js {
-        browser()
+        browser { testTask { enabled = false } }
         nodejs()
     }
 

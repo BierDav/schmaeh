@@ -44,7 +44,8 @@ export function createClient(options: ClientOptions) {
     return bundle;
   }
 
-  const localesKey = `schmaeh:${root.href}:locales`;
+  // "#" cannot occur in a locale tag, so this never collides with a bundle's `schmaeh:${root}:${locale}` key.
+  const localesKey = `schmaeh:${root.href}#locales`;
 
   /** Locales with a well-formed bundle pointer, sorted. */
   function publishedLocales(bundles: Record<string, unknown>): string[] {

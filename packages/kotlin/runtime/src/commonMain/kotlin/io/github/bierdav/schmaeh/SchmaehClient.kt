@@ -114,6 +114,10 @@ public class SchmaehClient(
     public suspend fun refresh(force: Boolean = false): Unit = mutex.withLock {
         val tag = locale
         val fresh = !force && checkedAt?.let { it.elapsedNow() < config.revalidateAfter } == true
+        // Offer the cached release's locales right away instead of after a slow or failing fetch.
+        if (release == null && published.value.isEmpty()) {
+            storedRelease()?.let { published.value = it.locales() }
+        }
         if (!fresh) {
             when (val result = fetchRelease()) {
                 is Fetched.Ok -> {
@@ -185,8 +189,15 @@ public class SchmaehClient(
         class Failed(val cached: Release?) : Fetched()
     }
 
+    private suspend fun storedRelease(): Release? =
+        readStorage(releaseKey)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+            ?.let { (it["body"] as? JsonPrimitive)?.takeIf { body -> body.isString }?.content }
+            ?.let(::parseRelease)
+
+    private val releaseKey: String get() = "schmaeh:$root:release"
+
     private suspend fun fetchRelease(): Fetched {
-        val key = "schmaeh:$root:release"
+        val key = releaseKey
         val cached = readStorage(key)?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
         val etag = (cached?.get("etag") as? JsonPrimitive)?.takeIf { it.isString }?.content
         val cachedBody = (cached?.get("body") as? JsonPrimitive)?.takeIf { it.isString }?.content

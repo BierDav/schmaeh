@@ -29,6 +29,13 @@ locale signal. Existing `t`, `tx`, source function calls and key types still
 work. Missing entries use the original bundled dictionary. An optional
 `storage` argument supports previously verified bundles across reloads.
 
+## Published languages
+
+`await client.availableLocales({ signal })` returns the sorted locales that have a published
+bundle for this catalog, for example to fill a language picker together with your source locale.
+It is `[]` when nothing is published (`404`). When the release cannot be fetched, it returns the
+list from the last release seen with the same `storage`, or `[]` without one.
+
 ## Function messages
 
 The Heller extractor emits portable ICU patterns for supported positional string and plural functions. From a committed Heller checkout, use the same Git ref for the import, catalog digest and function bindings:
