@@ -6,7 +6,7 @@ It speaks the same protocol as the npm client in [`packages/client`](../client/R
 
 | Module | Artifact | What it does |
 | --- | --- | --- |
-| `runtime` | `io.github.bierdav.schmaeh:runtime` | Fetching, ETag revalidation, offline cache, locale fallback, ICU formatting (JVM, Android, iOS, macOS) |
+| `runtime` | `io.github.bierdav.schmaeh:runtime` | Fetching, ETag revalidation, offline cache, locale fallback, ICU formatting (JVM, Android, iOS, macOS, wasmJs, JS) |
 | `compose` | `io.github.bierdav.schmaeh:compose` | `schmaehString(Res.string.x)` / `schmaehPluralString(Res.plurals.x, n)` for Compose Multiplatform |
 | `gradle-plugin` | plugin id `io.github.bierdav.schmaeh` | Converts `composeResources/values/strings.xml` into a v1 catalog, generates `SchmaehCatalog`, uploads the catalog |
 
@@ -101,7 +101,7 @@ val client = SchmaehClient(
         catalog = Catalog.parse(SchmaehCatalog.JSON),
     ),
     http = HttpClient(),
-    storage = defaultStorage("my-app"), // JVM / Apple; Android: defaultStorage(context)
+    storage = defaultStorage("my-app"), // JVM, Apple, web; Android: defaultStorage(context)
 )
 client.start(appScope) // revalidates release.json every 60 s with If-None-Match
 ```
@@ -114,8 +114,14 @@ kotlin.sourceSets {
     androidMain.dependencies { implementation("io.ktor:ktor-client-okhttp:3.6.2") }
     jvmMain.dependencies { implementation("io.ktor:ktor-client-okhttp:3.6.2") }
     appleMain.dependencies { implementation("io.ktor:ktor-client-darwin:3.6.2") }
+    webMain.dependencies { implementation("io.ktor:ktor-client-js:3.6.2") } // wasmJs and js
 }
 ```
+
+In the browser, `release.json` and bundles are fetched cross-origin. The Schmäh server sends
+`Access-Control-Allow-Origin: *` on the public `/v1` routes. The client sends no `If-None-Match`
+there, because that header would force a CORS preflight; the browser's HTTP cache revalidates
+instead, as with the npm client.
 
 `client.translations` is a `StateFlow<Translations>`. It starts with the bundled source strings,
 so the first frame never waits for the network. For each key it walks the RFC 4647 lookup chain
@@ -124,8 +130,30 @@ values whose placeholders or ICU branches don't match the catalog, and formats w
 when a translation fails. A release 404 means "no translations"; network errors keep the cached
 bundle. Bundles are verified against their digest before they are used or stored.
 
-Storage is pluggable (`SchmaehStorage`). `FileStorage` (`defaultStorage`) is provided on JVM,
-Android, and Apple (iOS/macOS) targets; `MemoryStorage` is available everywhere.
+Storage is pluggable (`SchmaehStorage`). `defaultStorage` is provided on JVM, Apple (iOS/macOS) and
+web targets with the same signature, `defaultStorage(app: String)`; Android takes a `Context`
+instead. JVM and Apple use `FileStorage` in the user's cache directory. On wasmJs and JS,
+`WebStorage` keeps entries in `localStorage` under `<app>:<key>`. When `localStorage` is
+unavailable or full, it does nothing. `MemoryStorage` is available everywhere.
+
+Since every target except Android has `defaultStorage(app)`, shared code can declare
+`expect fun schmaehStorage(): SchmaehStorage` and make each `actual` call `defaultStorage("my-app")`.
+On Android, the `actual` passes in the application `Context`.
+
+### Languages
+
+`client.availableLocales` is a `StateFlow<Set<String>>` of the locales (sorted BCP 47 tags) that
+have a published bundle for this catalog, taken from the last valid `release.json`. It is empty
+before the first refresh and when nothing is published (404). Offline, it comes from the release
+cached in storage. `client.sourceLocale` is the locale of the bundled strings. A language picker
+offers both, so it follows what is actually published:
+
+```kotlin
+val published by client.availableLocales.collectAsState()
+val languages = listOf(client.sourceLocale) + (published - client.sourceLocale)
+```
+
+The npm client has the same list as `await client.availableLocales()`.
 
 ## Compose
 
@@ -152,5 +180,6 @@ add a locale, add its rule strings. No ICU4J.
 ```sh
 cd packages/kotlin
 ./gradlew :runtime:jvmTest :compose:jvmTest :gradle-plugin:test
+./gradlew :runtime:wasmJsNodeTest :runtime:jsNodeTest :runtime:macosArm64Test   # same common tests on other targets
 ./gradlew publishAllPublicationsToReleaseRepository   # static Maven repo in build/maven
 ```
