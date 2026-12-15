@@ -1096,3 +1096,16 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   .workspace-main { padding: 1.15rem 1rem 2.5rem; }
   .inspector-stats { grid-template-columns: 1fr; }
 }
+
+/* Account settings */
+.account-profile { display: flex; align-items: center; gap: 1rem; }
+.account-avatar { width: 56px; height: 56px; font-size: 1.4rem; flex: none; }
+.account-identity { display: grid; gap: .15rem; min-width: 0; }
+.account-identity > * { overflow-wrap: anywhere; }
+.account-langs { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+.account-langs .lang-option { display: flex; justify-content: space-between; gap: .5rem; }
+.account-langs .lang-option code { color: var(--muted); }
+.account-status { margin: 0; padding: .65rem .85rem; border-radius: 10px; background: var(--sunk); }
+.account-status[data-source="account"] { background: var(--pine-wash); color: var(--pine); }
+.account-warning { color: var(--danger, #b42318); }
+.profile-info .account-link { justify-self: start; margin-top: .35rem; padding-inline: 0; }

@@ -126,3 +126,16 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value text NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Per-account preferences. ai_api_key is AES-256-GCM encrypted (see server/settings.ts).
+CREATE TABLE IF NOT EXISTS user_settings (
+  subject text PRIMARY KEY,
+  ui_locale text NOT NULL DEFAULT '',
+  ai_base_url text NOT NULL DEFAULT '',
+  ai_api_key text NOT NULL DEFAULT '',
+  ai_model text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- The server-wide agent model moved to account settings.
+DELETE FROM app_settings WHERE key = 'ai_model';

@@ -4,21 +4,14 @@ import { compatible, placeholders, wellFormed } from "../packages/client/src/pro
 import mark from "./assets/mark.svg";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t, tx, type Message } from "./i18n";
 import { apiRequest, connectProjectStream, dismissToast, inFlight, liveConnected, pushToast, toasts, traces } from "./live";
+import { AccountPage, chooseUiLocale } from "./account";
 import { ConnectionWizard, type AuthConfig, type ProjectConnection } from "./wizard";
 
 type Draft = { key: string; value: string; reviewed: boolean };
 type Item = { key: string } & Exclude<Entry, { kind: "local" }>;
 type State = "missing" | "translated";
 type Filter = State | "all";
-type Tab = "overview" | "translations" | "agents" | "models" | "settings";
-
-type AiConfig = {
-  configured: boolean;
-  model: string;
-  defaultModel: string;
-  isCustom?: boolean;
-  models: string[];
-};
+type Tab = "overview" | "translations" | "agents" | "settings";
 
 type JobLogEntry = { ts: string; level: "info" | "warn" | "error"; msg: string };
 
@@ -264,10 +257,7 @@ export function App() {
   const [syncing, setSyncing] = createSignal(false, writes);
   const [inspectedJob, setInspectedJob] = createSignal<TranslationJob | undefined>(undefined, writes);
   const [allJobs, setAllJobs] = createSignal<TranslationJob[]>([], writes);
-  const [aiConfig, setAiConfig] = createSignal<AiConfig | undefined>(undefined, writes);
-  const [aiModelInput, setAiModelInput] = createSignal("", writes);
-  const [aiModelSearch, setAiModelSearch] = createSignal("", writes);
-  const [aiLoading, setAiLoading] = createSignal(false, writes);
+  const [accountOpen, setAccountOpen] = createSignal(false, writes);
 
   function setNotice(messages: Message[]) {
     if (!messages.length) return;
@@ -332,6 +322,7 @@ export function App() {
   }
 
   async function selectProject(project: string, nextTab: Tab = "overview") {
+    setAccountOpen(false);
     if (projectMenu) projectMenu.open = false;
     setWizardOpen(false);
     setSelectedProject(project);
@@ -627,7 +618,7 @@ export function App() {
   }
 
   onSettled(() => {
-    void initLocale();
+    const localeReady = initLocale();
     const params = new URLSearchParams(window.location.search);
     const authErr = params.get("authError");
     if (authErr) {
@@ -642,6 +633,9 @@ export function App() {
       .then((cfg: AuthConfig | undefined) => {
         if (!cfg) return;
         setAuth(cfg);
+        // The account's language wins over this browser's, once the browser preference is applied.
+        const accountLocale = cfg.uiLocale;
+        if (cfg.user && accountLocale) void localeReady.then(() => { if (locale() !== accountLocale) void setLocale(accountLocale); });
         if (cfg.user || !cfg.enabled) void loadConnections(true);
       })
       .catch(() => {});
@@ -734,54 +728,25 @@ export function App() {
     setCatalog(undefined);
     setDrafts({});
     setWizardOpen(false);
+    setAccountOpen(false);
   }
 
-  async function loadAiConfig() {
-    setAiLoading(true);
-    try {
-      const cfg = await request<AiConfig>("/api/ai/config");
-      setAiConfig(cfg);
-      setAiModelInput(cfg.model || "");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("unexpectedError"));
-    } finally {
-      setAiLoading(false);
-    }
-  }
-
-  function openModelsPage() {
+  function openAccount() {
     if (profileMenu) profileMenu.open = false;
-    setTab("models");
-    void loadAiConfig();
+    setWizardOpen(false);
+    setAccountOpen(true);
   }
 
-  function saveAiModel(nextModel: string) {
-    void work(async () => {
-      const updated = await request<Omit<AiConfig, "models">>("/api/ai/config", "PUT", { model: nextModel.trim() });
-      setAiConfig(current => ({
-        configured: updated.configured,
-        model: updated.model,
-        defaultModel: updated.defaultModel,
-        isCustom: updated.isCustom,
-        models: current?.models ?? [],
-      }));
-      setAiModelInput(updated.model || "");
-      pushToast(nextModel.trim() ? `Agent model set to ${updated.model}` : `Reset agent model to default (${updated.defaultModel})`, "success");
-    });
+  function openWizard() {
+    setAccountOpen(false);
+    setWizardOpen(true);
   }
-
-  const filteredAiModels = createMemo(() => {
-    const models = aiConfig()?.models ?? [];
-    const q = aiModelSearch().trim().toLowerCase();
-    if (!q) return models;
-    return models.filter(m => m.toLowerCase().includes(q));
-  });
 
   return (
     <div class="app">
       <header class="chrome">
         <div class="chrome-left">
-          <a class="brand" href="/" onClick={e => { e.preventDefault(); setWizardOpen(false); if (selectedProject()) setTab("overview"); }}>
+          <a class="brand" href="/" onClick={e => { e.preventDefault(); setWizardOpen(false); setAccountOpen(false); if (selectedProject()) setTab("overview"); }}>
             <img src={mark} alt="" width="26" height="26" />
             <span>Schmäh</span>
           </a>
@@ -822,7 +787,7 @@ export function App() {
                   <button
                     type="button"
                     class="quiet project-add-btn"
-                    onClick={() => { if (projectMenu) projectMenu.open = false; setWizardOpen(true); }}
+                    onClick={() => { if (projectMenu) projectMenu.open = false; openWizard(); }}
                   >
                     + {t("connectRepository")}
                   </button>
@@ -833,7 +798,7 @@ export function App() {
         </div>
 
         <Show when={(auth().user || !auth().enabled) && selectedProject() && !wizardOpen()}>
-          <nav class="header-tabs" aria-label={t("workspace")}>
+          <nav class="header-tabs" aria-label={t("workspace")} onClick={() => setAccountOpen(false)}>
             <button
               type="button"
               class="header-tab"
@@ -857,14 +822,6 @@ export function App() {
               onClick={openAgentsPage}
             >
               Agents
-            </button>
-            <button
-              type="button"
-              class="header-tab"
-              data-active={tab() === "models" ? "" : undefined}
-              onClick={openModelsPage}
-            >
-              Models
             </button>
             <button
               type="button"
@@ -966,6 +923,7 @@ export function App() {
                   <div class="profile-info">
                     <strong>{user().name || user().username || user().sub}</strong>
                     <Show when={user().email}><span class="hint">{user().email}</span></Show>
+                    <button type="button" class="quiet profile-action account-link" onClick={openAccount}>{t("accountSettings")}</button>
                   </div>
                 )}
               </Show>
@@ -980,7 +938,7 @@ export function App() {
                       class="lang-option"
                       data-active={locale() === tag ? "" : undefined}
                       lang={tag}
-                      onClick={() => { void setLocale(tag); }}
+                      onClick={() => chooseUiLocale(tag, Boolean(auth().user))}
                     >
                       <span>{name}</span>
                       <Show when={locale() === tag}>
@@ -1012,6 +970,10 @@ export function App() {
       </header>
 
       <main class="workspace-main" aria-busy={busy() || syncing() ? "true" : undefined}>
+        <Show
+          when={!(accountOpen() && auth().user)}
+          fallback={<AccountPage auth={auth()} onClose={() => setAccountOpen(false)} />}
+        >
         <Show
           when={!wizardOpen()}
           fallback={
@@ -1047,7 +1009,7 @@ export function App() {
                   <img src={mark} alt="" width="48" height="48" />
                   <h1>{t("projectsTitle")}</h1>
                   <p class="lede">{t("projectsEmpty")}</p>
-                  <button type="button" class="primary" onClick={() => setWizardOpen(true)}>{t("connectRepository")}</button>
+                  <button type="button" class="primary" onClick={openWizard}>{t("connectRepository")}</button>
                 </div>
               }
             >
@@ -1428,7 +1390,7 @@ export function App() {
                           <p class="hint">All running and past translation agents for <code>{ov().connection.project}</code>.</p>
                         </div>
                         <div class="overview-actions">
-                          <button type="button" class="quiet" onClick={openModelsPage}>Configure model</button>
+                          <button type="button" class="quiet" onClick={openAccount}>{t("accountAgent")}</button>
                           <button type="button" class="quiet" onClick={() => void loadAllJobs(ov().connection.project)}>Refresh</button>
                         </div>
                       </div>
@@ -1465,104 +1427,6 @@ export function App() {
                             );
                           }}</For>
                         </ul>
-                      </Show>
-                    </section>
-                  </Show>
-
-                  {/* MODELS TAB */}
-                  <Show when={tab() === "models"}>
-                    <section class="settings-page">
-                      <div class="overview-head">
-                        <div>
-                          <h1>Agent Model</h1>
-                          <p class="hint">Choose which model translation agents use via CLIProxyAPI.</p>
-                        </div>
-                        <button type="button" class="quiet" disabled={aiLoading()} onClick={() => void loadAiConfig()}>
-                          {aiLoading() ? "Loading…" : "Refresh models"}
-                        </button>
-                      </div>
-
-                      <Show when={aiConfig()} fallback={<p class="working">{t("working")}</p>}>
-                        {cfg => (
-                          <div class="settings-card">
-                            <div class="overview-head">
-                              <div>
-                                <h2>Active model</h2>
-                                <p class="hint">
-                                  <Show when={cfg().configured} fallback="CLIProxyAPI is not configured on this server.">
-                                    Currently using <code>{cfg().model || "(unset)"}</code>
-                                    <Show when={cfg().defaultModel && cfg().isCustom}>
-                                      {" "}· Default: <code>{cfg().defaultModel}</code>
-                                    </Show>
-                                  </Show>
-                                </p>
-                              </div>
-                            </div>
-
-                            <form
-                              class="wizard-body"
-                              onSubmit={e => {
-                                e.preventDefault();
-                                saveAiModel(aiModelInput());
-                              }}
-                            >
-                              <label>
-                                Model ID
-                                <input
-                                  value={aiModelInput()}
-                                  onInput={e => setAiModelInput(e.currentTarget.value)}
-                                  placeholder={cfg().defaultModel || "e.g. gemini-2.5-flash"}
-                                  autocomplete="off"
-                                  spellcheck={false}
-                                />
-                              </label>
-                              <div class="overview-actions">
-                                <button type="submit" class="primary" disabled={busy() || !aiModelInput().trim()}>
-                                  Save model
-                                </button>
-                                <Show when={cfg().isCustom && cfg().defaultModel}>
-                                  <button type="button" class="quiet" disabled={busy()} onClick={() => saveAiModel("")}>
-                                    Reset to default ({cfg().defaultModel})
-                                  </button>
-                                </Show>
-                              </div>
-                            </form>
-
-                            <Show when={cfg().models.length > 0}>
-                              <div class="wizard-body">
-                                <label>
-                                  Available models ({cfg().models.length})
-                                  <input
-                                    type="search"
-                                    value={aiModelSearch()}
-                                    onInput={e => setAiModelSearch(e.currentTarget.value)}
-                                    placeholder="Filter models…"
-                                  />
-                                </label>
-                                <ul class="model-list">
-                                  <For each={filteredAiModels()}>{modelId => (
-                                    <li>
-                                      <button
-                                        type="button"
-                                        class="model-option"
-                                        data-active={cfg().model === modelId ? "" : undefined}
-                                        onClick={() => {
-                                          setAiModelInput(modelId);
-                                          saveAiModel(modelId);
-                                        }}
-                                      >
-                                        <code>{modelId}</code>
-                                        <Show when={cfg().model === modelId}>
-                                          <span class="badge linked">Active</span>
-                                        </Show>
-                                      </button>
-                                    </li>
-                                  )}</For>
-                                </ul>
-                              </div>
-                            </Show>
-                          </div>
-                        )}
                       </Show>
                     </section>
                   </Show>
@@ -1698,6 +1562,7 @@ export function App() {
               )}
             </Show>
           </Show>
+        </Show>
         </Show>
       </main>
 
