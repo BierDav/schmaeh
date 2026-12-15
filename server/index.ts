@@ -1,8 +1,9 @@
 import { SQL } from "bun";
 import { createApi } from "./api";
-import { makeTranslator, proxyOptions } from "./ai";
+import { proxyOptions } from "./ai";
 import { oauthConfig } from "./auth";
 import { startMaintenanceScheduler, syncSelfCatalog } from "./maintenance";
+import { AccountSettings, SecretBox } from "./settings";
 
 const db = Bun.env.DATABASE_URL ? new SQL({ url: Bun.env.DATABASE_URL, maxLifetime: 60 }) : undefined;
 const dist = new URL("../dist/", import.meta.url);
@@ -10,16 +11,12 @@ const index = Bun.file(new URL("index.html", dist));
 
 const proxy = proxyOptions(Bun.env);
 const auth = oauthConfig(Bun.env);
-const resolveAiModel = db
-  ? async () => {
-      const [row] = await db`SELECT value FROM app_settings WHERE key = 'ai_model'`;
-      return typeof row?.value === "string" && row.value.trim() ? row.value.trim() : undefined;
-    }
-  : undefined;
-const translator = proxy && makeTranslator(proxy, fetch, resolveAiModel);
-const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, translator, auth, proxy);
-startMaintenanceScheduler(db, { auth, translate: translator });
-void syncSelfCatalog(db, translator);
+// Each user's AI proxy, key and model come from their account settings; CLIPROXY_* is the default.
+const account = new AccountSettings(db, proxy, SecretBox.fromEnv(Bun.env));
+const translatorFor = (subject: string | undefined) => account.translatorFor(subject);
+const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, account, auth, account);
+startMaintenanceScheduler(db, { auth, translatorFor });
+void account.translatorFor(undefined).then(translate => syncSelfCatalog(db, translate));
 
 const server = Bun.serve({
   maxRequestBodySize: 8 * 1024 * 1024,
