@@ -44,16 +44,34 @@ export function createClient(options: ClientOptions) {
     return bundle;
   }
 
+  // "#" cannot occur in a locale tag, so this never collides with a bundle's `schmaeh:${root}:${locale}` key.
+  const localesKey = `schmaeh:${root.href}#locales`;
+
+  /** Locales with a well-formed bundle pointer, sorted. */
+  function publishedLocales(bundles: Record<string, unknown>): string[] {
+    return Object.keys(bundles).filter(locale => {
+      const revision = bundles[locale];
+      return typeof revision === "string" && digest.test(revision);
+    }).sort();
+  }
+
   async function loadRelease(signal: AbortSignal): Promise<Record<string, unknown> | undefined> {
+    let bundles: Record<string, unknown> | undefined;
     try {
       const response = await fetcher(new URL("release.json", root), { signal, credentials: "omit" });
-      if (response.status === 404) return {};
-      if (!response.ok) return;
-      const pointer: unknown = await response.json();
-      if (record(pointer) && pointer.v === 1 && pointer.catalog === options.catalog && record(pointer.bundles)) {
-        return pointer.bundles;
+      if (response.status === 404) {
+        bundles = {};
+      } else if (response.ok) {
+        const pointer: unknown = await response.json();
+        if (record(pointer) && pointer.v === 1 && pointer.catalog === options.catalog && record(pointer.bundles)) {
+          bundles = pointer.bundles;
+        }
       }
     } catch { /* Fall back to validated cached bundles. */ }
+    if (bundles) {
+      try { options.storage?.setItem(localesKey, JSON.stringify(publishedLocales(bundles))); } catch { /* Storage is optional. */ }
+    }
+    return bundles;
   }
 
   async function loadLocale(locale: string, release: Record<string, unknown> | undefined, signal: AbortSignal): Promise<Messages> {
@@ -108,8 +126,25 @@ export function createClient(options: ClientOptions) {
     return layers;
   }
 
+  /**
+   * Locales that have a published bundle for this catalog, sorted. Empty when nothing is published
+   * (404); offline, the list from the last release seen by this storage, or empty.
+   */
+  async function availableLocales({ signal }: { signal?: AbortSignal } = {}): Promise<string[]> {
+    const active = signal ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000);
+    const release = await loadRelease(active);
+    signal?.throwIfAborted();
+    if (release) return publishedLocales(release);
+    try {
+      const cached: unknown = JSON.parse(options.storage?.getItem(localesKey) || "[]");
+      if (Array.isArray(cached) && cached.every(locale => typeof locale === "string")) return cached as string[];
+    } catch { /* Storage is optional. */ }
+    return [];
+  }
+
   return {
     loadLayers,
+    availableLocales,
     async load(locale: string, options?: { signal?: AbortSignal }): Promise<Messages> {
       const layers = await loadLayers(locale, options);
       return Object.assign(Object.create(null) as Messages, ...layers.map(layer => layer.messages));
