@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { t } from "./i18n";
+import { callAction } from "./live";
 
 export type GitProvider = "gitea" | "github";
 
@@ -72,7 +73,6 @@ function toSlug(input: string): string {
 
 export function ConnectionWizard(props: {
   auth: AuthConfig;
-  token: string;
   onClose: () => void;
   onSaved: (connection: ProjectConnection) => void;
 }) {
@@ -117,28 +117,16 @@ export function ConnectionWizard(props: {
     setRepoError("");
   }
 
-  function authHeaders(): Record<string, string> {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (props.token) headers.Authorization = `Bearer ${props.token}`;
-    if (gitToken().trim()) headers["X-Git-Token"] = gitToken().trim();
-    return headers;
-  }
-
   async function loadRepos() {
     setLoadingRepos(true);
     setRepoError("");
     try {
-      const params = new URLSearchParams({
+      const body: { repos?: GitRepo[] } = await callAction("repos.list", {
         provider: provider(),
         host: host().trim(),
+        owner: owner().trim() || undefined,
+        gitToken: gitToken().trim() || undefined,
       });
-      if (owner().trim()) params.set("owner", owner().trim());
-      const res = await fetch(`/api/git/repos?${params.toString()}`, {
-        credentials: "same-origin",
-        headers: authHeaders(),
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? t("requestFailed", { status: res.status }));
       setRepos(body.repos ?? []);
       setStep(2);
     } catch (err) {
@@ -170,24 +158,18 @@ export function ConnectionWizard(props: {
     setSaving(true);
     setSaveError("");
     try {
-      const res = await fetch(`/api/connections/${encodeURIComponent(slugValue)}`, {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: authHeaders(),
-        body: JSON.stringify({
-          provider: provider(),
-          host: host().trim(),
-          owner: owner().trim(),
-          repo: selectedRepo().trim(),
-          branch: branch().trim() || "main",
-          catalogPath: catalogPath().trim(),
-          defaultChannel: channel().trim() || "stable",
-          defaultLocale: targetLocale().trim() || "de-AT",
-          linkedUsername: (provider() === "github" ? linkedGithub()?.username : linkedGitea()?.username) ?? owner().trim(),
-        }),
+      const body: { connection: ProjectConnection } = await callAction("projects.connect", {
+        project: slugValue,
+        provider: provider(),
+        host: host().trim(),
+        owner: owner().trim(),
+        repo: selectedRepo().trim(),
+        branch: branch().trim() || "main",
+        catalogPath: catalogPath().trim(),
+        defaultChannel: channel().trim() || "stable",
+        defaultLocale: targetLocale().trim() || "de-AT",
+        linkedUsername: (provider() === "github" ? linkedGithub()?.username : linkedGitea()?.username) ?? owner().trim(),
       });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? t("requestFailed", { status: res.status }));
       props.onSaved(body.connection as ProjectConnection);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : t("unexpectedError"));

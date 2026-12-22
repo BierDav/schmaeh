@@ -195,5 +195,20 @@
   "accountModelsFilter": "Filter models…",
   "accountNoModels": "The proxy didn't return any models.",
   "accountModelSaved": "Agents now use {{ model }}.",
-  "accountActive": "Active"
+  "accountActive": "Active",
+  "tokensTitle": "API tokens",
+  "tokensHint": "For the schmaeh command line and agents. A token can do everything you can, except create more tokens.",
+  "tokensName": "Name",
+  "tokensExpiry": "Expires after",
+  "tokensDays": "{{ days }} days",
+  "tokensNoExpiry": "Never expires",
+  "tokensExpires": "Expires {{ date }}",
+  "tokensLastUsed": "Last used {{ date }}",
+  "tokensNeverUsed": "Never used",
+  "tokensCreate": "Create token",
+  "tokensCreated": "Copy your new token now. It won't be shown again.",
+  "tokensCopy": "Copy",
+  "tokensCopied": "Token copied.",
+  "tokensRevoke": "Revoke",
+  "tokensRevokeConfirm": "Revoke “{{ name }}”? Anything that uses it stops working."
 }
