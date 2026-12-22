@@ -518,14 +518,15 @@ export function createApi(
 
         let unusedKeys: string[] = [];
         if (latestCatalog) {
-          const unusedRows = await db`SELECT DISTINCT d.key
-            FROM drafts d
-            WHERE d.project = ${project}
-              AND NOT EXISTS (
-                SELECT 1 FROM catalogs c
-                WHERE c.project = ${project} AND c.digest = ${latestCatalog} AND c.data->'entries' ? d.key
-              )
-            ORDER BY d.key ASC
+          // Read the catalog's keys once. Testing `data->'entries' ? key` per draft unpacks the whole
+          // catalog for every row, and PostgreSQL keeps each copy until the query ends (gigabytes).
+          const unusedRows = await db`SELECT key FROM (
+              SELECT key FROM drafts WHERE project = ${project}
+              EXCEPT
+              SELECT jsonb_object_keys(data->'entries') FROM catalogs
+                WHERE project = ${project} AND digest = ${latestCatalog}
+            ) unused
+            ORDER BY key ASC
             LIMIT 500` as { key: string }[];
           unusedKeys = unusedRows.map(r => r.key);
         }
@@ -632,12 +633,14 @@ export function createApi(
         const [fallback] = commitRow ? [commitRow] : await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
         const latestCatalog = fallback?.catalog as string | undefined;
         if (!latestCatalog) return fail("No catalog synced yet", 400);
-        const deleted = await db`DELETE FROM drafts d
+        // Read the catalog's keys once; see the overview's unused keys.
+        const deleted = await db`WITH used AS MATERIALIZED (
+            SELECT jsonb_object_keys(data->'entries') AS key FROM catalogs
+              WHERE project = ${project} AND digest = ${latestCatalog}
+          )
+          DELETE FROM drafts d
           WHERE d.project = ${project}
-            AND NOT EXISTS (
-              SELECT 1 FROM catalogs c
-              WHERE c.project = ${project} AND c.digest = ${latestCatalog} AND c.data->'entries' ? d.key
-            )
+            AND NOT EXISTS (SELECT 1 FROM used WHERE used.key = d.key)
           RETURNING d.key` as { key: string }[];
         const uniqueKeys = new Set(deleted.map(r => r.key)).size;
         return data({ removedRows: deleted.length, removedKeys: uniqueKeys });
