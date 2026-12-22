@@ -150,7 +150,8 @@ try {
   assert.equal((await ok("projects", "connect", project, "--catalog-path", "", "--linked-username", "someone")).connection.catalog_path, "");
   const linkedProfile = { ...user, linkedAccounts: { github: { provider: "github", target: "github", userId: "1", username: "other", host: "https://github.com" } } };
   await db`UPDATE api_tokens SET profile = ${JSON.stringify(linkedProfile)}::text::jsonb WHERE subject = ${subject}`;
-  assert.equal((await ok("projects", "connect", project, "--branch", "main")).connection.linked_username, "someone");
+  const partial = (await ok("projects", "connect", project, "--branch", "main")).connection;
+  assert.deepEqual([partial.linked_user_id, partial.linked_username], [null, "someone"]);
   await ok("maintenance", "schedule", project, "--auto-sync-enabled", "--auto-sync-interval-minutes", "60");
   const schedule = (await ok("maintenance", "schedule", project, "--no-auto-translate-enabled")).maintenance;
   assert.deepEqual([schedule.auto_sync_enabled, schedule.auto_sync_interval_minutes], [true, 60]);
