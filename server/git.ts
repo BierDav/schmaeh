@@ -205,5 +205,6 @@ export async function fetchRepoCatalog(options: {
     if (catalog) return { catalog, commit, path };
   }
 
-  throw new Error(`No catalog found in ${options.owner}/${options.repo} (${candidates.join(", ")})`);
+  const hint = token ? "" : ". Schmäh has no working Git login for it: if the repository is private, sign in to Schmäh again or pass a Git token";
+  throw new Error(`No catalog found in ${options.owner}/${options.repo} (${candidates.join(", ")})${hint}`);
 }

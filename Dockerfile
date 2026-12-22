@@ -12,6 +12,8 @@ RUN bun run check && bun test && bun run build \
 FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4
 WORKDIR /app
 ENV HOST=0.0.0.0 PORT=3000
+ARG SCHMAEH_COMMIT=
+ENV SCHMAEH_COMMIT=$SCHMAEH_COMMIT
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/runtime ./server
 COPY server/schema.sql ./server/schema.sql

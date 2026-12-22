@@ -56,8 +56,8 @@ export async function revokeApiToken(db: SQL, subject: string, id: string): Prom
 }
 
 /**
- * The user an API token acts for. Git access comes from that user's current browser session, like
- * scheduled maintenance; without one, the profile saved with the token applies and has no Git login.
+ * The user an API token acts for. Git access comes from that user's latest login, like scheduled
+ * maintenance; without one, the profile saved with the token applies and has no Git access.
  */
 export async function getTokenSession(request: Request, db: SQL | undefined): Promise<SessionRecord | undefined> {
   const token = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];

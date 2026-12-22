@@ -265,6 +265,8 @@ export async function createLoginRedirect(
   authUrl.searchParams.set("state", state);
   authUrl.searchParams.set("code_challenge", codeChallenge);
   authUrl.searchParams.set("code_challenge_method", "S256");
+  // Without this, OpenID providers ignore offline_access and the login ends with its first access token.
+  if (config.scopes.includes("offline_access")) authUrl.searchParams.set("prompt", "consent");
 
   const statePayload = base64url(JSON.stringify({
     state,
@@ -434,11 +436,14 @@ export async function getSessionRecord(
   return row?.profile ? sessionRecord(sessionId, row.profile) : undefined;
 }
 
-/** A user's newest unexpired session, for work done on their behalf without a browser. */
+/**
+ * A user's latest login, for work done on their behalf without a browser. It outlasts the browser
+ * session: expiry and signing out only end what the cookie can do.
+ */
 export async function latestSession(db: SQL, subject: string | null): Promise<SessionRecord | undefined> {
   if (!subject) return undefined;
   const [row] = await db`SELECT id, profile FROM sessions
-    WHERE subject = ${subject} AND expires_at > now()
+    WHERE subject = ${subject}
     ORDER BY created_at DESC LIMIT 1`;
   return row ? sessionRecord(row.id, row.profile) : undefined;
 }
@@ -459,40 +464,73 @@ function sessionRecord(id: string, profile: SessionUser & {
 }
 
 async function refreshSessionToken(
-  db: SQL | undefined,
+  db: SQL,
   config: OAuthProviderConfig,
   session: SessionRecord,
-  fetcher: typeof fetch = fetch,
+  fetcher: typeof fetch,
 ): Promise<string | undefined> {
-  if (!session.refreshToken) return undefined;
   const discovery = await discoverOidc(config.issuer, fetcher);
-  const body = new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: session.refreshToken,
-    client_id: config.clientId,
-  });
-  if (config.clientSecret) body.set("client_secret", config.clientSecret);
-  const res = await fetcher(discovery.token_endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body: body.toString(),
-  });
-  if (!res.ok) return undefined;
-  const data = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
-  if (!data.access_token) return undefined;
-  session.accessToken = data.access_token;
-  if (data.refresh_token) session.refreshToken = data.refresh_token;
-  session.accessTokenExpiresAt = Date.now() + (typeof data.expires_in === "number" ? data.expires_in : 3600) * 1000;
-  if (db) {
+  // One refresh at a time: a provider may end the whole login when a replaced refresh token is used again.
+  return await db.begin(async tx => {
+    const [row] = await tx`SELECT profile FROM sessions WHERE id = ${session.id} FOR UPDATE`;
+    if (!row) return undefined;
+    const current = sessionRecord(session.id, row.profile);
+    const refreshedMeanwhile = current.accessToken !== session.accessToken;
+    Object.assign(session, current);
+    if (refreshedMeanwhile || !current.refreshToken) return current.accessToken;
+    const body = new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: current.refreshToken,
+      client_id: config.clientId,
+    });
+    if (config.clientSecret) body.set("client_secret", config.clientSecret);
+    const res = await fetcher(discovery.token_endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: body.toString(),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
+    if (res.ok && data.access_token) {
+      session.accessToken = data.access_token;
+      session.refreshToken = data.refresh_token ?? current.refreshToken;
+      session.accessTokenExpiresAt = Date.now() + (typeof data.expires_in === "number" ? data.expires_in : 3600) * 1000;
+    } else if (data.error === "invalid_grant") {
+      // The login is over; only signing in again helps.
+      session.accessToken = session.refreshToken = undefined;
+    } else {
+      return undefined;
+    }
     const stored = {
       ...session.user,
       _accessToken: session.accessToken,
-      ...(session.refreshToken ? { _refreshToken: session.refreshToken } : {}),
+      _refreshToken: session.refreshToken,
       _accessTokenExpiresAt: session.accessTokenExpiresAt,
     };
-    await db`UPDATE sessions SET profile = ${JSON.stringify(stored)}::text::jsonb WHERE id = ${session.id}`;
+    await tx`UPDATE sessions SET profile = ${JSON.stringify(stored)}::text::jsonb WHERE id = ${session.id}`;
+    return session.accessToken;
+  });
+}
+
+/**
+ * Keeps the logins that API tokens and connected projects rely on usable without a browser: using a
+ * login daily renews its refresh token, and the Git tokens the provider stores for it. Expired
+ * sessions that nothing relies on are deleted.
+ */
+export async function maintainLogins(db: SQL, config: OAuthProviderConfig, fetcher: typeof fetch = fetch): Promise<void> {
+  await db`DELETE FROM sessions s WHERE s.expires_at <= now() AND (
+    EXISTS (SELECT 1 FROM sessions n WHERE n.subject = s.subject AND n.created_at > s.created_at)
+    OR NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.subject = s.subject)
+      AND NOT EXISTS (SELECT 1 FROM project_connections p WHERE p.created_by = s.subject))`;
+  const rows = await db`SELECT DISTINCT ON (subject) id, profile FROM sessions ORDER BY subject, created_at DESC`;
+  for (const row of rows) {
+    const session = sessionRecord(row.id, row.profile);
+    // The access token lasts about an hour, so this is about a day after the last use.
+    if (!session.refreshToken || (session.accessTokenExpiresAt ?? 0) > Date.now() - 23 * 60 * 60 * 1000) continue;
+    for (const linked of Object.values(session.user.linkedAccounts ?? {})) {
+      await getFederatedAccessToken(config, session, linked.target, db, fetcher).catch(() => undefined);
+    }
   }
-  return session.accessToken;
 }
 
 export async function getFederatedAccessToken(
@@ -502,7 +540,7 @@ export async function getFederatedAccessToken(
   db?: SQL,
   fetcher: typeof fetch = fetch,
 ): Promise<string | undefined> {
-  if (!config || !session || !target) return undefined;
+  if (!config || !session || !target || !db) return undefined;
   let token = session.accessToken;
   if ((!token || (session.accessTokenExpiresAt && session.accessTokenExpiresAt < Date.now() + 60_000)) && session.refreshToken) {
     token = (await refreshSessionToken(db, config, session, fetcher)) ?? token;
@@ -535,7 +573,7 @@ export async function logoutSession(
   if (db && config) {
     const raw = parseCookies(request)[SESSION_COOKIE];
     const sessionId = raw ? verify(raw, config.sessionSecret) : undefined;
-    if (sessionId) await db`DELETE FROM sessions WHERE id = ${sessionId}`;
+    if (sessionId) await db`UPDATE sessions SET expires_at = now() WHERE id = ${sessionId} AND expires_at > now()`;
   }
   const headers = new Headers({ "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" });
   headers.append("Set-Cookie", formatCookie(SESSION_COOKIE, "", 0, secure));
