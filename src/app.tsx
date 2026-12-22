@@ -3,7 +3,7 @@ import type { Catalog, Entry } from "../packages/client/src/protocol";
 import { compatible, placeholders, wellFormed } from "../packages/client/src/protocol";
 import mark from "./assets/mark.svg";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t, tx, type Message } from "./i18n";
-import { apiRequest, connectProjectStream, dismissToast, inFlight, liveConnected, pushToast, toasts, traces } from "./live";
+import { apiRequest, coalesce, connectProjectStream, dismissToast, inFlight, liveConnected, pushToast, toasts, traces } from "./live";
 import { ConnectionWizard, type AuthConfig, type ProjectConnection } from "./wizard";
 
 type Draft = { key: string; value: string; reviewed: boolean };
@@ -585,13 +585,20 @@ export function App() {
   // Live SSE stream per selected project: updates overview, active drafts, agents list, and inspected job in real time.
   createEffect(selectedProject, project => {
     if (!project) return;
+    // A bulk import sends an event per batch; refresh once at a time instead of once per event.
+    const refreshOverview = coalesce(async () => {
+      if (selectedProject() === project) await loadOverview(project);
+    });
+    const refreshDrafts = coalesce(async () => {
+      const digest = overview()?.latest?.catalog;
+      if (digest && selectedProject() === project) await loadCatalogAndDrafts(project, digest, activeLocale());
+    });
     return connectProjectStream(project, evt => {
-      void loadOverview(project);
+      refreshOverview();
       if (project === "schmaeh") void refreshUiLanguages();
       if (tab() === "agents") void loadAllJobs(project);
       if (evt.type === "drafts" && tab() === "translations" && evt.locale && evt.locale === activeLocale()) {
-        const digest = overview()?.latest?.catalog;
-        if (digest) void loadCatalogAndDrafts(project, digest, evt.locale);
+        refreshDrafts();
       }
       if (evt.jobId && inspectedJob()?.id === evt.jobId) {
         void inspectJob(evt.jobId);

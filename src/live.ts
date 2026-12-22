@@ -69,6 +69,24 @@ export async function apiRequest<T>(url: string, method = "GET", data?: unknown)
   }
 }
 
+/** Runs one task at a time. Calls made while it runs collapse into a single run afterwards. */
+export function coalesce(task: () => Promise<unknown>): () => void {
+  let running = false;
+  let again = false;
+  return () => {
+    again = true;
+    if (running) return;
+    running = true;
+    void (async () => {
+      while (again) {
+        again = false;
+        try { await task(); } catch {}
+      }
+      running = false;
+    })();
+  };
+}
+
 export function connectProjectStream(project: string, onEvent: (event: LiveEvent) => void): () => void {
   if (typeof EventSource === "undefined" || !project) return () => {};
   const es = new EventSource(`/api/projects/${encodeURIComponent(project)}/events`, { withCredentials: true });
