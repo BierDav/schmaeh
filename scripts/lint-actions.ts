@@ -2,6 +2,9 @@
  * Keeps the CLI able to do everything the UI can: UI code may reach the server only through an
  * action in shared/actions.ts, because the CLI's commands are generated from those. Part of
  * `bun run check`.
+ *
+ * The delivery SDK (packages/client), which loads the UI's own translations, is outside src/ and so
+ * not checked. It only reads published bundles, which are the CLI's `delivery` commands.
  */
 import { parse } from "@babel/parser";
 import { Glob } from "bun";

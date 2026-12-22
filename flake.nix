@@ -15,7 +15,7 @@
     {
       packages = forAllSystems (system: rec {
         schmaeh = nixpkgs.legacyPackages.${system}.callPackage ./cli/package.nix {
-          version = self.shortRev or "dev";
+          version = self.shortRev or self.lastModifiedDate or "dev";
         };
         default = schmaeh;
       });

@@ -334,7 +334,11 @@ export function createApi(
             const unsub = subscribeProjectEvents(project, evt => {
               send(`event: update\ndata: ${JSON.stringify(evt)}\n\n`);
             });
-            const heartbeat = setInterval(() => send(": ping\n\n"), 25_000);
+            // An expired or revoked login must not keep listening.
+            const heartbeat = setInterval(() => void authorize(request).then(
+              still => { if (still.ok) send(": ping\n\n"); else cleanup?.(); },
+              () => send(": ping\n\n"),
+            ), 25_000);
             cleanup = () => {
               clearInterval(heartbeat);
               unsub();
@@ -658,19 +662,15 @@ export function createApi(
         if (!sub && request.method === "PUT") {
           const value = await body(request);
           if (!record(value)) return fail("Expected maintenance schedule");
-          const [current] = await db`SELECT auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled
-            FROM project_connections WHERE project = ${project}`;
-          if (!current) return notFound();
-          const autoSyncEnabled = Boolean(value.autoSyncEnabled ?? current.auto_sync_enabled);
-          const autoTranslateEnabled = Boolean(value.autoTranslateEnabled ?? current.auto_translate_enabled);
-          const rawInterval = Number(value.autoSyncIntervalMinutes ?? current.auto_sync_interval_minutes);
-          const autoSyncIntervalMinutes = Number.isFinite(rawInterval)
-            ? Math.min(43_200, Math.max(15, Math.round(rawInterval)))
-            : 1440;
+          const { autoSyncEnabled = null, autoTranslateEnabled = null } = value;
+          if ([autoSyncEnabled, autoTranslateEnabled].some(flag => flag !== null && typeof flag !== "boolean")) return fail("Expected true or false");
+          const rawInterval = value.autoSyncIntervalMinutes === undefined ? null : Number(value.autoSyncIntervalMinutes);
+          if (rawInterval !== null && !Number.isFinite(rawInterval)) return fail("The interval must be a number of minutes");
+          const autoSyncIntervalMinutes = rawInterval === null ? null : Math.min(43_200, Math.max(15, Math.round(rawInterval)));
           const [saved] = await db`UPDATE project_connections
-            SET auto_sync_enabled = ${autoSyncEnabled},
-                auto_sync_interval_minutes = ${autoSyncIntervalMinutes},
-                auto_translate_enabled = ${autoTranslateEnabled},
+            SET auto_sync_enabled = COALESCE(${autoSyncEnabled}::boolean, auto_sync_enabled),
+                auto_sync_interval_minutes = COALESCE(${autoSyncIntervalMinutes}::integer, auto_sync_interval_minutes),
+                auto_translate_enabled = COALESCE(${autoTranslateEnabled}::boolean, auto_translate_enabled),
                 updated_at = now()
             WHERE project = ${project}
             RETURNING auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
@@ -714,8 +714,8 @@ export function createApi(
           if (!host || !owner || !repo) return fail("Host, owner, and repository are required");
           const linked = access.user?.linkedAccounts?.[provider];
           const kept = current?.provider === provider ? current : undefined;
-          const linkedUserId = linked?.userId ?? kept?.linked_user_id ?? null;
-          const linkedUsername = given(value.linkedUsername, "") || (linked?.username ?? kept?.linked_username ?? null);
+          const linkedUserId = kept?.linked_user_id ?? linked?.userId ?? null;
+          const linkedUsername = given(value.linkedUsername, "") || (kept?.linked_username ?? linked?.username ?? null);
           const createdBy = access.user?.sub ?? null;
 
           const [saved] = await db`INSERT INTO project_connections (

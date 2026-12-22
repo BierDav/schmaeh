@@ -51,7 +51,7 @@ Generate drafts for the current page to reuse matching reviewed translations fro
 
 ## Command line and agents
 
-The `schmaeh` command does everything the workspace can, so agents can work on your behalf. It prints JSON and is a Nix package:
+The `schmaeh` command does everything the workspace can, so agents can work on your behalf. It prints JSON and is a standalone executable, compiled ahead of time with Bun and packaged with Nix:
 
 ```sh
 export SCHMAEH_URL=https://schmaeh.example.com SCHMAEH_TOKEN_FILE=~/.config/schmaeh/token

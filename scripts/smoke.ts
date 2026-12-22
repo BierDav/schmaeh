@@ -147,7 +147,10 @@ try {
   const changed = (await ok("projects", "connect", project, "--branch", "dev")).connection;
   assert.deepEqual([changed.provider, changed.repo, changed.branch, changed.default_locale, changed.default_channel, changed.catalog_path],
     ["github", "r", "dev", "fr", "beta", "i18n.json"]);
-  assert.equal((await ok("projects", "connect", project, "--catalog-path", "")).connection.catalog_path, "");
+  assert.equal((await ok("projects", "connect", project, "--catalog-path", "", "--linked-username", "someone")).connection.catalog_path, "");
+  const linkedProfile = { ...user, linkedAccounts: { github: { provider: "github", target: "github", userId: "1", username: "other", host: "https://github.com" } } };
+  await db`UPDATE api_tokens SET profile = ${JSON.stringify(linkedProfile)}::text::jsonb WHERE subject = ${subject}`;
+  assert.equal((await ok("projects", "connect", project, "--branch", "main")).connection.linked_username, "someone");
   await ok("maintenance", "schedule", project, "--auto-sync-enabled", "--auto-sync-interval-minutes", "60");
   const schedule = (await ok("maintenance", "schedule", project, "--no-auto-translate-enabled")).maintenance;
   assert.deepEqual([schedule.auto_sync_enabled, schedule.auto_sync_interval_minutes], [true, 60]);

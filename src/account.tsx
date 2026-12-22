@@ -45,7 +45,7 @@ function ApiTokens() {
   const [tokens, setTokens] = createSignal<ApiToken[]>([], writes);
   const [name, setName] = createSignal("", writes);
   const [expiry, setExpiry] = createSignal("365", writes);
-  const [created, setCreated] = createSignal("", writes);
+  const [created, setCreated] = createSignal<{ id: string; token: string } | undefined>(undefined, writes);
   const [busy, setBusy] = createSignal(false, writes);
 
   async function run(task: () => Promise<void>) {
@@ -64,18 +64,21 @@ function ApiTokens() {
   function create(event: SubmitEvent) {
     event.preventDefault();
     void run(async () => {
-      const result: { token: string } = await callAction("tokens.create", {
+      const result: { token: string; apiToken: ApiToken } = await callAction("tokens.create", {
         name: name().trim(),
         expiresInDays: expiry() ? Number(expiry()) : undefined,
       });
-      setCreated(result.token);
+      setCreated({ id: result.apiToken.id, token: result.token });
       setName("");
     });
   }
 
   function revoke(token: ApiToken) {
     if (!window.confirm(t("tokensRevokeConfirm", { name: token.name }))) return;
-    void run(async () => { await callAction("tokens.revoke", { id: token.id }); });
+    void run(async () => {
+      await callAction("tokens.revoke", { id: token.id });
+      if (created()?.id === token.id) setCreated(undefined);
+    });
   }
 
   const day = (value: string) => new Date(value).toLocaleDateString(locale());
@@ -89,11 +92,11 @@ function ApiTokens() {
       <Show when={created()}>
         <div class="account-status token-created" role="status">
           <strong>{t("tokensCreated")}</strong>
-          <input readonly value={created()} aria-label={t("tokensTitle")} onFocus={e => e.currentTarget.select()} spellcheck={false} />
+          <input readonly value={created()?.token} aria-label={t("tokensTitle")} onFocus={e => e.currentTarget.select()} spellcheck={false} />
           <button
             type="button"
             class="quiet"
-            onClick={() => void navigator.clipboard.writeText(created()).then(() => pushToast(t("tokensCopied"), "success"), () => pushToast(t("unexpectedError"), "error"))}
+            onClick={() => void navigator.clipboard.writeText(created()?.token ?? "").then(() => pushToast(t("tokensCopied"), "success"), () => pushToast(t("unexpectedError"), "error"))}
           >
             {t("tokensCopy")}
           </button>
