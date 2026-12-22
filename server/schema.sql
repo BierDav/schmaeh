@@ -154,3 +154,7 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS api_tokens_subject ON api_tokens (subject, created_at DESC);
+
+-- When the server last renewed a login (see maintainLogins in server/auth.ts).
+ALTER TABLE sessions
+  ADD COLUMN IF NOT EXISTS maintained_at timestamptz NOT NULL DEFAULT now();

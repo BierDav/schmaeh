@@ -701,7 +701,7 @@ export function createApi(
           const value = await body(request);
           if (!record(value)) return fail("Expected connection details");
           const [current] = await db`SELECT provider, host, owner, repo, branch, catalog_path, default_channel,
-            default_locale, linked_user_id, linked_username FROM project_connections WHERE project = ${project}`;
+            default_locale, linked_user_id, linked_username, created_by FROM project_connections WHERE project = ${project}`;
           const given = (input: unknown, fallback: string) => (typeof input === "string" ? input.trim() : fallback);
           const provider: unknown = value.provider ?? current?.provider;
           if (provider !== "gitea" && provider !== "github") return fail("Provider must be gitea or github");
@@ -716,10 +716,12 @@ export function createApi(
           if (!defaultLocale) return fail("Default language must be a valid BCP-47 tag");
           if (!host || !owner || !repo) return fail("Host, owner, and repository are required");
           const linked = access.user?.linkedAccounts?.[provider];
-          const kept = current?.provider === provider ? current : undefined;
+          // Scheduled syncs use the owner's Git login, so whoever picks another repository becomes the owner.
+          const sameRepo = current?.provider === provider && current.host === host && current.owner === owner && current.repo === repo;
+          const kept = sameRepo ? current : undefined;
           const linkedUserId = kept ? kept.linked_user_id : linked?.userId ?? null;
           const linkedUsername = given(value.linkedUsername, "") || (kept ? kept.linked_username : linked?.username ?? null);
-          const createdBy = access.user?.sub ?? null;
+          const createdBy = kept ? kept.created_by : access.user?.sub ?? null;
 
           const [saved] = await db`INSERT INTO project_connections (
               project, provider, host, owner, repo, branch, catalog_path,
@@ -739,6 +741,7 @@ export function createApi(
               default_locale = excluded.default_locale,
               linked_user_id = excluded.linked_user_id,
               linked_username = excluded.linked_username,
+              created_by = excluded.created_by,
               updated_at = now()
             RETURNING project, provider, host, owner, repo, branch, catalog_path,
               default_channel, default_locale, linked_user_id, linked_username, updated_at`;
