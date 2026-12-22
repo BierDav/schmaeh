@@ -714,8 +714,8 @@ export function createApi(
           if (!host || !owner || !repo) return fail("Host, owner, and repository are required");
           const linked = access.user?.linkedAccounts?.[provider];
           const kept = current?.provider === provider ? current : undefined;
-          const linkedUserId = kept?.linked_user_id ?? linked?.userId ?? null;
-          const linkedUsername = given(value.linkedUsername, "") || (kept?.linked_username ?? linked?.username ?? null);
+          const linkedUserId = kept ? kept.linked_user_id : linked?.userId ?? null;
+          const linkedUsername = given(value.linkedUsername, "") || (kept ? kept.linked_username : linked?.username ?? null);
           const createdBy = access.user?.sub ?? null;
 
           const [saved] = await db`INSERT INTO project_connections (
