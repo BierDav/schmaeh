@@ -520,13 +520,15 @@ async function refreshSessionToken(
 export async function maintainLogins(db: SQL, config: OAuthProviderConfig, fetcher: typeof fetch = fetch): Promise<void> {
   await db`DELETE FROM sessions s WHERE s.expires_at <= now() AND (
     EXISTS (SELECT 1 FROM sessions n WHERE n.subject = s.subject AND n.created_at > s.created_at)
-    OR NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.subject = s.subject)
+    OR NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.subject = s.subject AND (t.expires_at IS NULL OR t.expires_at > now()))
       AND NOT EXISTS (SELECT 1 FROM project_connections p WHERE p.created_by = s.subject))`;
-  const rows = await db`SELECT DISTINCT ON (subject) id, profile FROM sessions ORDER BY subject, created_at DESC`;
+  const rows = await db`UPDATE sessions SET maintained_at = now()
+    WHERE maintained_at < now() - interval '1 day'
+      AND id IN (SELECT DISTINCT ON (subject) id FROM sessions ORDER BY subject, created_at DESC)
+    RETURNING id, profile`;
   for (const row of rows) {
     const session = sessionRecord(row.id, row.profile);
-    // The access token lasts about an hour, so this is about a day after the last use.
-    if (!session.refreshToken || (session.accessTokenExpiresAt ?? 0) > Date.now() - 23 * 60 * 60 * 1000) continue;
+    if (!session.refreshToken) continue;
     for (const linked of Object.values(session.user.linkedAccounts ?? {})) {
       await getFederatedAccessToken(config, session, linked.target, db, fetcher).catch(() => undefined);
     }

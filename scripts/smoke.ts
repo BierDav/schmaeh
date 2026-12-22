@@ -176,6 +176,7 @@ try {
   // Logins outlast the browser session for users with API tokens or projects.
   let refreshes = 0;
   let ended = false;
+  let vaultReads: string[] = [];
   const provider = (async (input: string, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/.well-known/openid-configuration")) {
@@ -189,32 +190,63 @@ try {
       refreshes++;
       return Response.json({ access_token: `access-${refreshes}`, refresh_token: `refresh-${refreshes}`, expires_in: 3600 });
     }
-    const valid = new Headers(init!.headers).get("Authorization") === `Bearer access-${refreshes}`;
-    return valid ? Response.json({ access_token: "git-token" }) : new Response(null, { status: 401 });
+    if (new Headers(init!.headers).get("Authorization") !== `Bearer access-${refreshes}`) return new Response(null, { status: 401 });
+    vaultReads.push(url.split("/").at(-2)!);
+    return Response.json({ access_token: "git-token" });
   }) as typeof fetch;
+  const bothLinked = { ...linkedProfile, linkedAccounts: { ...linkedProfile.linkedAccounts, gitea: { ...linkedProfile.linkedAccounts.github, provider: "gitea", target: "gitea" } } };
   const loginSession = (id: string, age: string) => db`INSERT INTO sessions (id, subject, provider, profile, created_at, expires_at)
-    VALUES (${id}, ${subject}, 'oidc', ${JSON.stringify({ ...linkedProfile, _accessToken: "access-0", _refreshToken: "refresh-0", _accessTokenExpiresAt: Date.now() - 86_400_000 })}::text::jsonb,
+    VALUES (${id}, ${subject}, 'oidc', ${JSON.stringify({ ...bothLinked, _accessToken: "access-0", _refreshToken: "refresh-0", _accessTokenExpiresAt: 1 })}::text::jsonb,
       now() - ${age}::interval, now() + interval '1 hour')`;
   const sessionIds = async () => (await db`SELECT id FROM sessions WHERE subject = ${subject} ORDER BY id`).map((row: { id: string }) => row.id);
+  const expireAccess = () => db`UPDATE sessions SET profile = jsonb_set(profile, '{_accessTokenExpiresAt}', '1') WHERE subject = ${subject}`;
+  const nextDay = async () => {
+    await db`UPDATE sessions SET maintained_at = now() - interval '2 days' WHERE subject = ${subject}`;
+    vaultReads = [];
+    await maintainLogins(db, auth, provider);
+  };
   await loginSession(`${subject}-old`, "2 days");
   await loginSession(subject, "1 day");
   await db`UPDATE sessions SET expires_at = now() WHERE id = ${`${subject}-old`}`;
   await expectStatus(await userApi(new Request(origin + "/api/auth/logout", { method: "POST", headers: { Cookie: cookie } }), "/api/auth/logout"), 200);
   await expectStatus(await userApi(new Request(origin + "/api/connections", { headers: { Cookie: cookie } }), "/api/connections"), 401);
+  await nextDay();
+  assert.deepEqual([await sessionIds(), refreshes, vaultReads.sort()], [[subject], 1, ["gitea", "github"]]);
+  // Both Git logins are renewed even when other use has kept the access token fresh, but only once a day.
+  await nextDay();
+  assert.deepEqual([refreshes, vaultReads.sort()], [1, ["gitea", "github"]]);
   await maintainLogins(db, auth, provider);
-  assert.deepEqual([await sessionIds(), refreshes], [[subject], 1]);
-  await maintainLogins(db, auth, provider);
-  assert.equal(refreshes, 1);
-  await db`UPDATE sessions SET profile = jsonb_set(profile, '{_accessTokenExpiresAt}', '1') WHERE subject = ${subject}`;
+  assert.equal(vaultReads.length, 2);
+  await expireAccess();
   const parallel = await Promise.all([1, 2, 3].map(async () => getFederatedAccessToken(auth, await latestSession(db, subject), "github", db, provider)));
   assert.deepEqual([parallel, refreshes], [["git-token", "git-token", "git-token"], 2]);
   ended = true;
-  await db`UPDATE sessions SET profile = jsonb_set(profile, '{_accessTokenExpiresAt}', '1') WHERE subject = ${subject}`;
-  await maintainLogins(db, auth, provider);
+  await expireAccess();
+  await nextDay();
   assert.equal((await latestSession(db, subject))?.refreshToken, undefined);
-  await db`DELETE FROM project_connections WHERE project = ${project}`;
+
+  // Someone else changing the settings keeps the owner; picking another repository makes them the owner.
+  const other = `${subject}-2`;
+  await db`INSERT INTO sessions (id, subject, provider, profile, expires_at)
+    VALUES (${other}, ${other}, 'oidc', ${JSON.stringify({ ...user, sub: other })}::text::jsonb, now() + interval '1 hour')`;
+  const otherCookie = `schmaeh_session=${other}.${createHmac("sha256", auth.sessionSecret).update(other).digest("base64url")}`;
+  const ownerAfter = async (change: Record<string, string>) => {
+    await expectStatus(await userApi(new Request(`${origin}/api/connections/${project}`, {
+      method: "PUT", headers: { "Content-Type": "application/json", Cookie: otherCookie }, body: JSON.stringify(change),
+    }), `/api/connections/${project}`), 200);
+    return (await db`SELECT created_by FROM project_connections WHERE project = ${project}`)[0].created_by;
+  };
+  assert.equal(await ownerAfter({ branch: "next" }), subject);
+  assert.equal(await ownerAfter({ repo: "another" }), other);
+
+  // Without a project, an API token keeps the signed-out login until the token expires.
+  await db`INSERT INTO api_tokens (id, token_hash, subject, name, hint, profile) VALUES (${subject}, ${subject}, ${subject}, 'agent', '', '{}')`;
+  await maintainLogins(db, auth, provider);
+  assert.deepEqual(await sessionIds(), [subject]);
+  await db`UPDATE api_tokens SET expires_at = now() WHERE subject = ${subject}`;
   await maintainLogins(db, auth, provider);
   assert.deepEqual(await sessionIds(), []);
+  await db`DELETE FROM sessions WHERE subject = ${other}`;
 
   // The running build's own catalog is the latest one of Schmäh's own project.
   const build = "b".repeat(40);
