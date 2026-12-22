@@ -139,3 +139,18 @@ CREATE TABLE IF NOT EXISTS user_settings (
 
 -- The server-wide agent model moved to account settings.
 DELETE FROM app_settings WHERE key = 'ai_model';
+
+-- API tokens act as the user who created them. Only the SHA-256 of a token is stored.
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id text PRIMARY KEY,
+  token_hash text NOT NULL UNIQUE,
+  subject text NOT NULL,
+  name text NOT NULL,
+  hint text NOT NULL,
+  profile jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz,
+  expires_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS api_tokens_subject ON api_tokens (subject, created_at DESC);

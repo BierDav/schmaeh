@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { createSignal } from "solid-js";
 import { createClient, overlayDictionary } from "../../packages/client/src/index";
 import { channel, project, sourceLocale } from "./catalog";
+import { callAction } from "../live";
 import english from "./en.json";
 
 declare const __SCHMAEH_CATALOG__: string;
@@ -37,9 +38,7 @@ export function tx(key: Key, args: Record<string, JSX.Element>) {
 
 export async function refreshUiLanguages() {
   try {
-    const res = await fetch(`/v1/projects/${encodeURIComponent(project)}/locales`);
-    if (!res.ok) return;
-    const data = await res.json() as { locales?: { locale: string; name: string }[] };
+    const data: { locales?: { locale: string; name: string }[] } = await callAction("delivery.languages", { project });
     const merged: Record<string, string> = { ...defaultLanguages };
     for (const item of data.locales ?? []) {
       if (item.locale && item.name) merged[item.locale] = item.name;

@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { SQL } from "bun";
 import { createClient } from "../packages/client/src/index";
+import { main as cli } from "../cli/schmaeh";
 import { createApi } from "../server/api";
+import { oauthConfig } from "../server/auth";
+import { AccountSettings } from "../server/settings";
+import { createHmac } from "node:crypto";
 import { makeTranslator } from "../server/ai";
 
 if (!Bun.env.DATABASE_URL) throw new Error("DATABASE_URL is required; use a disposable database");
 const db = new SQL(Bun.env.DATABASE_URL);
 const project = "smoke-" + crypto.randomUUID().slice(0, 12);
+const subject = `${project}-user`;
 const token = crypto.randomUUID();
 let calls = 0;
 const tokenForInference = "test-inference-key";
@@ -71,7 +76,7 @@ try {
   const first = await (await expectStatus(await request(publish, "POST", { channel: "stable" }), 201)).json();
   const initialBundle = `${release}/locales/de-AT/${first.bundle}.json`;
   const firstResponse = await expectStatus(await request(initialBundle, "GET", undefined, false), 200);
-  assert.deepEqual((await firstResponse.json()).messages, { "app.greet": "Servus {{ person }}", "app.files": "{count, plural, one {# Datei} other {# Dateien}}" });
+  assert.deepEqual((await firstResponse.json()).messages, { "app.greet": "Servus {{ person }}", "app.draft": "Hallo", "app.files": "{count, plural, one {# Datei} other {# Dateien}}" });
   assert.equal(firstResponse.headers.get("ETag"), `"${first.bundle}"`);
   const notModified = await api(new Request(origin + initialBundle, { headers: { "If-None-Match": `W/"${first.bundle}"` } }), initialBundle);
   assert.equal(notModified.status, 304);
@@ -84,7 +89,7 @@ try {
   const inherited = await (await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", {
     channel: "stable", inheritFrom: catalog,
   }), 201)).json();
-  assert.equal(inherited.inherited, 2);
+  assert.equal(inherited.inherited, 3);
   const kept = await (await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "stable" }), 201)).json();
   assert.equal(kept.bundle, inherited.bundle);
   await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "preview" }), 409);
@@ -96,13 +101,79 @@ try {
   assert.notEqual(second.bundle, first.bundle);
   await expectStatus(await request(initialBundle, "GET", undefined, false), 200);
   const client = createClient({ baseUrl: origin, project, channel: "stable", catalog, fetch: ((url: URL) => request(url.pathname, "GET", undefined, false)) as typeof fetch });
-  assert.deepEqual({ ...await client.load("de-AT") }, { "app.greet": "Grüß dich {{ person }}", "app.files": "{count, plural, one {# Datei} other {# Dateien}}" });
-  console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, ETag and SDK delivery.");
+  assert.deepEqual({ ...await client.load("de-AT") }, { "app.greet": "Grüß dich {{ person }}", "app.draft": "Hallo", "app.files": "{count, plural, one {# Datei} other {# Dateien}}" });
+
+  // API tokens and the CLI, as a signed-in user.
+  const auth = oauthConfig({ OAUTH_ISSUER: "https://id.example", OAUTH_CLIENT_ID: "smoke", OAUTH_SESSION_SECRET: "smoke-session-secret" })!;
+  const account = new AccountSettings(db, undefined, undefined);
+  const userApi = createApi(db, token, account, auth, account);
+  const user = { sub: subject, name: "Smoke", provider: "oidc", linkedAccounts: {} };
+  await db`INSERT INTO sessions (id, subject, provider, profile, expires_at)
+    VALUES (${subject}, ${subject}, 'oidc', ${JSON.stringify(user)}::text::jsonb, now() + interval '1 hour')`;
+  const cookie = `schmaeh_session=${subject}.${createHmac("sha256", auth.sessionSecret).update(subject).digest("base64url")}`;
+  const createToken = (headers: Record<string, string>, body: unknown) => userApi(new Request(origin + "/api/account/tokens", {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
+  }), "/api/account/tokens");
+  await expectStatus(await createToken({}, { name: "agent" }), 401);
+  await expectStatus(await createToken({ Authorization: `Bearer ${token}` }, { name: "agent" }), 403);
+  await expectStatus(await createToken({ Cookie: cookie }, { name: "" }), 400);
+  await expectStatus(await createToken({ Cookie: cookie }, { name: "agent", expiresInDays: 0 }), 400);
+  const created = await (await expectStatus(await createToken({ Cookie: cookie }, { name: "agent", expiresInDays: 30 }), 201)).json();
+  await expectStatus(await createToken({ Authorization: `Bearer ${created.token}` }, { name: "copy" }), 403);
+  const [storedToken] = await db`SELECT to_jsonb(api_tokens)::text AS row FROM api_tokens WHERE subject = ${subject}`;
+  assert.ok(!storedToken.row.includes(created.token));
+
+  async function run(...args: string[]) {
+    let out = "", err = "";
+    const code = await cli(args, {
+      env: { SCHMAEH_URL: origin, SCHMAEH_TOKEN: created.token },
+      fetch: ((url: URL, init: RequestInit) => userApi(new Request(url, init), url.pathname)) as typeof fetch,
+      read: async () => "", out: line => { out += line; }, err: line => { err += line; },
+    });
+    return { code, err, result: out ? JSON.parse(out) : undefined };
+  }
+  async function ok(...args: string[]) {
+    const { code, err, result } = await run(...args);
+    assert.equal(code, 0, `${args.join(" ")}: ${err}`);
+    return result;
+  }
+  assert.equal((await ok("auth", "status")).user.sub, subject);
+  // Without a browser session the token keeps working.
+  await db`DELETE FROM sessions WHERE subject = ${subject}`;
+  assert.equal((await ok("account", "update", "--ui-locale", "de-AT")).uiLocale, "de-AT");
+  assert.equal((await run("projects", "connect", project, "--branch", "dev")).code, 1);
+  await ok("projects", "connect", project, "--provider", "github", "--host", "https://github.com", "--owner", "o", "--repo", "r",
+    "--default-locale", "fr", "--default-channel", "beta", "--catalog-path", "i18n.json");
+  const changed = (await ok("projects", "connect", project, "--branch", "dev")).connection;
+  assert.deepEqual([changed.provider, changed.repo, changed.branch, changed.default_locale, changed.default_channel, changed.catalog_path],
+    ["github", "r", "dev", "fr", "beta", "i18n.json"]);
+  assert.equal((await ok("projects", "connect", project, "--catalog-path", "")).connection.catalog_path, "");
+  await ok("maintenance", "schedule", project, "--auto-sync-enabled", "--auto-sync-interval-minutes", "60");
+  const schedule = (await ok("maintenance", "schedule", project, "--no-auto-translate-enabled")).maintenance;
+  assert.deepEqual([schedule.auto_sync_enabled, schedule.auto_sync_interval_minutes], [true, 60]);
+  await ok("languages", "set", project, "de-AT", "--name", "Deutsch", "--instructions", "Du", "--glossary", '{"File":"Datei"}');
+  const language = (await ok("languages", "set", project, "de-AT", "--parent-locale", "de")).locale;
+  assert.deepEqual([language.name, language.instructions, language.glossary, language.parent_locale], ["Deutsch", "Du", { File: "Datei" }, "de"]);
+  const missing = (await ok("translations", "list", project, "de-AT", "--missing")).translations.map((entry: { key: string }) => entry.key).sort();
+  assert.deepEqual(missing, ["app.draft", "app.files", "app.new"]);
+  assert.equal((await ok("drafts", "save", project, "latest", "de-AT", "--messages", '{"app.new":"Neu"}')).saved, 1);
+  assert.ok((await ok("projects", "overview", project)).locales.length);
+  await ok("catalogs", "publish", project, "latest", "de-AT", "--channel", "stable");
+  assert.ok((await ok("delivery", "release", project, "stable", "latest")).bundles["de-AT"]);
+  await db`UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE subject = ${subject}`;
+  assert.match((await run("projects", "list")).err, /401/);
+  await db`UPDATE api_tokens SET expires_at = NULL WHERE subject = ${subject}`;
+  const [listed] = (await ok("tokens", "list")).tokens;
+  assert.ok(listed.lastUsedAt);
+  await ok("tokens", "revoke", listed.id);
+  assert.match((await run("projects", "list")).err, /401/);
+  console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, ETag, SDK delivery, API tokens and CLI.");
 } finally {
   await db.begin(async tx => {
-    for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs"]) {
+    for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "translation_jobs", "project_connections"]) {
       await tx`DELETE FROM ${tx(table)} WHERE project = ${project}`;
     }
+    for (const table of ["sessions", "api_tokens", "user_settings"]) await tx`DELETE FROM ${tx(table)} WHERE subject = ${subject}`;
   });
   await db.close();
 }
