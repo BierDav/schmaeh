@@ -1,6 +1,6 @@
 import type { SQL } from "bun";
 import type { LocaleContext, makeTranslator, TranslationInput } from "./ai";
-import { getFederatedAccessToken, latestSession, type GitProvider, type OAuthProviderConfig, type SessionRecord } from "./auth";
+import { getFederatedAccessToken, latestSession, maintainLogins, type GitProvider, type OAuthProviderConfig, type SessionRecord } from "./auth";
 import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
 import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Messages } from "../packages/client/src/protocol";
@@ -453,6 +453,10 @@ export function startMaintenanceScheduler(
     if (busy) return;
     busy = true;
     try {
+      if (options.auth) {
+        await maintainLogins(db, options.auth).catch(err =>
+          console.error("Could not maintain logins:", err instanceof Error ? err.message : err));
+      }
       const due = await db`SELECT project FROM project_connections
         WHERE auto_sync_enabled = true
           AND COALESCE(last_maintenance_status, '') <> 'running'
@@ -476,10 +480,12 @@ export function startMaintenanceScheduler(
  * Ensures Schmäh's own built-in catalog is registered in Postgres on startup,
  * carries over existing translations from earlier catalogs, publishes them for
  * the current build digest, and translates any newly added keys on the fly.
+ * [commit] is the build's Git commit; recording it makes this catalog the project's latest.
  */
 export async function syncSelfCatalog(
   db: SQL | undefined,
   translate?: ReturnType<typeof makeTranslator>,
+  commit?: string,
 ) {
   if (!db) return;
   try {
@@ -488,6 +494,10 @@ export async function syncSelfCatalog(
     const catalogId = sha(serialized);
     await db`INSERT INTO catalogs (project, digest, data) VALUES (${selfProject}, ${catalogId}, ${serialized}::text::jsonb)
       ON CONFLICT DO NOTHING`;
+    if (commit) {
+      await db`INSERT INTO catalog_commits (project, catalog, git_commit) VALUES (${selfProject}, ${catalogId}, ${commit})
+        ON CONFLICT DO NOTHING`;
+    }
 
     const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
       FROM project_locales WHERE project = ${selfProject} ORDER BY locale ASC` as {

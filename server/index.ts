@@ -16,7 +16,7 @@ const account = new AccountSettings(db, proxy, SecretBox.fromEnv(Bun.env));
 const translatorFor = (subject: string | undefined) => account.translatorFor(subject);
 const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, account, auth, account);
 startMaintenanceScheduler(db, { auth, translatorFor });
-void account.translatorFor(undefined).then(translate => syncSelfCatalog(db, translate));
+void account.translatorFor(undefined).then(translate => syncSelfCatalog(db, translate, Bun.env.SCHMAEH_COMMIT));
 
 const server = Bun.serve({
   maxRequestBodySize: 8 * 1024 * 1024,
