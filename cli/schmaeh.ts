@@ -182,10 +182,10 @@ const extraCommands: Record<ExtraName, (server: Server, input: any) => Promise<u
     for (;;) {
       // Waiting first gives an agent that was only just requested time to appear.
       await Bun.sleep(2000);
-      const { connection, jobs } = await server.call("projects.overview", { project });
+      const [{ connection }, { jobs }] = await Promise.all([server.call("projects.overview", { project }), server.call("jobs.list", { project })]);
       if (connection.last_maintenance_status !== "running" && !jobs.some((job: { status: string }) => job.status === "running")) {
         if (connection.last_maintenance_status === "error") throw new Error(connection.last_maintenance_summary ?? "The last run failed");
-        return { status: connection.last_maintenance_status, summary: connection.last_maintenance_summary, jobs };
+        return { status: connection.last_maintenance_status, summary: connection.last_maintenance_summary };
       }
       if (Date.now() > deadline) throw new Error(`Still running after ${timeout} seconds`);
     }
@@ -232,11 +232,12 @@ export async function main(args: string[], io: Io): Promise<number> {
 }
 
 if (import.meta.main) {
-  process.exitCode = await main(process.argv.slice(2), {
+  // No top-level await: the bytecode build does not support it.
+  void main(process.argv.slice(2), {
     env: process.env,
     fetch,
     read: path => (path === "-" ? Bun.stdin : Bun.file(path)).text(),
     out: line => process.stdout.write(`${line}\n`),
     err: line => process.stderr.write(`${line}\n`),
-  });
+  }).then(code => { process.exitCode = code; });
 }

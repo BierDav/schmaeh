@@ -3,7 +3,6 @@
   lib,
   stdenvNoCC,
   bun,
-  makeWrapper,
   version ? "dev",
 }:
 stdenvNoCC.mkDerivation {
@@ -19,29 +18,28 @@ stdenvNoCC.mkDerivation {
     ];
   };
 
-  nativeBuildInputs = [
-    bun
-    makeWrapper
-  ];
+  nativeBuildInputs = [ bun ];
 
+  # A standalone executable with ahead-of-time compiled bytecode. Bun would otherwise run the
+  # current directory's bunfig.toml preloads and read its .env, so a project an agent works in
+  # could take over the command or redirect the token.
   buildPhase = ''
     runHook preBuild
-    HOME=$TMPDIR bun build cli/schmaeh.ts --target=bun --outfile=schmaeh.js \
+    HOME=$TMPDIR bun build cli/schmaeh.ts --compile --bytecode --minify --outfile=schmaeh \
+      --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
       --define SCHMAEH_CLI_VERSION='"${version}"'
     runHook postBuild
   '';
 
-  # Bun would otherwise run the current directory's bunfig.toml preloads and read its .env, so a
-  # project an agent works in could take over the command or redirect the token.
   installPhase = ''
     runHook preInstall
-    install -Dm644 schmaeh.js $out/share/schmaeh/schmaeh.js
+    install -Dm755 schmaeh $out/bin/schmaeh
     install -Dm644 LICENSE $out/share/licenses/schmaeh/LICENSE
-    touch $out/share/schmaeh/bunfig.toml
-    makeWrapper ${lib.getExe bun} $out/bin/schmaeh \
-      --add-flags "--config=$out/share/schmaeh/bunfig.toml --no-env-file $out/share/schmaeh/schmaeh.js"
     runHook postInstall
   '';
+
+  # Stripping would remove the program that Bun appended to its runtime.
+  dontStrip = true;
 
   doInstallCheck = true;
   installCheckPhase = ''
