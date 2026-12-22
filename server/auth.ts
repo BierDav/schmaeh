@@ -431,27 +431,31 @@ export async function getSessionRecord(
   const sessionId = verify(raw, config.sessionSecret);
   if (!sessionId) return undefined;
   const [row] = await db`SELECT profile FROM sessions WHERE id = ${sessionId} AND expires_at > now()`;
-  if (!row?.profile) return undefined;
-  const { _accessToken, _refreshToken, _accessTokenExpiresAt, ...user } = row.profile as SessionUser & {
-    _accessToken?: string;
-    _refreshToken?: string;
-    _accessTokenExpiresAt?: number;
-  };
+  return row?.profile ? sessionRecord(sessionId, row.profile) : undefined;
+}
+
+/** A user's newest unexpired session, for work done on their behalf without a browser. */
+export async function latestSession(db: SQL, subject: string | null): Promise<SessionRecord | undefined> {
+  if (!subject) return undefined;
+  const [row] = await db`SELECT id, profile FROM sessions
+    WHERE subject = ${subject} AND expires_at > now()
+    ORDER BY created_at DESC LIMIT 1`;
+  return row ? sessionRecord(row.id, row.profile) : undefined;
+}
+
+function sessionRecord(id: string, profile: SessionUser & {
+  _accessToken?: string;
+  _refreshToken?: string;
+  _accessTokenExpiresAt?: number;
+}): SessionRecord {
+  const { _accessToken, _refreshToken, _accessTokenExpiresAt, ...user } = profile;
   return {
-    id: sessionId,
+    id,
     user,
     accessToken: typeof _accessToken === "string" ? _accessToken : undefined,
     refreshToken: typeof _refreshToken === "string" ? _refreshToken : undefined,
     accessTokenExpiresAt: typeof _accessTokenExpiresAt === "number" ? _accessTokenExpiresAt : undefined,
   };
-}
-
-export async function getSessionUser(
-  request: Request,
-  db: SQL | undefined,
-  config: OAuthProviderConfig | undefined,
-): Promise<SessionUser | undefined> {
-  return (await getSessionRecord(request, db, config))?.user;
 }
 
 async function refreshSessionToken(

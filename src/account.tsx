@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { languages, locale, setLocale, t } from "./i18n";
-import { apiRequest, pushToast } from "./live";
+import type { ActionInput } from "../shared/actions";
+import { callAction, pushToast } from "./live";
 import type { AuthConfig, AuthUser, GitProvider } from "./wizard";
 
 type AiSource = "account" | "server" | "none";
@@ -20,7 +21,9 @@ type AccountView = {
   };
 };
 
-type AiPatch = { baseUrl?: string; apiKey?: string; model?: string };
+type AiPatch = Omit<ActionInput<"account.update">, "uiLocale">;
+
+type ApiToken = { id: string; name: string; hint: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null };
 
 const writes = { ownedWrite: true };
 
@@ -28,7 +31,7 @@ const writes = { ownedWrite: true };
 export function chooseUiLocale(tag: string, signedIn: boolean) {
   void setLocale(tag);
   if (signedIn) {
-    void apiRequest("/api/account/settings", "PUT", { uiLocale: tag }).catch(() => {
+    void callAction("account.update", { uiLocale: tag }).catch(() => {
       // The language still applies in this browser.
     });
   }
@@ -36,6 +39,104 @@ export function chooseUiLocale(tag: string, signedIn: boolean) {
 
 function host(url: string) {
   try { return new URL(url).host; } catch { return url; }
+}
+
+function ApiTokens() {
+  const [tokens, setTokens] = createSignal<ApiToken[]>([], writes);
+  const [name, setName] = createSignal("", writes);
+  const [expiry, setExpiry] = createSignal("365", writes);
+  const [created, setCreated] = createSignal<{ id: string; token: string } | undefined>(undefined, writes);
+  const [busy, setBusy] = createSignal(false, writes);
+
+  async function run(task: () => Promise<void>) {
+    if (busy()) return;
+    setBusy(true);
+    try {
+      await task();
+      setTokens((await callAction("tokens.list")).tokens);
+    } catch (cause) {
+      pushToast(cause instanceof Error ? cause.message : t("unexpectedError"), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function create(event: SubmitEvent) {
+    event.preventDefault();
+    void run(async () => {
+      const result: { token: string; apiToken: ApiToken } = await callAction("tokens.create", {
+        name: name().trim(),
+        expiresInDays: expiry() ? Number(expiry()) : undefined,
+      });
+      setCreated({ id: result.apiToken.id, token: result.token });
+      setName("");
+    });
+  }
+
+  function revoke(token: ApiToken) {
+    if (!window.confirm(t("tokensRevokeConfirm", { name: token.name }))) return;
+    void run(async () => {
+      await callAction("tokens.revoke", { id: token.id });
+      if (created()?.id === token.id) setCreated(undefined);
+    });
+  }
+
+  const day = (value: string) => new Date(value).toLocaleDateString(locale());
+
+  onSettled(() => { void run(async () => {}); });
+
+  return (
+    <div class="settings-card">
+      <h2>{t("tokensTitle")}</h2>
+      <p class="hint">{t("tokensHint")}</p>
+      <Show when={created()}>
+        <div class="account-status token-created" role="status">
+          <strong>{t("tokensCreated")}</strong>
+          <input readonly value={created()?.token} aria-label={t("tokensTitle")} onFocus={e => e.currentTarget.select()} spellcheck={false} />
+          <button
+            type="button"
+            class="quiet"
+            onClick={() => void navigator.clipboard.writeText(created()?.token ?? "").then(() => pushToast(t("tokensCopied"), "success"), () => pushToast(t("unexpectedError"), "error"))}
+          >
+            {t("tokensCopy")}
+          </button>
+        </div>
+      </Show>
+      <Show when={tokens().length}>
+        <ul class="token-list">
+          <For each={tokens()}>{token => (
+            <li>
+              <div>
+                <strong>{token.name}</strong> <code>{token.hint}</code>
+                <span class="hint">
+                  {token.lastUsedAt ? t("tokensLastUsed", { date: day(token.lastUsedAt) }) : t("tokensNeverUsed")}
+                  {" · "}
+                  {token.expiresAt ? t("tokensExpires", { date: day(token.expiresAt) }) : t("tokensNoExpiry")}
+                </span>
+              </div>
+              <button type="button" class="quiet danger-btn" disabled={busy()} onClick={() => revoke(token)}>{t("tokensRevoke")}</button>
+            </li>
+          )}</For>
+        </ul>
+      </Show>
+      <form class="wizard-body" onSubmit={create}>
+        <label>
+          {t("tokensName")}
+          <input value={name()} onInput={e => setName(e.currentTarget.value)} maxlength={80} required autocomplete="off" />
+        </label>
+        <label>
+          {t("tokensExpiry")}
+          <select value={expiry()} onChange={e => setExpiry(e.currentTarget.value)}>
+            <For each={["30", "90", "365"]}>{days => <option value={days}>{t("tokensDays", { days })}</option>}</For>
+            <option value="">{t("tokensNoExpiry")}</option>
+          </select>
+        </label>
+        <div class="overview-actions">
+          <button type="submit" class="primary" disabled={busy() || !name().trim()}>{t("tokensCreate")}</button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
@@ -59,7 +160,7 @@ export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
   async function load() {
     setLoadError("");
     try {
-      apply(await apiRequest<AccountView>("/api/account/settings"));
+      apply(await callAction("account.get"));
     } catch (cause) {
       setLoadError(cause instanceof Error ? cause.message : t("unexpectedError"));
     }
@@ -69,7 +170,7 @@ export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
     if (saving()) return;
     setSaving(true);
     try {
-      apply(await apiRequest<AccountView>("/api/account/settings", "PUT", { ai }));
+      apply(await callAction("account.update", ai));
       setModels(undefined);
       pushToast(message, "success");
     } catch (cause) {
@@ -82,7 +183,7 @@ export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
   async function loadModels() {
     setLoadingModels(true);
     try {
-      setModels((await apiRequest<{ models: string[] }>("/api/account/models")).models);
+      setModels((await callAction("account.models")).models);
     } catch (cause) {
       pushToast(cause instanceof Error ? cause.message : t("unexpectedError"), "error");
     } finally {
@@ -207,8 +308,8 @@ export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
                   class="wizard-body"
                   onSubmit={e => {
                     e.preventDefault();
-                    const patch: AiPatch = { baseUrl: baseUrl().trim(), model: model().trim() };
-                    if (apiKey().trim()) patch.apiKey = apiKey().trim();
+                    const patch: AiPatch = { aiBaseUrl: baseUrl().trim(), aiModel: model().trim() };
+                    if (apiKey().trim()) patch.aiApiKey = apiKey().trim();
                     void save(patch);
                   }}
                 >
@@ -252,7 +353,7 @@ export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
                   <div class="overview-actions">
                     <button type="submit" class="primary" disabled={saving() || !dirty()}>{t("accountSave")}</button>
                     <Show when={current().ai.hasApiKey}>
-                      <button type="button" class="quiet" disabled={saving()} onClick={() => void save({ apiKey: "" }, t("accountKeyRemoved"))}>
+                      <button type="button" class="quiet" disabled={saving()} onClick={() => void save({ aiApiKey: "" }, t("accountKeyRemoved"))}>
                         {t("accountRemoveKey")}
                       </button>
                     </Show>
@@ -261,7 +362,7 @@ export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
                         type="button"
                         class="quiet"
                         disabled={saving()}
-                        onClick={() => void save({ baseUrl: "", apiKey: "", model: "" }, t("accountUsingServerDefaults"))}
+                        onClick={() => void save({ aiBaseUrl: "", aiApiKey: "", aiModel: "" }, t("accountUsingServerDefaults"))}
                       >
                         {t("accountUseServerDefaults")}
                       </button>
@@ -300,7 +401,7 @@ export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
                                   disabled={saving()}
                                   onClick={() => {
                                     setModel(modelId);
-                                    void save({ model: modelId }, t("accountModelSaved", { model: modelId }));
+                                    void save({ aiModel: modelId }, t("accountModelSaved", { model: modelId }));
                                   }}
                                 >
                                   <code>{modelId}</code>
@@ -317,6 +418,8 @@ export function AccountPage(props: { auth: AuthConfig; onClose: () => void }) {
                   </div>
                 </Show>
               </div>
+
+              <ApiTokens />
             </>
           )}
         </Show>

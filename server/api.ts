@@ -4,7 +4,6 @@ import {
   createLoginRedirect,
   getFederatedAccessToken,
   getSessionRecord,
-  getSessionUser,
   handleOAuthCallback,
   logoutSession,
   type GitProvider,
@@ -12,6 +11,7 @@ import {
   type SessionRecord,
   type SessionUser,
 } from "./auth";
+import { createApiToken, getTokenSession, listApiTokens, revokeApiToken } from "./tokens";
 import { fetchRepoCatalog, listRepositories } from "./git";
 import { emitProjectEvent, subscribeProjectEvents } from "./events";
 import { cancelTranslationJob, publishLocaleBundle, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
@@ -108,8 +108,10 @@ export function createApi(
     );
   }
 
-  async function authorize(request: Request): Promise<{ ok: true; user?: SessionUser; session?: SessionRecord } | { ok: false; response: Response }> {
+  async function authorize(request: Request): Promise<{ ok: true; user?: SessionUser; session?: SessionRecord; apiToken?: true } | { ok: false; response: Response }> {
     if (hasAdminToken(request)) return { ok: true };
+    const byToken = await getTokenSession(request, db);
+    if (byToken) return { ok: true, user: byToken.user, session: byToken, apiToken: true };
     const session = await getSessionRecord(request, db, auth);
     if (session) return { ok: true, user: session.user, session };
     if (!adminToken && !auth) return { ok: false, response: fail("Admin API is disabled", 503) };
@@ -127,7 +129,7 @@ export function createApi(
 
       if (path === "/api/auth/config") {
         if (request.method !== "GET") return fail("Method not allowed", 405);
-        const user = await getSessionUser(request, db, auth);
+        const user = (await getTokenSession(request, db) ?? await getSessionRecord(request, db, auth))?.user;
         return data({
           enabled: Boolean(auth),
           providerId: auth?.id,
@@ -166,12 +168,11 @@ export function createApi(
         if (request.method === "PUT") {
           const value = await body(request);
           if (!record(value)) return fail("Expected account settings");
-          const ai = record(value.ai) ? value.ai : undefined;
           const optional = (input: unknown) => (typeof input === "string" ? input : undefined);
           try {
             await account.update(subject, {
               uiLocale: optional(value.uiLocale),
-              ai: ai && { baseUrl: optional(ai.baseUrl), apiKey: optional(ai.apiKey), model: optional(ai.model) },
+              ai: { baseUrl: optional(value.aiBaseUrl), apiKey: optional(value.aiApiKey), model: optional(value.aiModel) },
             }, tag);
           } catch (err) {
             return fail(err instanceof Error ? err.message : "Invalid account settings");
@@ -190,6 +191,32 @@ export function createApi(
         if (!subject) return fail("Sign in to use account settings", 403);
         if (!db || !account) return fail("PostgreSQL unavailable", 503);
         return data({ models: await account.models(subject) });
+      }
+
+      const tokenMatch = /^\/api\/account\/tokens(?:\/([^/]+))?$/.exec(path);
+      if (tokenMatch) {
+        const id = tokenMatch[1] ? decodeURIComponent(tokenMatch[1]) : undefined;
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!access.user) return fail("Sign in to manage API tokens", 403);
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        if (!id && request.method === "GET") return data({ tokens: await listApiTokens(db, access.user.sub) });
+        if (!id && request.method === "POST") {
+          // A leaked token must not be able to outlive its own revocation.
+          if (access.apiToken) return fail("Create API tokens in the browser, under Account settings", 403);
+          const value = await body(request);
+          if (!record(value)) return fail("Expected a token name");
+          let created;
+          try { created = await createApiToken(db, access.user, value); } catch (err) {
+            if (err instanceof Error && err.constructor === Error) return fail(err.message);
+            throw err;
+          }
+          return data({ token: created.token, apiToken: created.view }, 201);
+        }
+        if (id && request.method === "DELETE") {
+          return await revokeApiToken(db, access.user.sub, id) ? data({ revoked: id }) : notFound();
+        }
+        return fail("Method not allowed", 405);
       }
 
       if (path === "/api/git/repos") {
@@ -307,7 +334,11 @@ export function createApi(
             const unsub = subscribeProjectEvents(project, evt => {
               send(`event: update\ndata: ${JSON.stringify(evt)}\n\n`);
             });
-            const heartbeat = setInterval(() => send(": ping\n\n"), 25_000);
+            // An expired or revoked login must not keep listening.
+            const heartbeat = setInterval(() => void authorize(request).then(
+              still => { if (still.ok) send(": ping\n\n"); else cleanup?.(); },
+              () => send(": ping\n\n"),
+            ), 25_000);
             cleanup = () => {
               clearInterval(heartbeat);
               unsub();
@@ -530,12 +561,15 @@ export function createApi(
         if (request.method === "PUT") {
           const value = await body(request);
           if (!record(value)) return fail("Expected language configuration");
-          const name = typeof value.name === "string" && value.name.trim() ? value.name.trim().slice(0, 120) : canonicalLocale;
-          const parentRaw = typeof value.parentLocale === "string" ? value.parentLocale.trim() : "";
+          const [current] = await db`SELECT name, parent_locale, instructions, glossary FROM project_locales
+            WHERE project = ${project} AND locale = ${canonicalLocale}`;
+          const name = typeof value.name === "string" && value.name.trim() ? value.name.trim().slice(0, 120) : current?.name ?? canonicalLocale;
+          const parentRaw = typeof value.parentLocale === "string" ? value.parentLocale.trim() : current?.parent_locale ?? "";
           const parentLocale = parentRaw ? (tag(parentRaw) ?? "") : "";
           if (parentRaw && !parentLocale) return fail("Parent locale must be a valid BCP-47 tag");
-          const instructions = typeof value.instructions === "string" ? value.instructions.trim().slice(0, 4000) : "";
-          const glossary: Record<string, string> = {};
+          const instructions = typeof value.instructions === "string" ? value.instructions.trim().slice(0, 4000) : current?.instructions ?? "";
+          if (value.glossary !== undefined && !record(value.glossary)) return fail("Glossary must map source terms to target terms");
+          const glossary: Record<string, string> = value.glossary === undefined ? current?.glossary ?? {} : {};
           if (record(value.glossary)) {
             for (const [k, v] of Object.entries(value.glossary)) {
               if (typeof v === "string" && k.trim() && v.trim()) glossary[k.trim().slice(0, 120)] = v.trim().slice(0, 240);
@@ -628,16 +662,15 @@ export function createApi(
         if (!sub && request.method === "PUT") {
           const value = await body(request);
           if (!record(value)) return fail("Expected maintenance schedule");
-          const autoSyncEnabled = Boolean(value.autoSyncEnabled);
-          const autoTranslateEnabled = Boolean(value.autoTranslateEnabled);
-          const rawInterval = Number(value.autoSyncIntervalMinutes ?? 1440);
-          const autoSyncIntervalMinutes = Number.isFinite(rawInterval)
-            ? Math.min(43_200, Math.max(15, Math.round(rawInterval)))
-            : 1440;
+          const { autoSyncEnabled = null, autoTranslateEnabled = null } = value;
+          if ([autoSyncEnabled, autoTranslateEnabled].some(flag => flag !== null && typeof flag !== "boolean")) return fail("Expected true or false");
+          const rawInterval = value.autoSyncIntervalMinutes === undefined ? null : Number(value.autoSyncIntervalMinutes);
+          if (rawInterval !== null && !Number.isFinite(rawInterval)) return fail("The interval must be a number of minutes");
+          const autoSyncIntervalMinutes = rawInterval === null ? null : Math.min(43_200, Math.max(15, Math.round(rawInterval)));
           const [saved] = await db`UPDATE project_connections
-            SET auto_sync_enabled = ${autoSyncEnabled},
-                auto_sync_interval_minutes = ${autoSyncIntervalMinutes},
-                auto_translate_enabled = ${autoTranslateEnabled},
+            SET auto_sync_enabled = COALESCE(${autoSyncEnabled}::boolean, auto_sync_enabled),
+                auto_sync_interval_minutes = COALESCE(${autoSyncIntervalMinutes}::integer, auto_sync_interval_minutes),
+                auto_translate_enabled = COALESCE(${autoTranslateEnabled}::boolean, auto_translate_enabled),
                 updated_at = now()
             WHERE project = ${project}
             RETURNING auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
@@ -664,22 +697,25 @@ export function createApi(
         if (request.method === "PUT") {
           const value = await body(request);
           if (!record(value)) return fail("Expected connection details");
-          const provider = value.provider;
+          const [current] = await db`SELECT provider, host, owner, repo, branch, catalog_path, default_channel,
+            default_locale, linked_user_id, linked_username FROM project_connections WHERE project = ${project}`;
+          const given = (input: unknown, fallback: string) => (typeof input === "string" ? input.trim() : fallback);
+          const provider: unknown = value.provider ?? current?.provider;
           if (provider !== "gitea" && provider !== "github") return fail("Provider must be gitea or github");
-          const host = typeof value.host === "string" ? value.host.trim().replace(/\/+$/, "") : "";
-          const owner = typeof value.owner === "string" ? value.owner.trim() : "";
-          const repo = typeof value.repo === "string" ? value.repo.trim() : "";
-          const branch = typeof value.branch === "string" && value.branch.trim() ? value.branch.trim() : "main";
-          const catalogPath = typeof value.catalogPath === "string" ? value.catalogPath.trim() : "";
-          const defaultChannel = typeof value.defaultChannel === "string" && slug.test(value.defaultChannel.trim())
-            ? value.defaultChannel.trim() : "stable";
-          const defaultLocale = typeof value.defaultLocale === "string" && tag(value.defaultLocale.trim())
-            ? tag(value.defaultLocale.trim())! : "de-AT";
+          const host = given(value.host, current?.host ?? "").replace(/\/+$/, "");
+          const owner = given(value.owner, current?.owner ?? "");
+          const repo = given(value.repo, current?.repo ?? "");
+          const branch = given(value.branch, current?.branch ?? "") || "main";
+          const catalogPath = given(value.catalogPath, current?.catalog_path ?? "");
+          const defaultChannel = given(value.defaultChannel, current?.default_channel ?? "") || "stable";
+          if (!slug.test(defaultChannel)) return fail("Channel must be lowercase letters, digits or hyphens");
+          const defaultLocale = tag(given(value.defaultLocale, current?.default_locale ?? "") || "de-AT");
+          if (!defaultLocale) return fail("Default language must be a valid BCP-47 tag");
           if (!host || !owner || !repo) return fail("Host, owner, and repository are required");
           const linked = access.user?.linkedAccounts?.[provider];
-          const linkedUserId = linked?.userId ?? null;
-          const linkedUsername = (typeof value.linkedUsername === "string" && value.linkedUsername.trim())
-            ? value.linkedUsername.trim() : (linked?.username ?? null);
+          const kept = current?.provider === provider ? current : undefined;
+          const linkedUserId = kept ? kept.linked_user_id : linked?.userId ?? null;
+          const linkedUsername = given(value.linkedUsername, "") || (kept ? kept.linked_username : linked?.username ?? null);
           const createdBy = access.user?.sub ?? null;
 
           const [saved] = await db`INSERT INTO project_connections (

@@ -9,7 +9,7 @@
     "dev": "bun --bun vite",
     "build": "bun --bun vite build",
     "start": "bun server/index.ts",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && bun scripts/lint-actions.ts",
     "test": "bun test",
     "extract:heller": "bun scripts/extract-heller.ts",
     "build:sdk": "bun run --cwd packages/client build",

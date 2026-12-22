@@ -1,6 +1,6 @@
 import type { SQL } from "bun";
 import type { LocaleContext, makeTranslator, TranslationInput } from "./ai";
-import { getFederatedAccessToken, type GitProvider, type OAuthProviderConfig, type SessionRecord, type SessionUser } from "./auth";
+import { getFederatedAccessToken, latestSession, type GitProvider, type OAuthProviderConfig, type SessionRecord } from "./auth";
 import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
 import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Messages } from "../packages/client/src/protocol";
@@ -265,27 +265,6 @@ async function translateSingleLocale(
   }
 }
 
-async function resolveSessionForUser(db: SQL, subject: string | null): Promise<SessionRecord | undefined> {
-  if (!subject) return undefined;
-  const [row] = await db`SELECT id, profile FROM sessions
-    WHERE subject = ${subject} AND expires_at > now()
-    ORDER BY created_at DESC LIMIT 1`;
-  if (!row) return undefined;
-  const profile = (typeof row.profile === "string" ? JSON.parse(row.profile) : row.profile) as SessionUser & {
-    _accessToken?: string;
-    _refreshToken?: string;
-    _accessTokenExpiresAt?: number;
-  };
-  const { _accessToken, _refreshToken, _accessTokenExpiresAt, ...user } = profile;
-  return {
-    id: row.id as string,
-    user,
-    accessToken: typeof _accessToken === "string" ? _accessToken : undefined,
-    refreshToken: typeof _refreshToken === "string" ? _refreshToken : undefined,
-    accessTokenExpiresAt: typeof _accessTokenExpiresAt === "number" ? _accessTokenExpiresAt : undefined,
-  };
-}
-
 /** Translate all remaining missing keys for a single locale in the background. */
 export async function translateLocaleRemaining(
   db: SQL,
@@ -378,7 +357,7 @@ export async function runProjectMaintenance(
 
   try {
     const provider = conn.provider as GitProvider;
-    const session = options.session ?? await resolveSessionForUser(db, conn.created_by as string | null);
+    const session = options.session ?? await latestSession(db, conn.created_by as string | null);
     const linked = session?.user.linkedAccounts?.[provider];
     let token: string | undefined;
     if (session && linked?.target) {

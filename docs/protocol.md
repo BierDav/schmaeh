@@ -53,7 +53,7 @@ Clients fetch a release once per refresh, then overlay the requested locale's bu
 
 ## Administration
 
-Use `Authorization: Bearer $SCHMAEH_ADMIN_TOKEN`. API requests with bodies are JSON.
+Use `Authorization: Bearer <token>` with a user's API token (Account settings) or `$SCHMAEH_ADMIN_TOKEN`. An API token acts as its user; the admin token belongs to no user, so it has no account settings. API requests with bodies are JSON. [`shared/actions.ts`](../shared/actions.ts) lists every operation; in the `PUT` requests for connections, languages, maintenance and account settings, omitted fields keep their value. The catalog operations are:
 
 | Method and route | Request |
 | --- | --- |

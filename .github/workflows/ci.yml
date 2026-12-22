@@ -27,6 +27,17 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check && bun test && bun run build
 
+  cli:
+    name: CLI (Nix package)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+      - run: nix build --print-build-logs .#schmaeh
+
   kotlin:
     name: Kotlin SDK (JVM, Android, web, plugin)
     runs-on: ubuntu-latest
