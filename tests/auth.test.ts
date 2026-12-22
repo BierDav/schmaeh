@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { extractLinkedIdentities, oauthConfig } from "../server/auth";
+import { createLoginRedirect, extractLinkedIdentities, oauthConfig } from "../server/auth";
 import { listRepositories } from "../server/git";
 
 test("oauthConfig resolves the Quickme Logto preset and generic OIDC providers", () => {
@@ -106,4 +106,19 @@ test("listRepositories normalizes Gitea and GitHub repository payloads", async (
   expect(githubRepos).toEqual([
     { fullName: "david/schmaeh", owner: "david", name: "schmaeh", defaultBranch: "main", isPrivate: true, htmlUrl: "https://github.com/david/schmaeh", description: "" },
   ]);
+});
+
+test("signing in asks for a login that lasts, which providers grant only with consent", async () => {
+  const fetcher = (async () => Response.json({
+    authorization_endpoint: "https://lasting.example/auth", token_endpoint: "https://lasting.example/token", userinfo_endpoint: "https://lasting.example/me",
+  })) as unknown as typeof fetch;
+  const login = async (scopes?: string) => {
+    const config = oauthConfig({ OAUTH_ISSUER: "https://lasting.example", OAUTH_CLIENT_ID: "x", OAUTH_SCOPES: scopes })!;
+    const response = await createLoginRedirect(new Request("https://schmaeh.test/api/auth/login"), config, fetcher);
+    return new URL(response.headers.get("Location")!).searchParams;
+  };
+  const lasting = await login();
+  expect(lasting.get("scope")!.split(" ")).toContain("offline_access");
+  expect(lasting.get("prompt")).toBe("consent");
+  expect((await login("openid")).get("prompt")).toBeNull();
 });

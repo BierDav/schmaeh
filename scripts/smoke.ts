@@ -3,7 +3,8 @@ import { SQL } from "bun";
 import { createClient } from "../packages/client/src/index";
 import { main as cli } from "../cli/schmaeh";
 import { createApi } from "../server/api";
-import { oauthConfig } from "../server/auth";
+import { getFederatedAccessToken, latestSession, maintainLogins, oauthConfig } from "../server/auth";
+import { syncSelfCatalog } from "../server/maintenance";
 import { AccountSettings } from "../server/settings";
 import { createHmac } from "node:crypto";
 import { makeTranslator } from "../server/ai";
@@ -171,7 +172,57 @@ try {
   assert.ok(listed.lastUsedAt);
   await ok("tokens", "revoke", listed.id);
   assert.match((await run("projects", "list")).err, /401/);
-  console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, ETag, SDK delivery, API tokens and CLI.");
+
+  // Logins outlast the browser session for users with API tokens or projects.
+  let refreshes = 0;
+  let ended = false;
+  const provider = (async (input: string, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/.well-known/openid-configuration")) {
+      return Response.json({ authorization_endpoint: "https://id.example/auth", token_endpoint: "https://id.example/token", userinfo_endpoint: "https://id.example/me" });
+    }
+    if (url === "https://id.example/token") {
+      if (ended) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      // Like a real provider, a replaced refresh token must never come back.
+      assert.equal(new URLSearchParams(String(init!.body)).get("refresh_token"), `refresh-${refreshes}`);
+      await Bun.sleep(50);
+      refreshes++;
+      return Response.json({ access_token: `access-${refreshes}`, refresh_token: `refresh-${refreshes}`, expires_in: 3600 });
+    }
+    const valid = new Headers(init!.headers).get("Authorization") === `Bearer access-${refreshes}`;
+    return valid ? Response.json({ access_token: "git-token" }) : new Response(null, { status: 401 });
+  }) as typeof fetch;
+  const loginSession = (id: string, age: string) => db`INSERT INTO sessions (id, subject, provider, profile, created_at, expires_at)
+    VALUES (${id}, ${subject}, 'oidc', ${JSON.stringify({ ...linkedProfile, _accessToken: "access-0", _refreshToken: "refresh-0", _accessTokenExpiresAt: Date.now() - 86_400_000 })}::text::jsonb,
+      now() - ${age}::interval, now() + interval '1 hour')`;
+  const sessionIds = async () => (await db`SELECT id FROM sessions WHERE subject = ${subject} ORDER BY id`).map((row: { id: string }) => row.id);
+  await loginSession(`${subject}-old`, "2 days");
+  await loginSession(subject, "1 day");
+  await db`UPDATE sessions SET expires_at = now() WHERE id = ${`${subject}-old`}`;
+  await expectStatus(await userApi(new Request(origin + "/api/auth/logout", { method: "POST", headers: { Cookie: cookie } }), "/api/auth/logout"), 200);
+  await expectStatus(await userApi(new Request(origin + "/api/connections", { headers: { Cookie: cookie } }), "/api/connections"), 401);
+  await maintainLogins(db, auth, provider);
+  assert.deepEqual([await sessionIds(), refreshes], [[subject], 1]);
+  await maintainLogins(db, auth, provider);
+  assert.equal(refreshes, 1);
+  await db`UPDATE sessions SET profile = jsonb_set(profile, '{_accessTokenExpiresAt}', '1') WHERE subject = ${subject}`;
+  const parallel = await Promise.all([1, 2, 3].map(async () => getFederatedAccessToken(auth, await latestSession(db, subject), "github", db, provider)));
+  assert.deepEqual([parallel, refreshes], [["git-token", "git-token", "git-token"], 2]);
+  ended = true;
+  await db`UPDATE sessions SET profile = jsonb_set(profile, '{_accessTokenExpiresAt}', '1') WHERE subject = ${subject}`;
+  await maintainLogins(db, auth, provider);
+  assert.equal((await latestSession(db, subject))?.refreshToken, undefined);
+  await db`DELETE FROM project_connections WHERE project = ${project}`;
+  await maintainLogins(db, auth, provider);
+  assert.deepEqual(await sessionIds(), []);
+
+  // The running build's own catalog is the latest one of Schmäh's own project.
+  const build = "b".repeat(40);
+  await syncSelfCatalog(db, undefined, build);
+  const [own] = await db`SELECT catalog FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${build}`;
+  assert.equal((await (await expectStatus(await request("/api/projects/schmaeh/latest"), 200)).json()).catalog, own.catalog);
+  await db`DELETE FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${build}`;
+  console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, ETag, SDK delivery, API tokens, CLI and lasting logins.");
 } finally {
   await db.begin(async tx => {
     for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "translation_jobs", "project_connections"]) {

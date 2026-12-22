@@ -37,7 +37,7 @@ const gitToken = {
 export const actions = {
   "auth.status": { help: "Show the sign-in provider and who you are", method: "GET", path: "/api/auth/config" },
   "auth.login": { help: "Sign in", method: "GET", path: "/api/auth/login", browserOnly: "Signing in is a browser redirect. Use an API token instead." },
-  "auth.logout": { help: "Sign out", method: "POST", path: "/api/auth/logout", browserOnly: "Ends the browser session. Use `tokens revoke` for an API token." },
+  "auth.logout": { help: "Sign out", method: "POST", path: "/api/auth/logout", browserOnly: "Ends the browser session only. Use `tokens revoke` for an API token." },
 
   "account.get": { help: "Show your profile, interface language and AI settings", method: "GET", path: "/api/account/settings" },
   "account.update": {
