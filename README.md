@@ -49,6 +49,20 @@ interface language and shows the user's profile and linked Git accounts.
 
 Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmäh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.
 
+## Command line and agents
+
+The `schmaeh` command does everything the workspace can, so agents can work on your behalf. It prints JSON and is a standalone executable, compiled ahead of time with Bun and packaged with Nix:
+
+```sh
+export SCHMAEH_URL=https://schmaeh.example.com SCHMAEH_TOKEN_FILE=~/.config/schmaeh/token
+nix run github:BierDav/schmaeh -- projects list
+nix run github:BierDav/schmaeh -- translations list my-app de-AT --missing
+```
+
+`schmaeh --help` lists every command. Create the token under **Account settings → API tokens** in the profile menu. It acts as you until it expires or you revoke it, also after you sign out or lose access at the sign-in provider. It cannot create more tokens. Private repositories are read with the Git login of your latest browser session, which lasts seven days; after that, sign in again or set `SCHMAEH_GIT_TOKEN` for `projects sync` and `repos list`.
+
+Every operation is defined once, in [`shared/actions.ts`](shared/actions.ts). The UI calls the server only through these actions, and the CLI's commands are generated from them. `bun run check` fails when UI code reaches the server any other way, so a new UI feature is always a CLI command too.
+
 ## Translate Schmäh
 
 The workspace ships English and loads translations for its exact build from its own delivery API. Use the language selector to switch to Austrian German after publishing that locale. The workspace locale and the catalog's target locale are independent.

@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { actionRequest, type ActionArgs, type ActionName } from "../shared/actions";
 
 export type ToastKind = "info" | "success" | "error";
 export type ToastItem = { id: number; kind: ToastKind; text: string };
@@ -42,19 +43,20 @@ export function pushToast(text: string, kind: ToastKind = "info") {
   setTimeout(() => dismissToast(id), timeout);
 }
 
-export async function apiRequest<T>(url: string, method = "GET", data?: unknown): Promise<T> {
+/** The URL of an action the browser opens itself, such as the sign-in redirect. */
+export function actionUrl(name: ActionName): string {
+  return actionRequest(name).path;
+}
+
+/** Runs an action from shared/actions.ts, the UI's only way to reach the server. Callers annotate the result. */
+export async function callAction<N extends ActionName>(name: N, ...[input]: ActionArgs<N>): Promise<any> {
+  const { method, path: url, headers, body } = actionRequest(name, input);
   const id = nextTraceId++;
   const started = performance.now();
   setInFlight(n => n + 1);
   setTraces(list => [{ id, method, url, status: "pending" as const, ts: Date.now() }, ...list.slice(0, 19)]);
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    const response = await fetch(url, {
-      method,
-      credentials: "same-origin",
-      headers,
-      body: data === undefined ? undefined : JSON.stringify(data),
-    });
+    const response = await fetch(url, { method, credentials: "same-origin", headers, body });
     const ms = Math.round(performance.now() - started);
     setTraces(list => list.map(t => (t.id === id ? { ...t, status: response.status, ms } : t)));
     const result = await response.json();
@@ -71,7 +73,7 @@ export async function apiRequest<T>(url: string, method = "GET", data?: unknown)
 
 export function connectProjectStream(project: string, onEvent: (event: LiveEvent) => void): () => void {
   if (typeof EventSource === "undefined" || !project) return () => {};
-  const es = new EventSource(`/api/projects/${encodeURIComponent(project)}/events`, { withCredentials: true });
+  const es = new EventSource(actionRequest("projects.events", { project }).path, { withCredentials: true });
   es.addEventListener("ready", () => setLiveConnected(true));
   es.addEventListener("update", (evt: MessageEvent) => {
     try {

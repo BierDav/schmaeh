@@ -95,7 +95,7 @@ kbd {
 
 /* Controls */
 input, textarea, button, select { font: inherit; color: inherit; }
-input:not([type="radio"], [type="file"]), textarea {
+input:not([type="radio"], [type="file"]), textarea, select {
   width: 100%; padding: .55rem .7rem;
   background: var(--surface); border: 1px solid var(--line-strong); border-radius: .375rem;
 }
@@ -1108,4 +1108,12 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .account-status { margin: 0; padding: .65rem .85rem; border-radius: 10px; background: var(--sunk); }
 .account-status[data-source="account"] { background: var(--pine-wash); color: var(--pine); }
 .account-warning { color: var(--danger, #b42318); }
-.profile-info .account-link { justify-self: start; margin-top: .35rem; padding-inline: 0; }
+.profile-info .account-link { margin-top: .5rem; border-color: var(--line); font-weight: 600; }
+.chevron-right { color: var(--muted); flex: none; }
+.token-created { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; background: var(--pine-wash); }
+.token-created strong { flex: 1 0 100%; }
+.token-created input { flex: 1 1 16rem; min-width: 0; font-family: ui-monospace, monospace; }
+.token-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.token-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 10px; }
+.token-list li > div { min-width: 0; overflow-wrap: anywhere; }
+.token-list .hint { display: block; }

@@ -3,7 +3,7 @@ import type { Catalog, Entry } from "../packages/client/src/protocol";
 import { compatible, placeholders, wellFormed } from "../packages/client/src/protocol";
 import mark from "./assets/mark.svg";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t, tx, type Message } from "./i18n";
-import { apiRequest, connectProjectStream, dismissToast, inFlight, liveConnected, pushToast, toasts, traces } from "./live";
+import { actionUrl, callAction, connectProjectStream, dismissToast, inFlight, liveConnected, pushToast, toasts, traces } from "./live";
 import { AccountPage, chooseUiLocale } from "./account";
 import { ConnectionWizard, type AuthConfig, type ProjectConnection } from "./wizard";
 
@@ -106,14 +106,6 @@ const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator
 const LAST_PROJECT_KEY = "schmaeh.lastProject";
 
 const catalogCache = new Map<string, Catalog>();
-
-function request<T>(url: string, method = "GET", data?: unknown): Promise<T> {
-  return apiRequest<T>(url, method, data);
-}
-
-function catalogUrl(project: string, catalogDigest: string) {
-  return `/api/projects/${encodeURIComponent(project)}/catalogs/${encodeURIComponent(catalogDigest)}`;
-}
 
 function stateOf(draft: Draft | undefined): State {
   return draft ? "translated" : "missing";
@@ -304,7 +296,7 @@ export function App() {
   async function loadOverview(project: string) {
     setError("");
     try {
-      const data = await request<ProjectOverview>(`/api/projects/${encodeURIComponent(project)}/overview`);
+      const data: ProjectOverview = await callAction("projects.overview", { project });
       setOverview(data);
       setEditBranch(data.connection.branch);
       setEditChannel(data.connection.default_channel);
@@ -338,7 +330,7 @@ export function App() {
 
   async function loadConnections(autoSelect = false) {
     try {
-      const result = await request<{ connections: ProjectConnection[] }>("/api/connections");
+      const result: { connections: ProjectConnection[] } = await callAction("projects.list");
       const list = result.connections ?? [];
       setConnections(list);
       if (autoSelect && list.length > 0 && !selectedProject()) {
@@ -361,7 +353,7 @@ export function App() {
     } else {
       setCatalogLoading(true);
       try {
-        const fetched = await request<Catalog>(catalogUrl(project, catalogDigest));
+        const fetched: Catalog = await callAction("catalogs.get", { project, catalog: catalogDigest });
         catalogCache.set(cacheKey, fetched);
         setCatalog(fetched);
       } catch (cause) {
@@ -372,9 +364,7 @@ export function App() {
       setCatalogLoading(false);
     }
     try {
-      const result = await request<{ drafts: Draft[] }>(
-        `${catalogUrl(project, catalogDigest)}/drafts/${encodeURIComponent(targetLocale)}`,
-      );
+      const result: { drafts: Draft[] } = await callAction("drafts.list", { project, catalog: catalogDigest, locale: targetLocale });
       setDrafts(Object.fromEntries(result.drafts.map(d => [d.key, d])));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("unexpectedError"));
@@ -402,10 +392,7 @@ export function App() {
     setError("");
     setNotice([]);
     try {
-      const res = await request<{ catalog: string; entries: number; path: string }>(
-        `/api/connections/${encodeURIComponent(project)}/sync`,
-        "POST",
-      );
+      const res: { catalog: string; entries: number; path: string } = await callAction("projects.sync", { project });
       setNotice([["syncedCatalog", { entries: res.entries, path: res.path }]]);
       await loadOverview(project);
       if (tab() === "translations" && activeLocale()) {
@@ -441,16 +428,14 @@ export function App() {
     const tagValue = langTag().trim();
     if (!project || !tagValue) return;
     void work(async () => {
-      const saved = await request<{ locale: { locale: string; name: string } }>(
-        `/api/projects/${encodeURIComponent(project)}/locales/${encodeURIComponent(tagValue)}`,
-        "PUT",
-        {
-          name: langName().trim() || tagValue,
-          parentLocale: langParent().trim(),
-          instructions: langInstructions().trim(),
-          glossary: parseGlossary(langGlossary()),
-        },
-      );
+      const saved: { locale: { locale: string; name: string } } = await callAction("languages.set", {
+        project,
+        locale: tagValue,
+        name: langName().trim() || tagValue,
+        parentLocale: langParent().trim(),
+        instructions: langInstructions().trim(),
+        glossary: parseGlossary(langGlossary()),
+      });
       setLangFormOpen(false);
       setLangTag("");
       setLangName("");
@@ -466,7 +451,7 @@ export function App() {
     const project = selectedProject();
     if (!project) return;
     void work(async () => {
-      await request(`/api/projects/${encodeURIComponent(project)}/locales/${encodeURIComponent(targetLocale)}`, "DELETE");
+      await callAction("languages.remove", { project, locale: targetLocale });
       await loadOverview(project);
       setNotice([["languageRemoved", { locale: targetLocale }]]);
     });
@@ -477,7 +462,8 @@ export function App() {
     const conn = overview()?.connection;
     if (!conn) return;
     void work(async () => {
-      await request(`/api/connections/${encodeURIComponent(conn.project)}`, "PUT", {
+      await callAction("projects.connect", {
+        project: conn.project,
         provider: conn.provider,
         host: conn.host,
         owner: conn.owner,
@@ -497,7 +483,8 @@ export function App() {
     const project = selectedProject();
     if (!project) return;
     void work(async () => {
-      await request(`/api/projects/${encodeURIComponent(project)}/maintenance`, "PUT", {
+      await callAction("maintenance.schedule", {
+        project,
         autoSyncEnabled: autoSync(),
         autoSyncIntervalMinutes: autoInterval(),
         autoTranslateEnabled: autoTranslate(),
@@ -511,7 +498,7 @@ export function App() {
     const project = selectedProject();
     if (!project) return;
     void work(async () => {
-      await request(`/api/projects/${encodeURIComponent(project)}/maintenance/run`, "POST");
+      await callAction("maintenance.run", { project });
       setNotice([["maintenanceStarted"]]);
       void loadOverview(project);
     });
@@ -521,7 +508,7 @@ export function App() {
     const project = selectedProject();
     if (!project || !targetLocale) return;
     void work(async () => {
-      await request(`/api/projects/${encodeURIComponent(project)}/locales/${encodeURIComponent(targetLocale)}/translate`, "POST");
+      await callAction("languages.translate", { project, locale: targetLocale });
       setNotice([["maintenanceStarted"]]);
       void loadOverview(project);
     });
@@ -532,7 +519,7 @@ export function App() {
     if (!project || !jobId) return;
     if (tasksMenu) tasksMenu.open = false;
     try {
-      const res = await request<{ job: TranslationJob }>(`/api/projects/${encodeURIComponent(project)}/jobs/${encodeURIComponent(jobId)}`);
+      const res: { job: TranslationJob } = await callAction("jobs.get", { project, job: jobId });
       setInspectedJob(res.job);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("unexpectedError"));
@@ -542,7 +529,7 @@ export function App() {
   async function loadAllJobs(project: string) {
     if (!project) return;
     try {
-      const res = await request<{ jobs: TranslationJob[] }>(`/api/projects/${encodeURIComponent(project)}/jobs`);
+      const res: { jobs: TranslationJob[] } = await callAction("jobs.list", { project });
       setAllJobs(res.jobs ?? []);
     } catch {}
   }
@@ -558,7 +545,7 @@ export function App() {
     const project = selectedProject();
     if (!project || !jobId) return;
     try {
-      await request(`/api/projects/${encodeURIComponent(project)}/jobs/${encodeURIComponent(jobId)}/cancel`, "POST");
+      await callAction("jobs.cancel", { project, job: jobId });
       pushToast("Agent cancelled.", "info");
       void loadOverview(project);
       if (tab() === "agents") void loadAllJobs(project);
@@ -594,10 +581,7 @@ export function App() {
     const project = selectedProject();
     if (!project) return;
     void work(async () => {
-      const res = await request<{ removedKeys: number; removedRows: number }>(
-        `/api/projects/${encodeURIComponent(project)}/cleanup`,
-        "POST",
-      );
+      const res: { removedKeys: number; removedRows: number } = await callAction("projects.cleanup", { project });
       await loadOverview(project);
       setNotice([["cleanupDone", { keys: res.removedKeys, rows: res.removedRows }]]);
     });
@@ -607,7 +591,7 @@ export function App() {
     const project = selectedProject();
     if (!project) return;
     void work(async () => {
-      await request(`/api/connections/${encodeURIComponent(project)}`, "DELETE");
+      await callAction("projects.disconnect", { project });
       setSelectedProject("");
       setOverview(undefined);
       setCatalog(undefined);
@@ -627,11 +611,8 @@ export function App() {
       const clean = params.toString();
       window.history.replaceState({}, "", clean ? `/?${clean}` : "/");
     }
-    const controller = new AbortController();
-    void fetch("/api/auth/config", { signal: controller.signal, credentials: "same-origin" })
-      .then(res => (res.ok ? res.json() : undefined))
-      .then((cfg: AuthConfig | undefined) => {
-        if (!cfg) return;
+    void callAction("auth.status")
+      .then((cfg: AuthConfig) => {
         setAuth(cfg);
         // The account's language wins over this browser's, once the browser preference is applied.
         const accountLocale = cfg.uiLocale;
@@ -661,7 +642,6 @@ export function App() {
     document.addEventListener("click", closeMenus);
     document.addEventListener("keydown", onKey);
     return () => {
-      controller.abort();
       document.removeEventListener("click", closeMenus);
       document.removeEventListener("keydown", onKey);
     };
@@ -703,7 +683,10 @@ export function App() {
     const keys = visible().map(item => item.key);
     const index = keys.indexOf(key);
     return work(async () => {
-      await request(`${catalogUrl(project, digest)}/drafts/${encodeURIComponent(loc)}`, "PUT", {
+      await callAction("drafts.save", {
+        project,
+        catalog: digest,
+        locale: loc,
         messages: { [key]: value },
         reviewed: true,
       });
@@ -720,7 +703,7 @@ export function App() {
   }
 
   async function signOut() {
-    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    await callAction("auth.logout");
     setAuth(current => ({ ...current, user: null }));
     setConnections([]);
     setSelectedProject("");
@@ -885,7 +868,7 @@ export function App() {
                       <For each={traces().slice(0, 5)}>{tr => (
                         <li>
                           <code>{tr.method}</code>
-                          <span class="trace-url" title={tr.url}>{tr.url.replace(/^\/api/, "")}</span>
+                          <span class="trace-url" title={tr.url}>{tr.url.replace(/^\/api\b/, "")}</span>
                           <span class={`trace-status ${tr.status === "error" || (typeof tr.status === "number" && tr.status >= 400) ? "err" : ""}`}>
                             {tr.status === "pending" ? "…" : `${tr.status} · ${tr.ms}ms`}
                           </span>
@@ -923,7 +906,12 @@ export function App() {
                   <div class="profile-info">
                     <strong>{user().name || user().username || user().sub}</strong>
                     <Show when={user().email}><span class="hint">{user().email}</span></Show>
-                    <button type="button" class="quiet profile-action account-link" onClick={openAccount}>{t("accountSettings")}</button>
+                    <button type="button" class="lang-option account-link" onClick={openAccount}>
+                      <span>{t("accountSettings")}</span>
+                      <svg class="chevron-right" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                        <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
                   </div>
                 )}
               </Show>
@@ -955,7 +943,7 @@ export function App() {
                   <Show
                     when={auth().user}
                     fallback={
-                      <a class="auth-link profile-action" href="/api/auth/login">
+                      <a class="auth-link profile-action" href={actionUrl("auth.login")}>
                         {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
                       </a>
                     }
@@ -979,7 +967,6 @@ export function App() {
           fallback={
             <ConnectionWizard
               auth={auth()}
-              token=""
               onClose={() => setWizardOpen(false)}
               onSaved={conn => {
                 setWizardOpen(false);
@@ -996,7 +983,7 @@ export function App() {
                 <img src={mark} alt="" width="48" height="48" />
                 <h1>Schmäh</h1>
                 <p class="lede">{t("projectsSignInHint")}</p>
-                <a class="auth-link" href="/api/auth/login">
+                <a class="auth-link" href={actionUrl("auth.login")}>
                   {t("signInWith", { provider: auth().providerName ?? "Quickme" })}
                 </a>
               </div>
