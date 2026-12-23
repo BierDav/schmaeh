@@ -627,7 +627,6 @@
   "tokensRevoke": "Revoke",
   "tokensRevokeTitle": "Revoke “{{ name }}”?",
   "tokensRevokeText": "Whatever uses it stops working at once.",
-  "apps": "Apps",
   "allApps": "All apps",
   "findApp": "Find an app",
   "findLanguage": "Find a language",
@@ -642,5 +641,6 @@
   "finishedLanguagesOne": "Nothing is missing in 1 language",
   "finishedLanguagesOther": "Nothing is missing in {{ count }} languages",
   "notReadYetOne": "1 not read yet",
-  "notReadYetOther": "{{ count }} not read yet"
+  "notReadYetOther": "{{ count }} not read yet",
+  "overview": "Overview"
 }

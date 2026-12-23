@@ -10,6 +10,7 @@ import { Icon, mod, Said, Sign } from "./ui";
 const writes = { ownedWrite: true };
 type Hit = { id: string; to: string; place?: { project: string; name: string }; text?: Found };
 const pages: { key: Key; to: string; words: string }[] = [
+  { key: "allApps", to: "/apps", words: "apps projects overview list" },
   { key: "connectTitle", to: "/connect", words: "connect repository add app github gitea" },
   { key: "account", to: "/account", words: "account settings token api ai model language profile" },
 ];

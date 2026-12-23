@@ -7,7 +7,7 @@ import { callAction, pushToast } from "../live";
 import { waiting } from "../report";
 import { go, lastPlace, projectUrl, route, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
-import { BackTo, Dialog, Icon, Menu, Notice, projectName } from "../ui";
+import { Dialog, Icon, Menu, Notice, projectName } from "../ui";
 
 export async function bringBack(project: string, locale: string, name: string) {
   try {
@@ -52,10 +52,7 @@ export function LanguageHead(props: { project: string; locale: string; children?
   };
   return (
     <header class="place">
-      <div class="place-name">
-        <BackTo project={props.project} />
-        <h1>{name()}</h1>
-      </div>
+      <h1>{name()}</h1>
       <nav class="tabs" aria-label={name()}>
         <a href={lastPlace(props.project, props.locale)} aria-current={onVoice() ? undefined : "page"}>
           {t("texts")}<Show when={language() && waiting(workspace()!, props.project, language()!)}>{amount => <span class="badge">{amount()}</span>}</Show>

@@ -46,15 +46,6 @@ export function Sign(props: { project: string; link?: boolean; large?: boolean }
   );
 }
 
-/** The way up from a page, before its title. It says where it leads, because that is not always where somebody came from. */
-export function BackTo(props: { project?: string }) {
-  return (
-    <a class="button back-to" href={props.project ? projectUrl(props.project) : "/"} aria-label={props.project ? t("backToProject", { project: projectName(props.project) }) : t("toToday")}>
-      <Icon name="up" />{props.project ? projectName(props.project) : t("today")}
-    </a>
-  );
-}
-
 /** A text as people read it, with believable values where the app fills some in. */
 /** Quotation marks belong to the sentence around a text, so they follow the interface. */
 const quotes = () => (spoken().startsWith("de") ? ["„", "“"] : ["“", "”"]);

@@ -111,7 +111,7 @@ export function Running(props: { place: Place; sign?: boolean }) {
 const urgent = (item: Item) => item.kind === "ai" || item.kind === "git" || item.kind === "look";
 
 /** The names of a few languages, or how many there are. */
-const spoken = (languages: { name: string }[]) => (languages.length > 3 ? tn("languagesIn", languages.length) : languages.map(language => language.name).join(", "));
+export const spoken = (languages: { name: string }[]) => (languages.length > 3 ? tn("languagesIn", languages.length) : languages.map(language => language.name).join(", "));
 
 function ItemRow(props: { item: Item; sign: boolean; aside?: boolean; /** Something else comes first. */ waits?: boolean }) {
   const [busy, setBusy] = createSignal(false, writes);
