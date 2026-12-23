@@ -161,6 +161,18 @@ try {
     assert.match(await about.innerText(), /AI missed this text/);
     fakes.control.aiLosses = 0;
 
+    // One answer that cannot be read is asked for again without a word. After the second, people hear about it and can try again.
+    fakes.control.aiGarbled = 1;
+    await visit(start + "?use=italian");
+    await scene.waitFor();
+    assert.deepEqual([fakes.control.aiGarbled, await page.getByText("The AI service sent something unusable.").count()], [0, 0]);
+    fakes.control.aiGarbled = 2;
+    await button("Try again").click();
+    await page.getByText("The AI service sent something unusable.").waitFor();
+    assert.equal(fakes.control.aiGarbled, 0);
+    await button("Try again").click();
+    await page.getByText("The AI service sent something unusable.").waitFor({ state: "detached" });
+
     // A draft for a language the app got elsewhere in the meantime can be let go.
     await instructions.fill("Nobody needs this any more.");
     await app.api("/api/projects/hofladen/locales/fr/describe", "PUT", { name: "French" });
