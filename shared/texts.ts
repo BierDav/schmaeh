@@ -19,6 +19,8 @@ export type Text = {
   source: string;
   args?: { name: string; type: "string" | "number" }[];
   value: string | null;
+  /** Whether apps show exactly this value right now. An agent's texts go live when it has finished. */
+  live: boolean;
   origin: Origin | null;
   author: string | null;
   updatedAt: string | null;

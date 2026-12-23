@@ -11,6 +11,7 @@ import { go, projectUrl, textsUrl } from "../router";
 import { sayError } from "../text-actions";
 import { Failed, Icon, projectName, Said, Sign, tn, Waiting } from "../ui";
 import { LanguageHead } from "./place";
+import { stopping } from "./today";
 
 const writes = { ownedWrite: true };
 type Term = { from: string; to: string };
@@ -92,7 +93,7 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
       await loadWorkspace();
       setTimeout(refreshWorkspace, 400);
       void loadTexts(target.project, target.locale);
-      pushToast(how === "only" ? t("voiceSaved") : how === "rewrite" ? tn("rewriteStarted", language()?.byAi ?? 0) : tn("aiStarted", props.locale ? language()?.missing ?? 0 : project()?.texts ?? 0), "success");
+      pushToast(how === "only" ? t("voiceSaved") : how === "rewrite" ? tn("rewriteStarted", (voiceChanged() ? language()?.byAi : language()?.oldVoice) ?? 0) : tn("aiStarted", props.locale ? language()?.missing ?? 0 : project()?.texts ?? 0), "success", how === "only" ? undefined : stopping([target]));
       if (!props.locale) go(textsUrl(target.project, target.locale));
       else if (how !== "only") go(projectUrl(target.project));
     } catch (cause) { sayError(cause); } finally { setSaving(false); }
@@ -155,6 +156,9 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
               {!changed() ? t("voiceUnchanged") : offer() === "rewrite" ? t("rewriteAll") : offer() ? t("writeAll") : t("saveForNewHint")}
               {voiceChanged() && language()?.byPeople ? ` ${tn("peopleStay", language()!.byPeople)}` : ""}
             </p>
+            <Show when={!voiceChanged() && !language()?.run && language()?.oldVoice}>
+              {amount => <p class="old-voice"><span>{tn("oldVoice", amount())}</span> <button type="button" class="link" disabled={saving()} onClick={() => void save("rewrite")}>{t("rewriteThem")}</button></p>}
+            </Show>
           </Show>
         </div>
       </form>

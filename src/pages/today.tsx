@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { plain, type Text } from "../../shared/texts";
 import { actionUrl, callAction, pushToast } from "../live";
-import { auth, loadWorkspace, refreshWorkspace, unsentTexts, workspace, workspaceError, type Happening, type ProjectState } from "../data";
+import { auth, languageOf, loadWorkspace, refreshWorkspace, unsentTexts, workspace, workspaceError, type Happening, type ProjectState } from "../data";
 import { reasonFor } from "../desk";
 import { t } from "../i18n";
 import { problemText } from "../problems";
@@ -14,10 +14,23 @@ import { ConnectPage } from "./connect";
 const writes = { ownedWrite: true };
 const kindOf = (value: string): Text["kind"] => (/\{\w+, (plural|select)/.test(value) ? "icu" : /\{\{/.test(value) ? "template" : "text");
 
+/** The way back from starting AI, offered where it was started. */
+export const stopping = (places: { project: string; locale: string }[]) => ({
+  label: t("stop"),
+  run: () => void (async () => {
+    try {
+      await loadWorkspace();
+      await Promise.all(places.map(({ project, locale }) => { const run = languageOf(project, locale)?.run; return run && callAction("jobs.cancel", { project, job: run.id }); }));
+      refreshWorkspace();
+    } catch (cause) { sayError(cause); }
+  })(),
+});
+
 export async function translate(places: Place[]) {
   try {
-    await Promise.all(places.map(({ project, language }) => callAction("languages.translate", { project: project.project, locale: language.locale })));
-    pushToast(tn("aiStarted", places.reduce((sum, place) => sum + place.language.missing, 0)), "success");
+    const targets = places.map(({ project, language }) => ({ project: project.project, locale: language.locale }));
+    await Promise.all(targets.map(target => callAction("languages.translate", target)));
+    pushToast(tn("aiStarted", places.reduce((sum, place) => sum + place.language.missing, 0)), "success", stopping(targets));
     // The agent takes a moment to appear.
     setTimeout(refreshWorkspace, 400);
   } catch (cause) { sayError(cause); }
@@ -173,7 +186,7 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
       if (item.what === "run") {
         await callAction("jobs.undo", { project: item.project, job: item.id });
         pushToast(t("undone", { project: projectName(item.project) }), "success");
-      } else {
+      } else if (item.what === "text") {
         const { project, locale, key, value } = item;
         await callAction("texts.undo", { project, locale, key });
         pushToast(t("undone", { project: projectName(project) }), "success", { label: t("redo"), run: () => void (async () => {
@@ -191,18 +204,26 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
   // Older changes can be taken back at the text itself, which shows what it said before.
   const recent = (item: Happening) => Date.now() - new Date(item.at).getTime() < 86_400_000;
   const latestOf = (item: Happening) => item.what === "text" && props.items.find(other => other.what === "text" && other.project === item.project && other.locale === item.locale && other.key === item.key) === item;
+  const said = (item: Happening) => {
+    if (item.what === "fetched") return tn("fetchedLately", item.texts);
+    if (item.what === "text") return <a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind={kindOf(item.value)} value={item.value} lang={item.locale} quote /></a>;
+    if (item.status === "error") return tn("ranFailed", item.failed);
+    if (item.status === "cancelled") return tn("ranStopped", item.written);
+    if (!item.written) return tn("ranCarried", item.carried);
+    return `${tn(item.rewrites ? "ranRewrote" : "ranWrote", item.written)}${item.failed ? `, ${tn("ranMissed", item.failed)}` : ""}`;
+  };
+  const where = (item: Happening) => {
+    const place = [props.sign ? projectName(item.project) : "", item.what === "fetched" ? "" : item.language].filter(Boolean).join(", ");
+    return [item.what === "text" ? item.author : "", place, when(item.at)].filter(Boolean).join(", ");
+  };
   return (
     <>
     <ol class="lately">
       <For each={props.items} fallback={<li class="hint">{t("latelyEmpty")}</li>}>{item => (
         <li>
-          <p>
-            {item.what === "run"
-              ? item.status === "error" ? tn("ranFailed", item.failed) : item.status === "cancelled" ? tn("ranStopped", item.written) : item.written ? tn("ranWrote", item.written) : t("ranCarried")
-              : <a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind={kindOf(item.value)} value={item.value} lang={item.locale} quote /></a>}
-          </p>
+          <p>{said(item)}</p>
           <p class="hint">
-            {t(item.what === "text" ? (item.author ? "latelyBy" : "latelyIn") : "latelyIn", { name: item.what === "text" ? item.author ?? "" : "", place: props.sign ? `${projectName(item.project)}, ${item.language}` : item.language, when: when(item.at) })}
+            {where(item)}
             <Show when={recent(item) && (item.what === "run" ? item.undoable : latestOf(item))}> <button type="button" class="link" onClick={() => { if (item.what === "run") setAsking(item); else void takeBack(item); }}>{t("undo")}</button></Show>
           </p>
         </li>
@@ -255,7 +276,7 @@ export function TodayPage() {
               <Show when={report()!.unread.length}>
                 <section class="calm">
                   <h2>{t("unreadTitle")}</h2>
-                  <p class="hint">{t("unreadText")}</p>
+                  <p class="hint">{report()!.unread.some(place => place.language.odd) ? t("unreadSome") : t("unreadText")}</p>
                   <ul class="plain-rows">
                     <For each={report()!.unread}>{place => (
                       <li>

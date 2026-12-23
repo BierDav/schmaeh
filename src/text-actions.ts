@@ -20,7 +20,7 @@ export async function saveText(project: string, list: TextList, text: Text, valu
   }
   keepUnsent(project, locale, text.key, undefined);
   const now = new Date().toISOString();
-  patchText(project, locale, text.key, { value, origin: "human", author: me(), updatedAt: now, checkedAt: now, checkedBy: me(), concern: null, rejected: null });
+  patchText(project, locale, text.key, { value, live: true, origin: "human", author: me(), updatedAt: now, checkedAt: now, checkedBy: me(), concern: null, rejected: null });
   pushToast(t("nowLive", { project: projectName(project) }), "success", { label: t("undo"), run: () => void undoText(project, locale, text) });
   return true;
 }

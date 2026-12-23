@@ -10,7 +10,7 @@ import { Dialog, Failed, projectName, Sign, tn, Waiting, when } from "../ui";
 const writes = { ownedWrite: true };
 type Connection = {
   provider: "gitea" | "github"; host: string; owner: string; repo: string; branch: string; catalog_path: string; default_channel: string; default_locale: string; linked_username: string | null;
-  auto_sync_enabled: boolean; auto_sync_interval_minutes: number; auto_translate_enabled: boolean; last_maintenance_at: string | null; last_maintenance_status: string | null;
+  auto_sync_enabled: boolean; auto_sync_interval_minutes: number; auto_translate_enabled: boolean; synced_at: string | null;
 };
 const intervals: [number, string][] = [[60, "everyHour"], [360, "everySixHours"], [1440, "everyDay"], [10080, "everyWeek"]];
 
@@ -88,7 +88,7 @@ export function SettingsPage(props: { project: string }) {
                   </select>
                 </label>
                 <label class="check"><input type="checkbox" checked={current().auto_translate_enabled} disabled={busy()} onChange={event => void schedule({ autoTranslateEnabled: event.currentTarget.checked })} /><span>{t("scheduleTranslate")}</span></label>
-                <Show when={current().last_maintenance_at}><p class="hint">{t("scheduleLast", { when: when(current().last_maintenance_at) })}</p></Show>
+                <Show when={current().synced_at}><p class="hint">{t("scheduleLast", { when: when(current().synced_at) })}</p></Show>
               </Show>
             </section>
 

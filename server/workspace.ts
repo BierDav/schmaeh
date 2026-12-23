@@ -22,6 +22,9 @@ export type LanguageState = {
   /** How many texts came from AI and from people; the rest is from before this was recorded. */
   byAi: number;
   byPeople: number;
+  /** AI's texts from before the voice was last changed. */
+  oldVoice: number;
+  /** When AI wrote the newest text nobody has read. */
   lastWrittenAt: string | null;
   run: Run | null;
   problem: Trouble | null;
@@ -48,7 +51,8 @@ export type ProjectState = {
 
 export type Happening =
   | { what: "text"; id: string; project: string; locale: string; language: string; key: string; value: string; origin: Origin; author: string | null; at: string }
-  | { what: "run"; id: string; project: string; locale: string; language: string; written: number; failed: number; status: string; problem: Problem | null; undoable: boolean; at: string };
+  | { what: "run"; id: string; project: string; locale: string; language: string; written: number; carried: number; failed: number; status: string; rewrites: boolean; problem: Problem | null; undoable: boolean; at: string }
+  | { what: "fetched"; id: string; project: string; texts: number; at: string };
 
 export type Workspace = {
   projects: ProjectState[];
@@ -71,6 +75,9 @@ async function countTexts(db: SQL, project: string, digest: string) {
   return result;
 }
 
+/** How many of each kind of news a project keeps on its page. */
+const LATELY = 8;
+
 type Row = Record<string, any>;
 const id = (row: Row) => `${row.project} ${row.locale}`;
 
@@ -79,16 +86,18 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     SELECT DISTINCT ON (c.project) c.project, c.catalog, c.imported_at FROM catalog_commits c JOIN project_connections p USING (project)
     ORDER BY c.project, c.imported_at DESC
   )`;
-  const [connections, catalogs, languages, stats, examples, rejected, jobs, aside, changes, runs] = await Promise.all([
+  const [connections, catalogs, languages, stats, examples, rejected, jobs, aside, changes, runs, fetches] = await Promise.all([
     db`SELECT project, provider, host, owner, repo, branch, auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
       last_maintenance_at, last_maintenance_status, last_maintenance_summary, problem, synced_at FROM project_connections ORDER BY project`,
     db`WITH ${latest} SELECT * FROM latest`,
     db`SELECT project, locale, name, parent_locale, removed_at FROM project_locales ORDER BY parent_locale <> '', name, locale`,
-    db`WITH ${latest} SELECT d.project, d.locale, count(*)::int AS stored, max(d.updated_at) AS last_at,
+    db`WITH ${latest} SELECT d.project, d.locale, count(*)::int AS stored, max(d.updated_at) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL) AS last_at,
+        count(*) FILTER (WHERE d.origin = 'ai' AND d.updated_at < l.voice_changed_at)::int AS old_voice,
         count(*) FILTER (WHERE d.origin = 'ai')::int AS by_ai, count(*) FILTER (WHERE d.origin IN ('human', 'cli'))::int AS by_people,
         count(*) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL)::int AS unseen,
         count(*) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL AND d.concern IS NOT NULL)::int AS odd
-      FROM drafts d JOIN latest USING (project, catalog) GROUP BY d.project, d.locale`,
+      FROM drafts d JOIN latest USING (project, catalog) LEFT JOIN project_locales l ON l.project = d.project AND l.locale = d.locale
+      GROUP BY d.project, d.locale`,
     db`WITH ${latest} SELECT * FROM (
         SELECT d.project, d.locale, d.key, d.value, d.concern, d.concern_detail,
           row_number() OVER (PARTITION BY d.project, d.locale ORDER BY d.concern = 'ambiguous', length(d.value)) AS nth
@@ -102,12 +111,17 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
         updated_at < now() - make_interval(mins => ${STALE_MINUTES}) AS stale
       FROM translation_jobs ORDER BY project, locale, started_at DESC`,
     db`SELECT item, amount FROM set_aside WHERE subject = ${subject}`,
-    db`SELECT c.id::text, c.project, c.locale, c.key, c.value, c.origin, c.author, c.changed_at, COALESCE(l.name, c.locale) AS language
-      FROM text_changes c JOIN project_connections p USING (project) LEFT JOIN project_locales l ON l.project = c.project AND l.locale = c.locale
-      WHERE c.undone_at IS NULL AND c.origin <> 'ai' ORDER BY c.id DESC LIMIT 12`,
-    db`SELECT j.id, j.project, j.locale, COALESCE(NULLIF(j.locale_name, ''), j.locale) AS language, j.status, j.completed_keys, j.reused_keys, j.failed_keys, j.problem, j.started_at, j.finished_at,
+    // The newest few of every project: one busy app must not push the others out of their own pages.
+    db`SELECT c.*, c.id::text AS id, COALESCE(l.name, c.locale) AS language FROM project_connections p
+      CROSS JOIN LATERAL (SELECT id, project, locale, key, value, origin, author, changed_at FROM text_changes
+        WHERE project = p.project AND undone_at IS NULL AND origin <> 'ai' ORDER BY id DESC LIMIT ${LATELY}) c
+      LEFT JOIN project_locales l ON l.project = c.project AND l.locale = c.locale`,
+    db`SELECT j.*, COALESCE(NULLIF(j.locale_name, ''), j.locale) AS language,
         EXISTS (SELECT 1 FROM text_changes c WHERE c.job_id = j.id AND c.undone_at IS NULL) AS undoable
-      FROM translation_jobs j JOIN project_connections p USING (project) WHERE j.status <> 'running' ORDER BY j.started_at DESC LIMIT 12`,
+      FROM project_connections p CROSS JOIN LATERAL (SELECT id, project, locale, locale_name, status, completed_keys, reused_keys, failed_keys, rewrites, problem, started_at, finished_at
+        FROM translation_jobs WHERE project = p.project AND status <> 'running' ORDER BY started_at DESC LIMIT ${LATELY}) j`,
+    db`SELECT c.project, c.catalog, c.git_commit, c.imported_at FROM project_connections p
+      CROSS JOIN LATERAL (SELECT project, catalog, git_commit, imported_at FROM catalog_commits WHERE project = p.project ORDER BY imported_at DESC LIMIT 2) c`,
   ]) as Row[][];
 
   const catalogOf = new Map(catalogs!.map(row => [row.project as string, row]));
@@ -136,7 +150,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
           key: item.key, value: item.value,
           concern: { code: item.concern, detail: (typeof item.concern_detail === "string" ? JSON.parse(item.concern_detail) : item.concern_detail) ?? {} },
         })),
-        byAi: Number(stat?.by_ai ?? 0), byPeople: Number(stat?.by_people ?? 0), lastWrittenAt: stat?.last_at ?? null,
+        byAi: Number(stat?.by_ai ?? 0), byPeople: Number(stat?.by_people ?? 0), oldVoice: Number(stat?.old_voice ?? 0), lastWrittenAt: stat?.last_at ?? null,
         run: running ? { id: job.id, done: job.completed_keys, total: job.total_keys, startedAt: job.started_at } : null,
         problem: failedRun ? {
           code: job.status === "running" ? "interrupted" : job.problem ?? "unknown", message: job.message,
@@ -159,8 +173,9 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
 
   const lately: Happening[] = [
     ...changes!.map((row): Happening => ({ what: "text", id: row.id, project: row.project, locale: row.locale, language: row.language, key: row.key, value: row.value, origin: row.origin, author: row.author, at: row.changed_at })),
-    ...runs!.map((row): Happening => ({ what: "run", id: row.id, project: row.project, locale: row.locale, language: row.language, written: Math.max(0, row.completed_keys - row.reused_keys), failed: row.failed_keys, status: row.status, problem: row.problem, undoable: row.undoable, at: row.finished_at ?? row.started_at })),
-  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()).slice(0, 14);
+    ...runs!.map((row): Happening => ({ what: "run", id: row.id, project: row.project, locale: row.locale, language: row.language, written: Math.max(0, row.completed_keys - row.reused_keys), carried: row.reused_keys, failed: row.failed_keys, status: row.status, rewrites: row.rewrites, problem: row.problem, undoable: row.undoable, at: row.finished_at ?? row.started_at })),
+    ...await Promise.all(fetches!.map(async (row): Promise<Happening> => ({ what: "fetched", id: row.git_commit, project: row.project, texts: (await countTexts(db, row.project, row.catalog)).texts, at: row.imported_at }))),
+  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
 
   return { projects, setAside: Object.fromEntries(aside!.map(row => [row.item, row.amount])), lately };
 }

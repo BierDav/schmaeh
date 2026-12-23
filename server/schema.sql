@@ -204,12 +204,17 @@ CREATE TABLE IF NOT EXISTS rejected_texts (
 );
 
 -- A removed language keeps its instructions and glossary, so it can be brought back.
-ALTER TABLE project_locales ADD COLUMN IF NOT EXISTS removed_at timestamptz;
+ALTER TABLE project_locales
+  ADD COLUMN IF NOT EXISTS removed_at timestamptz,
+  -- When the instructions, the glossary or the base last changed. AI's texts from before still have the old voice.
+  ADD COLUMN IF NOT EXISTS voice_changed_at timestamptz;
 
 -- Why an agent or a sync failed, as a code the UI can explain (server/problems.ts).
 ALTER TABLE translation_jobs
   ADD COLUMN IF NOT EXISTS problem text,
-  ADD COLUMN IF NOT EXISTS reused_keys integer NOT NULL DEFAULT 0;
+  ADD COLUMN IF NOT EXISTS reused_keys integer NOT NULL DEFAULT 0,
+  -- Wrote AI's own texts again instead of missing ones.
+  ADD COLUMN IF NOT EXISTS rewrites boolean NOT NULL DEFAULT false;
 ALTER TABLE project_connections
   ADD COLUMN IF NOT EXISTS problem text,
   ADD COLUMN IF NOT EXISTS synced_at timestamptz;

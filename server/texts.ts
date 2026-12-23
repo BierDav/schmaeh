@@ -126,14 +126,17 @@ export async function listTexts(db: SQL, project: string, locale: string): Promi
   const catalog = catalogId && await loadCatalog(db, project, catalogId);
   if (!catalogId || !catalog) return undefined;
   const voice = await loadVoice(db, project, locale);
-  const [drafts, parents, rejected] = await Promise.all([
+  const [drafts, parents, rejected, released] = await Promise.all([
     db`SELECT key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by FROM drafts
       WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as Promise<Record<string, any>[]>,
     voice.parentLocale ? db`SELECT key, value FROM drafts
       WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${voice.parentLocale}` as Promise<{ key: string; value: string }[]> : [],
     db`SELECT key, value FROM rejected_texts
       WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as Promise<{ key: string; value: string }[]>,
+    channelOf(db, project).then(channel => db`SELECT b.body FROM releases r JOIN bundles b USING (project, channel, catalog, locale, digest)
+      WHERE r.project = ${project} AND r.channel = ${channel} AND r.catalog = ${catalogId} AND r.locale = ${locale}` as Promise<{ body: string }[]>),
   ]);
+  const live = released[0] ? (JSON.parse(released[0].body) as Bundle).messages : {};
   const byKey = new Map(drafts.map(row => [row.key as string, row]));
   const parentOf = new Map(parents.map(row => [row.key, row.value]));
   const rejectedOf = new Map(rejected.map(row => [row.key, row.value]));
@@ -142,7 +145,7 @@ export async function listTexts(db: SQL, project: string, locale: string): Promi
     const row = byKey.get(key);
     return [{
       key, kind: entry.kind, source: entry.source, ...(entry.kind === "icu" ? { args: [...entry.args] } : {}),
-      value: row?.value ?? null, origin: row?.origin ?? null, author: row?.author ?? null, updatedAt: row?.updated_at ?? null,
+      value: row?.value ?? null, live: row ? live[key] === row.value : false, origin: row?.origin ?? null, author: row?.author ?? null, updatedAt: row?.updated_at ?? null,
       concern: row?.concern ? { code: row.concern, detail: json<Record<string, string>>(row.concern_detail) ?? {} } : null,
       checkedAt: row?.checked_at ?? null, checkedBy: row?.checked_by ?? null,
       rejected: row ? null : rejectedOf.get(key) ?? null, parentValue: parentOf.get(key) ?? null,

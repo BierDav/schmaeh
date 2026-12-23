@@ -4,7 +4,7 @@ import { getFederatedAccessToken, latestSession, maintainLogins, type GitProvide
 import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
 import { aiProblem, NO_AI, problemOf, type Problem } from "./problems";
-import { contextOf, entrySignature, isValidText, markReplaced, publishLocaleBundle, sha, sortAnswers, translationInput, writeTexts, type Voice } from "./texts";
+import { channelOf, contextOf, entrySignature, isValidText, latestCatalogId, markReplaced, publishLocaleBundle, sha, sortAnswers, translationInput, writeTexts, type Voice } from "./texts";
 import { canonical, compatible, type Catalog } from "../packages/client/src/protocol";
 import { createCatalog, channel as selfChannel, project as selfProject } from "../src/i18n/catalog";
 import selfEnglish from "../src/i18n/en.json";
@@ -24,15 +24,15 @@ export async function cancelTranslationJob(db: SQL, project: string, jobId: stri
   }
   const [updated] = await db`UPDATE translation_jobs
     SET status = 'cancelled',
-        message = 'Cancelled by user',
+        message = 'Stopped by a person',
         updated_at = now(),
         finished_at = now()
     WHERE id = ${jobId} AND project = ${project} AND status = 'running'
     RETURNING id, locale`;
   if (!updated) return false;
-  await appendJobLog(db, project, jobId, { level: "warn", msg: "Cancelled by user." });
+  await appendJobLog(db, project, jobId, { level: "warn", msg: "Stopped by a person." });
   await db`UPDATE project_connections
-    SET last_maintenance_status = 'ok', last_maintenance_summary = 'Cancelled by user'
+    SET last_maintenance_status = 'ok', last_maintenance_summary = 'Stopped by a person'
     WHERE project = ${project} AND last_maintenance_status = 'running'`;
   emitProjectEvent(project, { type: "overview", locale: updated.locale as string, jobId });
   return true;
@@ -125,18 +125,20 @@ async function translateLocale(
     .filter(([, entry]) => entry.kind !== "local")
     .map(([key]) => key);
 
-  const existingRows = await db`SELECT key, origin FROM drafts
-    WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale}` as { key: string; origin: string | null }[];
+  const existingRows = await db`SELECT key, origin, updated_at < (SELECT voice_changed_at FROM project_locales WHERE project = ${project} AND locale = ${loc.locale}) AS old
+    FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale}` as { key: string; origin: string | null; old: boolean | null }[];
   const existing = new Map(existingRows.map(r => [r.key, r.origin]));
-  const missing = translatableKeys.filter(k => (rewrite ? existing.get(k) === "ai" : !existing.has(k)));
+  // After a run that was stopped, only the texts it did not get to still have the old voice.
+  const old = new Set(existingRows.filter(r => r.origin === "ai" && r.old).map(r => r.key));
+  const missing = translatableKeys.filter(k => (rewrite ? (old.size ? old.has(k) : existing.get(k) === "ai") : !existing.has(k)));
   if (!missing.length) return { drafted: 0, reused: 0 };
 
   const jobId = crypto.randomUUID();
   const controller = new AbortController();
   activeJobControllers.set(jobId, controller);
-  await db`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys, current_chunk, total_chunks, message, logs)
-    VALUES (${jobId}, ${project}, ${loc.locale}, ${loc.name}, 'running', ${missing.length}, 0, 0, 0, 0, ${`Preparing ${missing.length.toLocaleString()} keys…`}, '[]'::jsonb)`;
-  await appendJobLog(db, project, jobId, { level: "info", msg: `Started agent for ${loc.name} (${loc.locale}) — ${missing.length.toLocaleString()} ${rewrite ? "texts to rewrite" : "missing keys"}.` });
+  await db`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys, current_chunk, total_chunks, message, logs, rewrites)
+    VALUES (${jobId}, ${project}, ${loc.locale}, ${loc.name}, 'running', ${missing.length}, 0, 0, 0, 0, ${`Preparing ${missing.length.toLocaleString()} texts…`}, '[]'::jsonb, ${rewrite})`;
+  await appendJobLog(db, project, jobId, { level: "info", msg: `Started on ${loc.name}: ${missing.length.toLocaleString()} ${rewrite ? "texts to rewrite" : "missing texts"}.` });
   emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
 
   const at = { project, catalogId, catalog, locale: loc.locale };
@@ -173,17 +175,18 @@ async function translateLocale(
       await appendJobLog(db, project, jobId, { level: "error", msg: NO_AI });
     }
     await db`UPDATE translation_jobs
-      SET completed_keys = ${reused}, total_chunks = ${chunks.length},
-          message = ${chunks.length ? `Running ${chunks.length} chunks…` : "Reused from translation memory"},
+      SET completed_keys = ${reused}, reused_keys = ${reused}, total_chunks = ${chunks.length},
+          message = ${chunks.length ? `Writing in ${chunks.length} parts…` : "Carried over what did not change"},
           updated_at = now()
       WHERE id = ${jobId}`;
 
+    if (reused) await appendJobLog(db, project, jobId, { level: "info", msg: `Carried over ${reused.toLocaleString()} texts that did not change.` });
     if (novel.length && translate) {
       for (let i = 0; i < chunks.length; i++) {
         if (controller.signal.aborted) break;
         const chunkKeys = chunks[i]!;
         const ns = chunkKeys[0]?.includes(".") ? chunkKeys[0].slice(0, chunkKeys[0].indexOf(".")) : "general";
-        const msg = `Chunk ${i + 1}/${chunks.length} (${ns}) · ${(reused + drafted).toLocaleString()}/${missing.length.toLocaleString()} keys`;
+        const msg = `Part ${i + 1} of ${chunks.length} (${ns}), ${(reused + drafted).toLocaleString()} of ${missing.length.toLocaleString()} texts`;
         await db`UPDATE translation_jobs
           SET current_chunk = ${i + 1}, message = ${msg}, updated_at = now()
           WHERE id = ${jobId} AND status = 'running'`;
@@ -211,7 +214,7 @@ async function translateLocale(
           failed += chunkFailed;
           await appendJobLog(db, project, jobId, {
             level: chunkFailed ? "warn" : "info",
-            msg: `Chunk ${i + 1}/${chunks.length} (${ns}): saved ${saved}/${chunkKeys.length}${chunkFailed ? `, ${chunkFailed} rejected` : ""}.`,
+            msg: `Part ${i + 1} of ${chunks.length} (${ns}): wrote ${saved} of ${chunkKeys.length} texts${chunkFailed ? `; ${chunkFailed} left out a value or broke a form and were not used` : ""}.`,
           });
         } catch (chunkErr) {
           if (controller.signal.aborted) break;
@@ -219,7 +222,7 @@ async function translateLocale(
           problem = aiProblem(chunkErr);
           await appendJobLog(db, project, jobId, {
             level: "error",
-            msg: `Chunk ${i + 1}/${chunks.length} (${ns}) failed: ${chunkErr instanceof Error ? chunkErr.message : "error"}`,
+            msg: `Part ${i + 1} of ${chunks.length} (${ns}) failed: ${chunkErr instanceof Error ? chunkErr.message : "error"}`,
           });
         }
         await db`UPDATE translation_jobs
@@ -231,7 +234,7 @@ async function translateLocale(
 
     if (drafted > 0 || reused > 0) {
       await publishLocaleBundle(db, project, channel, catalogId, loc.locale);
-      await appendJobLog(db, project, jobId, { level: "info", msg: `Published bundle to channel '${channel}'.` });
+      await appendJobLog(db, project, jobId, { level: "info", msg: controller.signal.aborted ? "What was written before the stop is live." : "Everything written is live." });
     }
     if (controller.signal.aborted) {
       emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
@@ -240,8 +243,8 @@ async function translateLocale(
     // An agent that translated nothing has not completed anything.
     const status = failed && problem && drafted + reused === 0 ? "error" : "completed";
     const doneMsg = status === "error"
-      ? `Failed: none of ${failed.toLocaleString()} texts could be translated`
-      : `Completed: ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused${failed ? ` (${failed} failed)` : ""}`;
+      ? `Failed: none of ${failed.toLocaleString()} texts could be written`
+      : `Finished: ${drafted.toLocaleString()} written${reused ? `, ${reused.toLocaleString()} carried over` : ""}${failed ? `, ${failed} failed` : ""}`;
     await db`UPDATE translation_jobs
       SET status = ${status}, completed_keys = ${reused + drafted}, failed_keys = ${failed}, reused_keys = ${reused}, problem = ${problem ?? null},
           message = ${doneMsg}, updated_at = now(), finished_at = now()
@@ -445,7 +448,12 @@ export async function runProjectMaintenance(
 /** Agents die with their server. Without this they would look busy forever and block the schedule. */
 export async function endStaleRuns(db: SQL) {
   const ended = await db`UPDATE translation_jobs SET status = 'error', problem = 'interrupted', message = 'Interrupted by a server restart', finished_at = updated_at
-    WHERE status = 'running' AND updated_at < now() - make_interval(mins => ${STALE_MINUTES}) RETURNING project` as { project: string }[];
+    WHERE status = 'running' AND updated_at < now() - make_interval(mins => ${STALE_MINUTES}) RETURNING project, locale` as { project: string; locale: string }[];
+  // What an agent had written before it died was saved but not live yet.
+  for (const { project, locale } of ended) {
+    const catalogId = await latestCatalogId(db, project);
+    if (catalogId) await publishLocaleBundle(db, project, await channelOf(db, project), catalogId, locale);
+  }
   await db`UPDATE project_connections p SET last_maintenance_status = 'error', last_maintenance_summary = 'Interrupted by a server restart'
     WHERE last_maintenance_status = 'running' AND NOT EXISTS (SELECT 1 FROM translation_jobs j WHERE j.project = p.project AND j.status = 'running')
       AND EXISTS (SELECT 1 FROM translation_jobs j WHERE j.project = p.project AND j.problem = 'interrupted')`;
