@@ -102,6 +102,17 @@ header jumps between Texts and Voice.
 Blind comparison of old and new: prefers the new one (sure 5 of 5). The old one does better: voice instructions and progress of each language on the
 app's page, one-tap switching between languages, a fixed header, a page of its own for AI runs.
 
+### Full review 2, reviewer d2 (state after round 3)
+
+Real use 8, Navigation 8, Flow 8, **Trust 7.5**, Looks 8, Coherence 8. Trust: "Sounds right" can't be taken back, a rewrite can't either, added languages
+stay under "You were writing", the message about AI stays after AI has finished. Real use: the voice trial compares a missing text with English and not with
+the old voice, "means more than one thing" does not say what. Looks: red for failures and for "please look", messages cover the search.
+
+**Full review 2:** Real use 8.25, Navigation 8.25, Flow 8, **Trust 7.75**, Looks 8, Coherence 8. Average 8.04, cost 89. Not reached: Trust is below 8.
+
+The reviewers get the titles of the last commits from their tool, although nothing points them there, and d2 mentions one about the fake AI. From now on
+the titles say nothing about reviews or scores.
+
 ## Rounds
 
 | Round | Cause | Change | Cost | Result |
@@ -130,3 +141,9 @@ out differently; taking back a voice says which texts still have the other one; 
 no longer stays as a draft; the message about a run goes away with the run; "last fetched" and "texts changed" are told apart; search ranks by how many
 words match and takes "ue" for "ü"; ← goes back in a round and Esc leaves it; the menu shows how much is missing; Texts and Voice have the same header. A changed voice also
 looks at AI's texts again, so that the reasons for a second look always come from the voice as it is now.
+
+Bugs from review 2 (d2), fixed without a round: approving a text says so and can be taken back, also later; ⌘Z takes back the last thing; ⌥W and ⌥1–4 work
+while typing; the voice trial compares the old voice with the new one also where a text is missing; a word with two meanings names both; samples fit
+("summit" was taken for a sum); line breaks at the end are not saved; "Mark as read" clears the list; taking a voice back stops its rewrite; choosing a
+text is a step that Back takes back; messages appear in the free corner at the bottom left; the filters fit on one line; the phone list says what the
+dots mean; the log of a run reads like the rest.
