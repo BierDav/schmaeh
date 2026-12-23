@@ -91,6 +91,9 @@ listed, all reproduced or explained below.
 | --- | --- | --- | --- | --- |
 | 1 | Trust 6.5: what the UI says about AI runs is not always true. | Each text says whether it is live, waiting or not live; a run says what it rewrote, carried over and missed; a stopped rewrite goes on where it stopped; Stop is in the message that says AI started. | 89 → 89 | kept |
 | 2 | Flow 8: the field shows code (`{{ amount }}`, `#`), and which key does what depends on where the focus is. | The field shows samples like the app does and turns them back into values when saving. The same keys work in lists and rounds, wherever the focus is; "?" shows all of them. | 89 → 89 | kept |
+| 3 | Trust 6.5: changes to a voice are lost on leaving the page, and the preview shows similar texts, some of them by people, which AI never rewrites. | Unsaved voices and half-described languages stay in the browser and are listed under "You were writing". The preview asks AI for 12 varied texts, leaves out those by people, shows the ones that change first and says when none would. | 89 → 89 | kept |
+
+The fake AI made its slips in every batch of more than 6 texts, so also in the preview of a voice that rules them out. Now only above 12.
 
 Bugs from review 1 fixed on the way, without a round of their own: messages covered the main buttons (now at the top), "Not now" had no
 way back and still counted in the menu, an address with an unknown language stayed empty, "days" got a weekday as its sample.

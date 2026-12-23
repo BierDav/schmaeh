@@ -118,7 +118,7 @@ export function imitate(source: string, locale: string, voice: string, glossary:
   const slipped = slips && text.slip;
   let out = slipped || text.de;
   const wanted = voice.toLowerCase();
-  if (/formal "?sie|per sie|höflich/.test(wanted)) for (const [from, to] of formal) out = out.replace(from, to);
+  if (/formal "?sie|say ["“„]?sie|per sie|höflich/.test(wanted)) for (const [from, to] of formal) out = out.replace(from, to);
   if (locale.includes("-x-") || /mundart|dialect|wien/.test(wanted)) {
     const rules = /thick|strong|broad|stark|kräftig|breit/.test(wanted) ? thick : /light|subtle|leicht|dezent|hint/.test(wanted) ? soft : broad;
     // Placeholders and the plural syntax are not words.
@@ -156,7 +156,7 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
         answer[key] = [plain, warmer, shorter, `${plain.replace(/[.!]$/, "")}, gell?`];
       } else {
         // With a handful of texts a model takes its time; slips happen in long batches.
-        answer[key] = imitate(source, input.targetLocale, voice, glossary, control.aiSlips && input.entries.length > 6);
+        answer[key] = imitate(source, input.targetLocale, voice, glossary, control.aiSlips && input.entries.length > 12);
       }
     }
     return json({ choices: [{ message: { content: JSON.stringify(answer) } }] });

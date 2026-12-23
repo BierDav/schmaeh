@@ -404,13 +404,13 @@ button.sk:hover:not(:disabled) { color: var(--ink); }
 .term input { color: var(--ink); }
 .term button { min-height: 2.25rem; padding: 0; }
 .voice-save { display: flex; flex-wrap: wrap; gap: .625rem; }
-.voice-save .hint, .old-voice { flex-basis: 100%; }
-.old-voice { font-size: .9375rem; }
+.voice-save .hint, .old-voice, .not-saved { flex-basis: 100%; }
+.old-voice, .not-saved { font-size: .9375rem; }
 .voice-try { display: grid; gap: 1rem; padding: 1.4rem 1.5rem 1.75rem; border-radius: 12px; background: var(--ground); position: sticky; top: 5.5rem; max-height: calc(100dvh - 7rem); overflow-y: auto; }
 .voice-try > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .voice-try [data-stale] { opacity: .5; }
-.try-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: .75rem; font-size: .9375rem; }
-.try-head h3 { font-size: 1rem; }
+.voice-try .tries + .link { margin-top: .9rem; }
+.try-same { margin-bottom: .75rem; color: var(--slate); font-size: .9375rem; }
 .try-names, .tries li { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
 .try-names { color: var(--slate); font-size: .9375rem; padding-bottom: .4rem; }
 .tries li { padding: .7rem 0; border-top: 1px solid var(--line); font-size: 1.0625rem; line-height: 1.4; }
