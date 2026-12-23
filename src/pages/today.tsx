@@ -8,7 +8,7 @@ import { problemText } from "../problems";
 import { reportOf, type Item, type Place } from "../report";
 import { newLanguageUrl, roundUrl, settingsUrl, textsUrl } from "../router";
 import { sayError } from "../text-actions";
-import { Failed, Icon, Progress, projectName, Said, Sign, tn, Waiting, when } from "../ui";
+import { Dialog, Failed, Icon, Progress, projectName, Said, Sign, tn, Waiting, when } from "../ui";
 import { ConnectPage } from "./connect";
 
 const writes = { ownedWrite: true };
@@ -166,16 +166,33 @@ export function Items(props: { items: Item[]; sign: boolean; aside?: boolean }) 
 }
 
 export function Lately(props: { items: Happening[]; sign?: boolean }) {
+  const [asking, setAsking] = createSignal<Happening | undefined>(undefined, writes);
   const takeBack = async (item: Happening) => {
+    setAsking(undefined);
     try {
-      if (item.what === "run") await callAction("jobs.undo", { project: item.project, job: item.id });
-      else await callAction("texts.undo", { project: item.project, locale: item.locale, key: item.key });
-      pushToast(t("undone", { project: projectName(item.project) }), "success");
+      if (item.what === "run") {
+        await callAction("jobs.undo", { project: item.project, job: item.id });
+        pushToast(t("undone", { project: projectName(item.project) }), "success");
+      } else {
+        const { project, locale, key, value } = item;
+        await callAction("texts.undo", { project, locale, key });
+        pushToast(t("undone", { project: projectName(project) }), "success", { label: t("redo"), run: () => void (async () => {
+          try {
+            const { catalog }: { catalog: string } = await callAction("projects.latest", { project });
+            await callAction("drafts.save", { project, catalog, locale, messages: { [key]: value }, reviewed: true });
+            pushToast(t("nowLive", { project: projectName(project) }), "success");
+            refreshWorkspace();
+          } catch (cause) { sayError(cause); }
+        })() });
+      }
       refreshWorkspace();
     } catch (cause) { sayError(cause); }
   };
+  // Older changes can be taken back at the text itself, which shows what it said before.
+  const recent = (item: Happening) => Date.now() - new Date(item.at).getTime() < 86_400_000;
   const latestOf = (item: Happening) => item.what === "text" && props.items.find(other => other.what === "text" && other.project === item.project && other.locale === item.locale && other.key === item.key) === item;
   return (
+    <>
     <ol class="lately">
       <For each={props.items} fallback={<li class="hint">{t("latelyEmpty")}</li>}>{item => (
         <li>
@@ -186,11 +203,13 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
           </p>
           <p class="hint">
             {t(item.what === "text" ? (item.author ? "latelyBy" : "latelyIn") : "latelyIn", { name: item.what === "text" ? item.author ?? "" : "", place: props.sign ? `${projectName(item.project)}, ${item.language}` : item.language, when: when(item.at) })}
-            <Show when={item.what === "run" ? item.undoable : latestOf(item)}> <button type="button" class="link" onClick={() => void takeBack(item)}>{t("undo")}</button></Show>
+            <Show when={recent(item) && (item.what === "run" ? item.undoable : latestOf(item))}> <button type="button" class="link" onClick={() => { if (item.what === "run") setAsking(item); else void takeBack(item); }}>{t("undo")}</button></Show>
           </p>
         </li>
       )}</For>
     </ol>
+    <Dialog open={Boolean(asking())} title={t("undoRunTitle")} confirm={t("undoRun")} onConfirm={() => void takeBack(asking()!)} onClose={() => setAsking(undefined)}><p>{t("undoRunText")}</p></Dialog>
+    </>
   );
 }
 

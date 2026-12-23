@@ -413,6 +413,7 @@ button.sk:hover:not(:disabled) { color: var(--ink); }
 .try-names { color: var(--slate); font-size: .9375rem; padding-bottom: .4rem; }
 .tries li { padding: .7rem 0; border-top: 1px solid var(--line); font-size: 1.0625rem; line-height: 1.4; }
 .tries li p:first-child { color: var(--slate); }
+.tries .value { background: none; box-shadow: none; }
 .tries mark { background: var(--value); color: inherit; border-radius: 3px; box-shadow: 0 0 0 2px var(--value); }
 
 /* Connect */

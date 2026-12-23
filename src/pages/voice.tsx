@@ -14,7 +14,7 @@ import { LanguageHead } from "./place";
 
 const writes = { ownedWrite: true };
 type Term = { from: string; to: string };
-type Preview = { part: string; samples: Sample[] };
+type Preview = { part: string; own: boolean; samples: Sample[] };
 
 /** Marks the words that differ, because that is what people compare. */
 function Changed(props: { before: string | null; after: string; lang: string; kind: Sample["kind"] }) {
@@ -51,6 +51,9 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
   const voice = () => ({ name: name().trim() || locale(), parentLocale: parent(), instructions: instructions().trim(), glossary: glossary() });
   const voiceChanged = () => instructions().trim() !== props.start.instructions || JSON.stringify(glossary()) !== JSON.stringify(props.start.glossary) || parent() !== props.start.parentLocale;
   const changed = () => voiceChanged() || name().trim() !== props.start.name;
+
+  /** What AI could do with the new voice right away. */
+  const offer = (): "rewrite" | "write" | "" => (!voiceChanged() || language()?.run ? "" : language()?.byAi ? "rewrite" : language()?.missing ? "write" : "");
 
   function editTerm(index: number, change: Partial<Term>) {
     setTerms(all => {
@@ -89,9 +92,9 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
       await loadWorkspace();
       setTimeout(refreshWorkspace, 400);
       void loadTexts(target.project, target.locale);
-      pushToast(how === "only" ? t("voiceSaved") : how === "rewrite" ? tn("rewriteStarted", language()?.byAi ?? 0) : tn("aiStarted", project()?.texts ?? 0), "success");
+      pushToast(how === "only" ? t("voiceSaved") : how === "rewrite" ? tn("rewriteStarted", language()?.byAi ?? 0) : tn("aiStarted", props.locale ? language()?.missing ?? 0 : project()?.texts ?? 0), "success");
       if (!props.locale) go(textsUrl(target.project, target.locale));
-      else if (how === "rewrite") go(projectUrl(target.project));
+      else if (how !== "only") go(projectUrl(target.project));
     } catch (cause) { sayError(cause); } finally { setSaving(false); }
   }
 
@@ -144,12 +147,13 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
               </>
             }
           >
-            <Show when={voiceChanged() && language()?.byAi}>
-              {amount => <button type="button" class="primary" disabled={saving()} onClick={() => void save("rewrite")}>{tn("saveAndRewrite", amount())}</button>}
+            <Show when={offer()}>
+              <button type="button" class="primary" disabled={saving()} onClick={() => void save(offer() as "rewrite")}>{offer() === "rewrite" ? tn("saveAndRewrite", language()!.byAi) : tn("saveAndWrite", language()!.missing)}</button>
             </Show>
-            <button type="submit" class={voiceChanged() && language()?.byAi ? "" : "primary"} disabled={saving() || !changed()}>{voiceChanged() && language()?.byAi ? t("saveForNew") : t("saveVoice")}</button>
+            <button type="submit" class={offer() ? "" : "primary"} disabled={saving() || !changed()}>{offer() === "rewrite" ? t("saveForNew") : offer() ? t("saveOnly") : t("saveVoice")}</button>
             <p class="hint">
-              {!changed() ? t("voiceUnchanged") : voiceChanged() && language()?.byAi ? tn("rewriteHint", language()!.byPeople) : t("saveForNewHint")}
+              {!changed() ? t("voiceUnchanged") : offer() === "rewrite" ? t("rewriteAll") : offer() ? t("writeAll") : t("saveForNewHint")}
+              {voiceChanged() && language()?.byPeople ? ` ${tn("peopleStay", language()!.byPeople)}` : ""}
             </p>
           </Show>
         </div>
@@ -165,7 +169,7 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
           {result => (
             <div data-stale={trying() ? "" : undefined}>
               <div class="try-head"><h3>{result().part ? partName(result().part) : t("otherTexts")}</h3><button type="button" class="link" disabled={trying()} onClick={() => void hear(skip() + 1)}>{t("tryOther")}</button></div>
-              <div class="try-names" aria-hidden="true"><span>{result().samples.some(item => item.now) ? t("now") : t("english")}</span><span>{t("then")}</span></div>
+              <div class="try-names" aria-hidden="true"><span>{!result().samples.some(item => item.now) ? t("english") : result().own ? t("now") : languageOf(props.project, parent())?.name ?? t("now")}</span><span>{t("then")}</span></div>
               <ol class="tries">
                 <For each={result().samples}>{sample => (
                   <li>
