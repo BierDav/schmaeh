@@ -158,3 +158,110 @@ CREATE INDEX IF NOT EXISTS api_tokens_subject ON api_tokens (subject, created_at
 -- When the server last renewed a login (see maintainLogins in server/auth.ts).
 ALTER TABLE sessions
   ADD COLUMN IF NOT EXISTS maintained_at timestamptz NOT NULL DEFAULT now();
+
+-- Who or what wrote a text and when, what looks odd about it (server/texts.ts), and which person has looked
+-- at it. origin is 'ai', 'human' or 'cli' (a person's API token); NULL for texts from before this was recorded.
+ALTER TABLE drafts
+  ADD COLUMN IF NOT EXISTS origin text,
+  ADD COLUMN IF NOT EXISTS author text,
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz,
+  ADD COLUMN IF NOT EXISTS concern text,
+  ADD COLUMN IF NOT EXISTS concern_detail jsonb,
+  ADD COLUMN IF NOT EXISTS checked_at timestamptz,
+  ADD COLUMN IF NOT EXISTS checked_by text,
+  -- Which voice AI wrote it in (voiceMark in server/texts.ts); NULL for people and for texts from before this was recorded.
+  ADD COLUMN IF NOT EXISTS voice text;
+
+CREATE INDEX IF NOT EXISTS drafts_unseen ON drafts (project, catalog, locale) WHERE origin = 'ai' AND checked_at IS NULL;
+
+-- Every change to a text that already existed or that a person wrote. "before" is the whole earlier row, so a
+-- change can be taken back; NULL when there was no text.
+CREATE TABLE IF NOT EXISTS text_changes (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  project text NOT NULL,
+  catalog text NOT NULL,
+  locale text NOT NULL,
+  key text NOT NULL,
+  value text NOT NULL,
+  before jsonb,
+  origin text NOT NULL,
+  author text,
+  job_id text,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  undone_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS text_changes_text ON text_changes (project, locale, key, id DESC);
+CREATE INDEX IF NOT EXISTS text_changes_job ON text_changes (job_id) WHERE job_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS text_changes_recent ON text_changes (project, id DESC);
+
+-- What AI wrote for a text that could not be used, because it lost a value or broke a plural.
+CREATE TABLE IF NOT EXISTS rejected_texts (
+  project text NOT NULL,
+  catalog text NOT NULL,
+  locale text NOT NULL,
+  key text NOT NULL,
+  value text NOT NULL,
+  rejected_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project, catalog, locale, key)
+);
+
+-- A removed language keeps its instructions and glossary, so it can be brought back.
+ALTER TABLE project_locales
+  ADD COLUMN IF NOT EXISTS removed_at timestamptz,
+  -- When the instructions or the glossary last changed. AI's texts from before still have the old voice.
+  ADD COLUMN IF NOT EXISTS voice_changed_at timestamptz;
+
+-- Why an agent or a sync failed, as a code the UI can explain (server/problems.ts).
+ALTER TABLE translation_jobs
+  ADD COLUMN IF NOT EXISTS problem text,
+  ADD COLUMN IF NOT EXISTS reused_keys integer NOT NULL DEFAULT 0,
+  -- Wrote AI's own texts again instead of missing ones.
+  ADD COLUMN IF NOT EXISTS rewrites boolean NOT NULL DEFAULT false;
+ALTER TABLE project_connections
+  ADD COLUMN IF NOT EXISTS problem text,
+  ADD COLUMN IF NOT EXISTS synced_at timestamptz;
+
+-- What a person put off in the report. It comes back when there is more of it than there was.
+CREATE TABLE IF NOT EXISTS set_aside (
+  subject text NOT NULL,
+  item text NOT NULL,
+  amount integer NOT NULL DEFAULT 0,
+  set_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (subject, item)
+);
+
+-- What happened to a language as a whole, so that it is visible and a voice can be taken back.
+CREATE TABLE IF NOT EXISTS language_changes (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  project text NOT NULL,
+  locale text NOT NULL,
+  what text NOT NULL,
+  -- The voice before the change: name, parentLocale, instructions, glossary.
+  before jsonb,
+  author text,
+  changed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS language_changes_recent ON language_changes (project, id DESC);
+
+-- Apps somebody disconnected, with the whole connection, so that one click brings them back.
+CREATE TABLE IF NOT EXISTS disconnected_projects (
+  project text PRIMARY KEY,
+  connection jsonb NOT NULL,
+  author text,
+  disconnected_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- The picture people know an app by. icon_path is the file somebody chose in the repository; empty leaves the choice to Schmäh.
+ALTER TABLE project_connections
+  ADD COLUMN IF NOT EXISTS icon_path text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS icon_checked_at timestamptz;
+
+-- The icon in use. The picture is in S3 under icons/<project>/<blob>.webp; blob is the hash Git gives the file.
+CREATE TABLE IF NOT EXISTS project_icons (
+  project text PRIMARY KEY,
+  path text NOT NULL,
+  blob text NOT NULL,
+  blurhash text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

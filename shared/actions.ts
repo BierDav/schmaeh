@@ -62,6 +62,44 @@ export const actions = {
   },
   "tokens.revoke": { help: "Revoke an API token", method: "DELETE", path: "/api/account/tokens/{id}" },
 
+  "workspace.get": { help: "Show every project and language with what needs attention, and what happened lately", method: "GET", path: "/api/workspace" },
+  "workspace.set-aside": {
+    help: "Put off an item of the report until there is more of it", method: "PUT", path: "/api/workspace/set-aside",
+    params: {
+      item: { type: "string", required: true, help: "The item, e.g. missing:my-app:de-AT" },
+      amount: { type: "number", help: "How much there is of it now; omit to bring the item back" },
+    },
+  },
+  "workspace.events": { help: "Stream live changes of all projects, one JSON object per line, until interrupted", method: "GET", path: "/api/workspace/events", stream: true },
+
+  "texts.list": { help: "List every text in one language with who wrote it, whether a person has looked at it, and what looks odd", method: "GET", path: "/api/projects/{project}/texts/{locale}" },
+  "texts.search": {
+    help: "Find texts in all projects by what somebody saw in an app, with real values in it", method: "GET", path: "/api/texts/search",
+    params: { query: { type: "string", required: true, help: "The sentence as it appeared, in any language" } },
+  },
+  "texts.check": {
+    help: "Mark texts AI wrote as looked at", method: "PUT", path: "/api/projects/{project}/texts/{locale}/check",
+    params: {
+      keys: { type: "list", required: true, help: "Keys of the texts" },
+      checked: { type: "boolean", help: "false takes the mark back (default: true)" },
+    },
+  },
+  "texts.undo": {
+    help: "Take back the last change of a text and publish", method: "POST", path: "/api/projects/{project}/texts/{locale}/undo",
+    params: { key: { type: "string", required: true, help: "Key of the text" } },
+  },
+  "texts.history": {
+    help: "Show earlier versions of a text", method: "GET", path: "/api/projects/{project}/texts/{locale}/history",
+    params: { key: { type: "string", required: true, help: "Key of the text" } },
+  },
+  "texts.suggest": {
+    help: "Ask AI for other wordings of a text; saves nothing", method: "POST", path: "/api/projects/{project}/texts/{locale}/suggest",
+    params: {
+      key: { type: "string", required: true, help: "Key of the text" },
+      wish: { type: "string", help: "What they should be like, e.g. shorter" },
+    },
+  },
+
   "repos.list": {
     help: "List Git repositories you can connect", method: "GET", path: "/api/git/repos",
     params: {
@@ -88,11 +126,22 @@ export const actions = {
     },
   },
   "projects.disconnect": { help: "Remove a repository connection; catalogs and translations stay", method: "DELETE", path: "/api/connections/{project}" },
+  "projects.reconnect": { help: "Bring back a project that was disconnected, with the repository and settings it had", method: "POST", path: "/api/connections/{project}/reconnect" },
   "projects.sync": { help: "Import the current catalog from Git", method: "POST", path: "/api/connections/{project}/sync", params: { gitToken } },
   "projects.overview": { help: "Show connection, latest catalog, language progress, recent agents and unused keys", method: "GET", path: "/api/projects/{project}/overview" },
   "projects.latest": { help: "Show the digest of the latest catalog", method: "GET", path: "/api/projects/{project}/latest" },
   "projects.events": { help: "Stream live changes, one JSON object per line, until interrupted", method: "GET", path: "/api/projects/{project}/events", stream: true },
   "projects.cleanup": { help: "Delete stored translations of keys the latest catalog no longer has", method: "POST", path: "/api/projects/{project}/cleanup" },
+
+  "icons.list": { help: "List the images in a project's repository, the likeliest icons first, with the one in use", method: "GET", path: "/api/projects/{project}/icons" },
+  "icons.set": {
+    help: "Choose a project's icon by its path in the repository", method: "PUT", path: "/api/projects/{project}/icons",
+    params: { path: { type: "string", required: true, help: "Path of the image, e.g. public/icon.svg; empty lets Schmäh choose" } },
+  },
+  "icons.picture": {
+    help: "Write a small WebP copy of an image in a project's repository to standard output", method: "GET", path: "/api/projects/{project}/icons/{blob}",
+    params: { path: { type: "string", help: "Path of the image, unless it is the project's icon" } },
+  },
 
   "languages.list": { help: "List a project's target languages", method: "GET", path: "/api/projects/{project}/locales" },
   "languages.set": {
@@ -105,8 +154,30 @@ export const actions = {
       glossary: { type: "json", help: 'Terms as {"source": "target"}; replaces the glossary' },
     },
   },
-  "languages.remove": { help: "Remove a target language; its translations stay", method: "DELETE", path: "/api/projects/{project}/locales/{locale}" },
+  "languages.describe": {
+    help: "Change a language's name, instructions or glossary, or bring a removed one back, without starting an agent; omitted fields stay as they are",
+    method: "PUT", path: "/api/projects/{project}/locales/{locale}/describe",
+    params: {
+      name: { type: "string", help: "Display name" },
+      parentLocale: { type: "string", help: "Language to fall back to, e.g. de-AT for de-AT-x-wien" },
+      instructions: { type: "string", help: "Dialect and tone instructions for the agent" },
+      glossary: { type: "json", help: 'Terms as {"source": "target"}; replaces the glossary' },
+    },
+  },
+  "languages.remove": { help: "Remove a target language; its translations stay, and `languages set` brings it back", method: "DELETE", path: "/api/projects/{project}/locales/{locale}" },
   "languages.translate": { help: "Start an agent that translates and publishes everything missing", method: "POST", path: "/api/projects/{project}/locales/{locale}/translate" },
+
+  "languages.rewrite": { help: "Start an agent that writes AI's own texts again, after the voice changed; texts by people stay", method: "POST", path: "/api/projects/{project}/locales/{locale}/rewrite" },
+  "languages.preview": {
+    help: "Show real texts as a changed voice would say them; saves nothing. Omitted fields are the saved ones", method: "POST", path: "/api/projects/{project}/locales/{locale}/preview",
+    params: {
+      name: { type: "string", help: "Display name" },
+      parentLocale: { type: "string", help: "Language it is based on" },
+      instructions: { type: "string", help: "Dialect and tone instructions" },
+      glossary: { type: "json", help: 'Terms as {"source": "target"}' },
+      skip: { type: "number", help: "Show another part of the app: 1, 2, …" },
+    },
+  },
 
   "maintenance.schedule": {
     help: "Change scheduled maintenance; omitted fields stay as they are", method: "PUT", path: "/api/projects/{project}/maintenance",
@@ -116,10 +187,12 @@ export const actions = {
       autoTranslateEnabled: { type: "boolean", help: "Also translate what is missing" },
     },
   },
+  "maintenance.fetch": { help: "Fetch the texts now and carry over what did not change; AI writes the rest only if the project's settings say so", method: "POST", path: "/api/projects/{project}/maintenance/fetch" },
   "maintenance.run": { help: "Start a sync and translation of every language now", method: "POST", path: "/api/projects/{project}/maintenance/run" },
 
   "jobs.list": { help: "List translation agents, newest first", method: "GET", path: "/api/projects/{project}/jobs" },
   "jobs.get": { help: "Show one translation agent with its log", method: "GET", path: "/api/projects/{project}/jobs/{job}" },
+  "jobs.undo": { help: "Take back everything a rewriting agent changed and publish", method: "POST", path: "/api/projects/{project}/jobs/{job}/undo" },
   "jobs.cancel": { help: "Stop a running translation agent", method: "POST", path: "/api/projects/{project}/jobs/{job}/cancel" },
 
   "catalogs.import": {
@@ -140,7 +213,7 @@ export const actions = {
 
   "drafts.list": { help: "List a language's stored translations", method: "GET", path: "/api/projects/{project}/catalogs/{catalog}/drafts/{locale}" },
   "drafts.save": {
-    help: "Save 1 to 500 translations and publish everything stored for the language", method: "PUT", path: "/api/projects/{project}/catalogs/{catalog}/drafts/{locale}",
+    help: "Save 1 to 2,000 translations and publish everything stored for the language", method: "PUT", path: "/api/projects/{project}/catalogs/{catalog}/drafts/{locale}",
     params: {
       messages: { type: "json", required: true, help: 'Translations as {"key": "text"}' },
       reviewed: { type: "boolean", help: "Whether they are approved (default: true)" },

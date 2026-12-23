@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { latestCatalogId, loadCatalog, writeTexts } from "../server/texts";
 import { SQL } from "bun";
 import { createClient } from "../packages/client/src/index";
 import { main as cli } from "../cli/schmaeh";
 import { createApi } from "../server/api";
 import { getFederatedAccessToken, latestSession, maintainLogins, oauthConfig } from "../server/auth";
-import { syncSelfCatalog } from "../server/maintenance";
+import { runProjectMaintenance, syncSelfCatalog } from "../server/maintenance";
 import { AccountSettings } from "../server/settings";
 import { createHmac } from "node:crypto";
 import { makeTranslator } from "../server/ai";
@@ -129,7 +130,7 @@ try {
     const code = await cli(args, {
       env: { SCHMAEH_URL: origin, SCHMAEH_TOKEN: created.token },
       fetch: ((url: URL, init: RequestInit) => userApi(new Request(url, init), url.pathname)) as typeof fetch,
-      read: async () => "", out: line => { out += line; }, err: line => { err += line; },
+      read: async () => "", out: line => { out += line; }, raw: () => {}, err: line => { err += line; },
     });
     return { code, err, result: out ? JSON.parse(out) : undefined };
   }
@@ -165,6 +166,119 @@ try {
   assert.ok((await ok("projects", "overview", project)).locales.length);
   await ok("catalogs", "publish", project, "latest", "de-AT", "--channel", "stable");
   assert.ok((await ok("delivery", "release", project, "stable", "latest")).bundles["de-AT"]);
+
+  // Who wrote what, looking, taking back, and finding a text by what somebody saw.
+  type Listed = { key: string; value: string | null; origin: string | null; author: string | null; checkedAt: string | null };
+  const readText = async (key: string) => ((await ok("texts", "list", project, "de-AT")).texts as Listed[]).find(item => item.key === key)!;
+  assert.deepEqual([(await readText("app.new")).origin, (await readText("app.new")).author], ["cli", "Smoke"]);
+  assert.equal((await readText("app.files")).value, null);
+  await ok("drafts", "save", project, "latest", "de-AT", "--messages", '{"app.new":"Ganz neu"}');
+  const [found] = (await ok("texts", "search", "--query", "ganz neu")).texts.filter((item: { project: string }) => item.project === project);
+  assert.deepEqual([found.key, found.locale, found.value], ["app.new", "de-AT", "Ganz neu"]);
+  assert.deepEqual((await ok("texts", "history", project, "de-AT", "--key", "app.new")).changes.map((item: { value: string }) => item.value), ["Ganz neu", "Neu"]);
+  await ok("texts", "undo", project, "de-AT", "--key", "app.new");
+  assert.equal((await readText("app.new")).value, "Neu");
+  const live = async (locale = "de-AT") => {
+    const { catalog: latest } = await ok("projects", "latest", project);
+    const base = `/v1/projects/${project}/channels/beta/catalogs/${latest}`;
+    const { bundles } = await (await request(`${base}/release.json`, "GET", undefined, false)).json();
+    return bundles?.[locale] && (await (await request(`${base}/locales/${locale}/${bundles[locale]}.json`, "GET", undefined, false)).json()).messages;
+  };
+  assert.equal((await live())["app.new"], "Neu");
+  await db`UPDATE drafts SET origin = 'ai', checked_at = NULL WHERE project = ${project} AND key = 'app.new'`;
+  // A changed voice looks at AI's texts again, and changing it back takes the doubt away.
+  const doubt = async () => ((await ok("texts", "list", project, "de-AT")).texts as { key: string; concern: { code: string } | null }[]).find(item => item.key === "app.new")!.concern?.code;
+  const { source: english } = (await ok("texts", "list", project, "de-AT")).texts.find((item: { key: string }) => item.key === "app.new");
+  await ok("languages", "describe", project, "de-AT", "--glossary", JSON.stringify({ [english]: "Frischware" }));
+  assert.equal(await doubt(), "glossary");
+  const inOldVoice = async () => (await ok("workspace", "get")).projects.find((item: { project: string }) => item.project === project).languages[0].oldVoice;
+  const old = await inOldVoice();
+  assert.ok(old > 0);
+  await ok("languages", "describe", project, "de-AT", "--glossary", '{"File":"Datei"}');
+  assert.equal(await doubt(), undefined);
+  assert.equal((await ok("texts", "check", project, "de-AT", "--keys", "app.new")).changed, 1);
+  assert.ok((await readText("app.new")).checkedAt);
+  // Taking a voice back means that nothing is in another one, and the same words from AI stay read.
+  assert.equal(await inOldVoice(), 0);
+  const catalogId = (await latestCatalogId(db, project))!;
+  const written = { project, catalogId, catalog: (await loadCatalog(db, project, catalogId))!, locale: "de-AT" };
+  await writeTexts(db, written, { "app.new": { value: "Neu", reviewed: true } }, { origin: "ai", author: null });
+  assert.ok((await readText("app.new")).checkedAt);
+  // A person's text is only asked about when it fitted the voice before and no longer does.
+  await ok("drafts", "save", project, "latest", "de-AT", "--messages", '{"app.new":"Neu"}');
+  await ok("languages", "describe", project, "de-AT", "--glossary", JSON.stringify({ [english]: "Frischware" }));
+  assert.deepEqual([await doubt(), (await readText("app.new")).origin, (await readText("app.new")).checkedAt], ["glossary", "cli", null]);
+  assert.equal((await ok("texts", "check", project, "de-AT", "--keys", "app.new")).changed, 1);
+  await ok("languages", "describe", project, "de-AT", "--glossary", JSON.stringify({ [english]: "Frischware" }), "--instructions", "Du, kurz");
+  assert.ok((await readText("app.new")).checkedAt);
+  await ok("languages", "describe", project, "de-AT", "--glossary", '{"File":"Datei"}', "--instructions", "Du");
+  assert.ok((await readText("app.new")).checkedAt);
+
+  // The report, putting something off, and a language that is removed and comes back.
+  const state = async () => { const all = await ok("workspace", "get"); return { ...all, own: all.projects.find((item: { project: string }) => item.project === project) }; };
+  await ok("workspace", "set-aside", "--item", `missing:${project}:de-AT`, "--amount", "2");
+  assert.deepEqual((await state()).setAside, { [`missing:${project}:de-AT`]: 2 });
+  await ok("languages", "remove", project, "de-AT");
+  assert.deepEqual([(await state()).own.languages.length, (await state()).own.removed], [0, [{ locale: "de-AT", name: "Deutsch" }]]);
+  assert.deepEqual((await ok("delivery", "languages", project)).locales, []);
+  assert.equal(await live(), undefined);
+  const back = (await ok("languages", "describe", project, "de-AT")).locale;
+  assert.deepEqual([back.name, back.instructions, back.glossary], ["Deutsch", "Du", { File: "Datei" }]);
+  assert.equal((await state()).own.languages[0].missing, 2);
+  assert.equal((await live())["app.new"], "Neu");
+  // A disconnected app comes back as it was.
+  const { own: before } = await state();
+  await ok("projects", "disconnect", project);
+  const without = await state();
+  assert.deepEqual([without.own, without.disconnected.map((item: { project: string }) => item.project)], [undefined, [project]]);
+  await ok("projects", "reconnect", project);
+  const again = await state();
+  assert.deepEqual([again.own.repo, again.own.schedule, again.own.languages[0].missing, again.disconnected], [before.repo, before.schedule, 2, []]);
+  // An app that never had texts leaves no trace, but disconnecting it can still be taken back.
+  await ok("projects", "connect", `${project}-empty`, "--provider", "github", "--host", "https://github.com", "--owner", "o", "--repo", "empty");
+  await ok("projects", "disconnect", `${project}-empty`);
+  assert.deepEqual((await state()).disconnected, []);
+  await ok("projects", "reconnect", `${project}-empty`);
+  await db`DELETE FROM project_connections WHERE project = ${`${project}-empty`}`;
+  // Where the settings leave missing texts to people, fetching brings back what earlier versions had, keeps it live and asks AI for nothing.
+  const current = (await loadCatalog(db, project, catalogId))!, outside = globalThis.fetch, asked = calls;
+  let commit = "f";
+  const files = { ...current, entries: { ...current.entries, "app.fresh": { kind: "text", source: "Fresh" } } as typeof current.entries };
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    if (!String(input).startsWith("https://api.github.com/")) return outside(input, init);
+    return Response.json(String(input).includes("/branches/") ? { commit: { sha: commit.repeat(40) } } : { content: JSON.stringify(files) });
+  }) as typeof fetch;
+  try {
+    await ok("maintenance", "fetch", project);
+    for (let i = 0; i < 50 && ((await state()).own.texts !== before.texts + 1 || (await state()).own.languages[0].missing !== 1); i++) await Bun.sleep(40);
+    assert.deepEqual([(await state()).own.languages[0].missing, (await readText("app.new")).value, (await readText("app.fresh")).value, (await live())["app.new"], calls], [1, "Neu", null, "Neu", asked]);
+    // So does the schedule, which nobody is signed in for: the next version must not start in English.
+    commit = "a";
+    files.entries["app.fresher"] = { kind: "text", source: "Fresher" };
+    assert.equal((await runProjectMaintenance(db, project, { translatorFor: async () => translate })).ok, true);
+    assert.deepEqual([(await state()).own.languages[0].missing, (await readText("app.new")).value, (await live())["app.new"], calls], [2, "Neu", "Neu", asked]);
+    // Texts from before edits had a time: the latest version has the right one. A language nobody set up is carried over as well.
+    const { catalog: latest } = await ok("projects", "latest", project);
+    await ok("drafts", "save", project, "latest", "fr", "--messages", '{"app.new":"Nouveau"}');
+    for (const [i, start] of ["c", "d", "e"].entries()) {
+      await db`UPDATE drafts SET updated_at = NULL WHERE project = ${project}`;
+      await db`UPDATE drafts SET value = 'Veraltet' WHERE project = ${project} AND locale = 'de-AT' AND key = 'app.new' AND catalog <> ${(await latestCatalogId(db, project))!}`;
+      commit = start;
+      files.entries[`app.more${i}`] = { kind: "text", source: `More ${i}` };
+      assert.equal((await runProjectMaintenance(db, project, {})).ok, true);
+      assert.notEqual(await latestCatalogId(db, project), latest);
+      assert.deepEqual([(await live())["app.new"], (await live("fr"))["app.new"]], ["Neu", "Nouveau"]);
+    }
+    // An answer without a single text is a failure that says so.
+    const silent = { forceTranslate: true, translatorFor: async () => async () => ({}) };
+    await runProjectMaintenance(db, project, silent);
+    assert.equal((await state()).own.languages[0].problem.code, "ai_failed");
+    // Also when the same run carried something over.
+    commit = "b";
+    files.entries["app.last"] = { kind: "text", source: "Last" };
+    await runProjectMaintenance(db, project, silent);
+    assert.deepEqual([(await live())["app.new"], (await state()).own.languages[0].problem.code], ["Neu", "ai_failed"]);
+  } finally { globalThis.fetch = outside; }
   await db`UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE subject = ${subject}`;
   assert.match((await run("projects", "list")).err, /401/);
   await db`UPDATE api_tokens SET expires_at = NULL WHERE subject = ${subject}`;
@@ -254,13 +368,13 @@ try {
   const [own] = await db`SELECT catalog FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${build}`;
   assert.equal((await (await expectStatus(await request("/api/projects/schmaeh/latest"), 200)).json()).catalog, own.catalog);
   await db`DELETE FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${build}`;
-  console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, ETag, SDK delivery, API tokens, CLI and lasting logins.");
+  console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, history, report, ETag, SDK delivery, API tokens, CLI and lasting logins.");
 } finally {
   await db.begin(async tx => {
-    for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "translation_jobs", "project_connections"]) {
+    for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "translation_jobs", "text_changes", "rejected_texts", "language_changes", "project_connections"]) {
       await tx`DELETE FROM ${tx(table)} WHERE project = ${project}`;
     }
-    for (const table of ["sessions", "api_tokens", "user_settings"]) await tx`DELETE FROM ${tx(table)} WHERE subject = ${subject}`;
+    for (const table of ["sessions", "api_tokens", "user_settings", "set_aside"]) await tx`DELETE FROM ${tx(table)} WHERE subject = ${subject}`;
   });
   await db.close();
 }

@@ -11,6 +11,8 @@ export type Io = {
   /** Reads a file, or standard input for "-". */
   read(path: string): Promise<string>;
   out(line: string): void;
+  /** Writes a file, such as a picture, to standard output. */
+  raw(bytes: Uint8Array): void;
   err(line: string): void;
 };
 
@@ -220,9 +222,11 @@ export async function main(args: string[], io: Io): Promise<number> {
       input.catalog = (await server.call("projects.latest", { project: input.project })).catalog;
     }
     if (spec?.stream) await printEvents(await server.send(name as ActionName, input), io);
+    else if (!spec) io.out(JSON.stringify(await extraCommands[name as ExtraName](server, input), null, 2));
     else {
-      const result = spec ? await server.call(name as ActionName, input) : await extraCommands[name as ExtraName](server, input);
-      io.out(JSON.stringify(result, null, 2));
+      const response = await server.send(name as ActionName, input);
+      if (response.headers.get("Content-Type")?.startsWith("image/")) io.raw(await response.bytes());
+      else io.out(JSON.stringify(await response.json(), null, 2));
     }
     return 0;
   } catch (err) {
@@ -238,6 +242,7 @@ if (import.meta.main) {
     fetch,
     read: path => (path === "-" ? Bun.stdin : Bun.file(path)).text(),
     out: line => process.stdout.write(`${line}\n`),
+    raw: bytes => process.stdout.write(bytes),
     err: line => process.stderr.write(`${line}\n`),
   }).then(code => { process.exitCode = code; });
 }

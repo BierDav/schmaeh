@@ -9,12 +9,12 @@ export type ProjectEvent = {
 type Listener = (event: ProjectEvent) => void;
 
 const listeners = new Map<string, Set<Listener>>();
+/** Listens to every project. */
+export const EVERY_PROJECT = "*";
 
 export function emitProjectEvent(project: string, event: Omit<ProjectEvent, "project" | "ts">) {
-  const set = listeners.get(project);
-  if (!set?.size) return;
   const payload: ProjectEvent = { ...event, project, ts: Date.now() };
-  for (const fn of set) {
+  for (const fn of [...listeners.get(project) ?? [], ...listeners.get(EVERY_PROJECT) ?? []]) {
     try { fn(payload); } catch {}
   }
 }
