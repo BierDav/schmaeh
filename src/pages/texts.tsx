@@ -5,6 +5,7 @@ import { Desk, reasonFor, type Outcome } from "../desk";
 import { t } from "../i18n";
 import { pushToast } from "../live";
 import { go, roundUrl, route, withQuery, type RoundOf } from "../router";
+import { problemText } from "../problems";
 import { checkText } from "../text-actions";
 import { Failed, Icon, Notice, Progress, Said, Sign, tn, Waiting, when } from "../ui";
 import { LanguageHead } from "./place";
@@ -151,6 +152,18 @@ export function TextsPage(props: { project: string; locale: string }) {
       }>
       <Show when={list()} fallback={<Show when={textsError(props.project, props.locale)} fallback={<div class="columns"><Waiting lines={9} /></div>}><Failed what={textsError(props.project, props.locale)} retry={() => void loadTexts(props.project, props.locale)} /></Show>}>
         <Show when={language()?.run}>{run => <div class="working"><p><strong>{t("aiWriting")}</strong> {t("aiWritingDone", { done: run().done, total: run().total })}</p><Progress done={run().done} total={run().total} label={t("aiWriting")} /><button type="button" class="link" onClick={() => void stopRun(props.project, run().id)}>{t("stop")}</button></div>}</Show>
+        <Show when={!language()?.run && (filter() === "all" || filter() === "missing") && language()?.problem}>{problem => {
+          const why = () => problemText(problem().code);
+          return (
+            <div class="working failed">
+              <p><strong>{tn("aiTrouble", language()!.missing)}</strong> {why().what} {t("happenedAt", { when: when(problem().at) })} {why().todo}</p>
+              <div class="actions">
+                <Show when={why().help === "account"}><a class="button" href="/account#ai">{t("openAiSettings")}</a></Show>
+                <button type="button" onClick={() => void translate([{ project: project()!, language: language()! }])}>{t("tryAgain")}</button>
+              </div>
+            </div>
+          );
+        }}</Show>
         <div class="columns">
           <section class="list" aria-label={t("texts")} ref={el => { scroller = el; }}>
             <div class="list-head">

@@ -149,7 +149,7 @@ button:disabled { cursor: default; opacity: .5; }
 .badge.failed { background: var(--red); color: #fff; }
 .keys { display: inline-flex; gap: .18rem; margin-left: .15rem; }
 /* A single letter only types itself while the field has the cursor. */
-.desk:has(textarea:focus) .keys.single { visibility: hidden; }
+.desk:has(textarea:focus) .keys.single { display: none; }
 .keys.inside, .desk:has(textarea:focus) .keys.outside { display: none; }
 .desk:has(textarea:focus) .keys.inside { display: inline-flex; }
 kbd { font: 500 .8125rem/1 var(--sans); padding: .2rem .35rem; border-radius: 4px; background: color-mix(in srgb, currentColor 13%, transparent); }
@@ -321,6 +321,8 @@ details[open] > summary > .icon { rotate: 180deg; }
 .texts > .place, .voiced > .place { padding: .8rem clamp(1rem, 3vw, 2.5rem); border-bottom: 1px solid var(--line); }
 .texts > .notice, .texts > .waiting { margin-inline: clamp(1rem, 3vw, 2.5rem); }
 .working > .link { justify-self: start; }
+.working.failed { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem 1.5rem; background: var(--red-wash); }
+.working.failed strong { color: var(--red-ink); }
 .working { display: grid; gap: .5rem; padding: .8rem clamp(1rem, 3vw, 2.5rem); background: var(--enamel-wash); }
 .columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(20rem, 27rem) minmax(0, 1fr); }
 .columns > .waiting { padding: 2rem clamp(1rem, 3vw, 2.5rem); }
@@ -658,8 +660,9 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .desk .keys { display: none !important; }
   .desk-actions { position: sticky; bottom: 0; z-index: 5; margin: 0 -1rem; padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); }
   .desk-actions > .primary { flex: 1; }
-  .round-head { grid-template-columns: auto 1fr; gap: .25rem .5rem; }
-  .round-head > p:not(.round-count) { grid-row: 2; grid-column: 1 / -1; padding: 0 .5rem .2rem; font-size: .9375rem; }
+  .round-head { grid-template-columns: auto 1fr; gap: .25rem .5rem; padding-inline: 1rem; }
+  .round-head > a { padding-left: 0; }
+  .round-head > p:not(.round-count) { grid-row: 2; grid-column: 1 / -1; padding: 0 0 .2rem; font-size: .9375rem; }
   .round .desk { padding: 0; }
   /* One text after the other: the buttons stay where the thumb is. */
   .round .desk-actions { position: fixed; inset: auto 0 0; margin: 0; }
@@ -672,10 +675,9 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .repo, .repo:hover:not(:disabled) { grid-template-columns: 1fr auto; gap: .1rem .75rem; }
   .repo > span:nth-child(2) { grid-row: 2; grid-column: 1 / -1; color: var(--slate); font-size: .9375rem; }
   .sounds { margin-inline: -1rem; border-radius: 0; padding-inline: 1rem; }
-  .toasts { inset: 4.1rem .75rem auto; width: auto; }
-  .shell[data-menu] ~ .toasts { inset: auto .75rem .75rem; }
-  /* Above the buttons, so that it covers neither the text nor its sketch. */
-  .shell[data-focus] ~ .toasts { inset: auto .75rem calc(5.25rem + env(safe-area-inset-bottom)); }
+  /* At the bottom, so that it never covers where somebody is; above the buttons where there are some. */
+  .toasts { inset: auto .75rem calc(.75rem + env(safe-area-inset-bottom)); width: auto; }
+  .shell[data-focus] ~ .toasts, .shell:has(.texts[data-open] .desk) ~ .toasts { inset: auto .75rem calc(5.25rem + env(safe-area-inset-bottom)); }
   .toast { flex-wrap: nowrap; padding-block: .35rem; }
   .toast > span { flex: 1; }
   .toast .toast-close { position: static; margin-right: -2rem; }

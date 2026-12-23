@@ -150,12 +150,14 @@ export function readable(kind: Text["kind"], value: string, count = 3): Piece[] 
   if (kind === "icu") {
     try { return icuPieces(parseIcu(value, { requiresOtherClause: false }), count); } catch { return [{ text: value }]; }
   }
-  return fieldPieces(value, value);
+  // Nobody types here, so a sample may well stand next to the same word.
+  return pieces(value, samplesFor([...value.matchAll(valueIn)].map(match => match[1]!)));
 }
 
 /** A template as it is shown and typed: samples where the app fills values in. What the source does not know stays as it is. */
-export function fieldPieces(source: string, value: string): Piece[] {
-  const samples = templateSamples(source);
+export const fieldPieces = (source: string, value: string): Piece[] => pieces(value, templateSamples(source));
+
+function pieces(value: string, samples: Map<string, string>): Piece[] {
   return value.split(/(\{\{\s*\w+\s*\}\})/).filter(Boolean).map(part => {
     const name = /^\{\{\s*(\w+)\s*\}\}$/.exec(part)?.[1], sample = name && samples.get(name);
     return sample ? { text: sample, name } : { text: part };

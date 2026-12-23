@@ -16,7 +16,7 @@ import { RoundPage } from "./pages/round";
 import { SettingsPage } from "./pages/settings";
 import { SourcePage } from "./pages/source";
 import { TextsPage } from "./pages/texts";
-import { TodayPage } from "./pages/today";
+import { answerFetches, TodayPage } from "./pages/today";
 import { NewLanguagePage, VoicePage } from "./pages/voice";
 import { reportOf, toLook, waiting } from "./report";
 import { go, lastPlace, projectUrl, route, startRouter } from "./router";
@@ -207,6 +207,7 @@ export function App() {
   createEffect(() => { const toast = toasts()[0]; return toast?.undo?.during ? { id: toast.id, runs: toast.undo.during() } : undefined; }, now => {
     if (now?.runs) ran = now.id; else if (now && now.id === ran) dismissToast(now.id);
   });
+  answerFetches();
   // Names of languages are shown in the language of the interface.
   createEffect(locale, () => { if (workspace()) refreshWorkspace(); });
   createEffect(pageTitle, title => { document.title = title; });
