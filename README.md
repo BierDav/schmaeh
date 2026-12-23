@@ -9,11 +9,11 @@ Schmäh uses Solid.js 2.0, Bun, and PostgreSQL. It is licensed under the [Apache
 - **Today** reports on all your apps at once: what AI could not write and why, which texts are worth a look, what is missing, and what AI wrote that nobody has read. "Not now" puts an item off until there is more of it.
 - **Search** finds a text by what somebody saw in an app, with real values in it, in every app and language (⌘K or `/`). It also jumps to apps and languages.
 - **A text** shows roughly where it appears, who wrote it and when, whether it is live, and what it said before. Type values as you see them ("12,50 €"); Schmäh puts the placeholder there.
-- **One by one** goes through the texts that are worth a look, unread or missing. It can be done with the keyboard alone: `↵` sounds right, `E` change it, `W` other wordings, `S` skip, `⌘↵` save and go on. The same keys work in the list, and `?` shows all of them.
-- **Voice** holds the tone instructions and the glossary of a language. Try a change on real texts before you save it; then AI can rewrite its own texts. Texts written by people stay.
-- **An app's page** has its languages, the texts the app itself has, what happened lately, and settings: how often to look for new texts, and whether AI writes what is missing.
+- **One by one** goes through the texts that are worth a look, unread or missing. It can be done with the keyboard alone: `↵` sounds right, `E` change it, `W` other wordings, `S` skip, `⌘↵` save and go on; while typing, `⌥↓` skips and `⌥W` asks for other wordings. The same keys work in the list, and `?` shows all of them.
+- **Voice** holds the tone instructions and the glossary of a language. The page opens with sentences of the app. Try a change on real texts before you save it; then AI can rewrite its own texts. Texts written by people stay.
+- **An app's page** lists its languages with their voice, progress and next step. It also has the texts the app itself has, what happened lately, and settings: how often to look for new texts, and whether AI writes what is missing.
 
-Saving a text puts it live at once, and so does an AI run when it finishes. A saved text, a changed voice, an AI rewrite and a removed language can be taken back. Schmäh marks AI's texts as worth a look when they break the glossary, use "Sie" where the voice says "du", are much too long for a button, are still English, may have picked the wrong meaning of a word such as "Open", or replace a sentence a person wrote.
+Saving a text puts it live at once, and so does an AI run when it finishes. A saved text, a changed voice, an AI run, a removed language and a disconnected app can be taken back, and every earlier wording of a text can be used again. Schmäh marks AI's texts as worth a look when they break the glossary, use "Sie" where the voice says "du", are much too long for a button, are still English, may have picked the wrong meaning of a word such as "Open", or replace a sentence a person wrote.
 
 To try it with sample data, fake AI and a fake Git host (needs Nix): `bun tests/ux/demo.ts start`.
 
