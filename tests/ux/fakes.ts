@@ -20,6 +20,8 @@ export type Control = {
   aiSlips: boolean;
   /** How many texts the AI leaves out of each answer. */
   aiLosses: number;
+  /** How many of the next answers cannot be read. Counts down. */
+  aiGarbled: number;
   gitDown: boolean;
   /** The Git login has expired. */
   gitLoginExpired: boolean;
@@ -153,7 +155,7 @@ export function imitate(source: string, locale: string, voice: string, glossary:
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 export function startFakes(port = 0, initial: Partial<Control> = {}) {
-  const control: Control = { aiDelay: 0, aiStatus: 0, aiSlips: true, aiLosses: 0, gitDown: false, gitLoginExpired: false, revision: 2, ...initial };
+  const control: Control = { aiDelay: 0, aiStatus: 0, aiSlips: true, aiLosses: 0, aiGarbled: 0, gitDown: false, gitLoginExpired: false, revision: 2, ...initial };
   const codes = new Map<string, string>();
   const objects = new Map<string, ArrayBuffer>();
   /** Who the sign-in page signs in next. */
@@ -180,7 +182,9 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
         answer[key] = imitate(source, input.targetLocale, voice, glossary, slips);
       }
     }
-    return json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+    const content = JSON.stringify(answer);
+    if (control.aiGarbled > 0) { control.aiGarbled--; return json({ choices: [{ finish_reason: "length", message: { content: content.slice(0, -5) } }] }); }
+    return json({ choices: [{ message: { content } }] });
   }
 
   function git(path: string, search: URLSearchParams, wrap: (repo: Repo) => unknown): Response {
