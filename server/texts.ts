@@ -367,21 +367,23 @@ export async function previewVoice(db: SQL, translate: Translator, project: stri
   const read = async (locale: string) => new Map((locale ? await db`SELECT key, value, origin FROM drafts
     WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string; value: string; origin: string | null }[] : []).map(row => [row.key, row]));
   const [own, parent] = await Promise.all([read(voice.locale), read(voice.parentLocale)]);
-  const values = own.size ? own : parent;
   const all = Object.entries(catalog.entries).filter(([, entry]) => entry.kind !== "local").map(([key]) => key).sort();
   // AI never writes over people, so a preview of their texts would promise something that does not happen.
   const byAi = all.filter(key => !["human", "cli"].includes(own.get(key)?.origin ?? ""));
   const keys = sampleKeys(catalog, byAi.length ? byAi : all, voice.glossary, skip, PREVIEW.asked);
-  const output = await translate(catalog.sourceLocale, voice.locale, keys.map(key => translationInput(key, catalog.entries[key]!)), contextOf(voice));
-  const { good } = sortAnswers(catalog, keys, output, voice);
+  const write = async (as: Voice, which: string[]): Promise<Record<string, { value: string }>> => (which.length
+    ? sortAnswers(catalog, which, await translate(catalog.sourceLocale, as.locale, which.map(key => translationInput(key, catalog.entries[key]!)), contextOf(as)), as).good : {});
+  // Where a text is missing, only the saved voice's own attempt shows what the change does.
+  const [saved] = await db`SELECT 1 FROM project_locales WHERE project = ${project} AND locale = ${voice.locale}`;
+  const [good, earlier] = await Promise.all([write(voice, keys), saved ? loadVoice(db, project, voice.locale).then(old => write(old, keys.filter(key => !own.has(key)))) : ({} as Record<string, { value: string }>)]);
   const samples = keys.map((key): Sample => {
     const entry = catalog.entries[key]!;
-    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: values.get(key)?.value ?? null, then: good[key]?.value ?? null };
+    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: good[key]?.value ?? null };
   });
   const changes = (sample: Sample) => sample.then !== null && sample.then !== sample.now;
   return {
     // Whether "now" is this language or the one it is based on.
-    own: own.size > 0,
+    own: Boolean(saved) || own.size > 0,
     same: samples.filter(sample => sample.then !== null && !changes(sample)).length,
     // Where something changes, the rest is only counted; where nothing does, seeing it is the proof.
     samples: (samples.some(changes) ? samples.filter(changes) : samples).slice(0, PREVIEW.shown),
