@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launchBrowser } from "./browser";
 import { startFakes } from "./fakes";
-import { seed } from "./seed";
+import { seed, seedInterface } from "./seed";
 import { admin, build, cookieFor, migrate, startApp, startPostgres } from "./stack";
 
 const help = `Use the app like a person. Commands:
@@ -18,6 +18,7 @@ const help = `Use the app like a person. Commands:
   click-text TEXT [N]       click the element with this text
   click-at X Y              click at a point of the screenshot
   fill NAME TEXT            fill the field with this label or placeholder
+  select NAME OPTION        choose in the drop-down field with this label
   type TEXT                 type into the focused field
   press KEY [N]             Tab, Enter, Escape, ArrowDown, Meta+Enter, Alt+z, j … N times
   open PATH | back | forward | reload | url
@@ -40,6 +41,7 @@ async function serve(out: string, sessions: string[]) {
     migrate(root, pg.url(database));
     const app = await startApp({ root, databaseUrl: pg.url(database), fakes: fakes.url });
     await seed(app, fakes);
+    await seedInterface(app, root);
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-GB", colorScheme: "light", permissions: ["clipboard-read", "clipboard-write"] });
     context.setDefaultTimeout(4000);
     const [cookie, value] = cookieFor("resi").split("=");
@@ -64,6 +66,7 @@ async function serve(out: string, sessions: string[]) {
         case "click": await page.getByRole(a, { name: b }).nth(nth(c)).click(); break;
         case "click-text": await page.getByText(a).nth(nth(b)).click(); break;
         case "click-at": await page.mouse.click(Number(a), Number(b)); break;
+        case "select": await page.getByLabel(a).first().selectOption({ label: b }); break;
         case "fill": {
           const labelled = page.getByLabel(a), placed = page.getByPlaceholder(a);
           await (await labelled.count() ? labelled : placed).first().fill(b);
