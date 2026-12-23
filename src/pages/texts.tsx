@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { pushToast } from "../live";
 import { go, roundUrl, route, withQuery, type RoundOf } from "../router";
 import { checkText } from "../text-actions";
-import { Failed, Icon, Notice, Progress, Said, tn, Waiting, when } from "../ui";
+import { Failed, Icon, Notice, Progress, Said, Sign, tn, Waiting, when } from "../ui";
 import { LanguageHead } from "./place";
 import { fetchTexts, translate } from "./today";
 
@@ -170,7 +170,7 @@ export function TextsPage(props: { project: string; locale: string }) {
             <span class="sentinel" ref={el => { sentinel = el; }} />
           </section>
           <section class="detail" aria-label={t("chosenText")}>
-            <Show when={asked()}><a class="back" href={withQuery({ text: undefined })}><Icon name="back" />{t("backToList")}</a></Show>
+            <Show when={asked()}><p class="back"><a href={withQuery({ text: undefined })}><Icon name="back" />{t("backToList")}</a><span><Sign project={props.project} link /> {language()?.name ?? props.locale}</span></p></Show>
             <Show when={selected()?.key} keyed fallback={<Show when={asked()} fallback={<p class="hint">{t("chooseText")}</p>}><Notice title={t("textGone")}>{t("textGoneText")}</Notice></Show>}>
               {_key => <Show when={selected()}>{text => <Desk project={props.project} list={list()!} text={text()} onDone={done} onOpen={key => { open(key); reveal(key); }} />}</Show>}
             </Show>

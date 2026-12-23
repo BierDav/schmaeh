@@ -112,7 +112,7 @@ export function ProjectPage(props: { project: string }) {
                   <Show when={item().texts !== null}>
                     <button type="button" disabled={fetching() || item().fetching} onClick={() => { setFetching(true); void fetchTexts(item()).finally(() => setFetching(false)); }}>{fetching() || item().fetching ? t("fetching") : item().languages.length ? t("fetchNewAndTranslate") : t("fetchNew")}</button>
                   </Show>
-                  <a class="button plain" href={settingsUrl(props.project)}><Icon name="settings" />{t("settings")}</a>
+                  <a class="button" href={settingsUrl(props.project)}><Icon name="settings" />{t("settings")}</a>
                 </div>
               </header>
               <Show when={report()!.running.length}><ul class="items"><For each={report()!.running} keyed={place => place.language.run!.id}>{place => <Running place={place()} />}</For></ul></Show>

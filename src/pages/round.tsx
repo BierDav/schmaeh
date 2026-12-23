@@ -64,7 +64,7 @@ export function RoundPage(props: { project: string; locale: string }) {
                 <Show when={of() === "look" && language()?.unseen}>{amount => <a class="button" href={textsUrl(props.project, props.locale, { show: "unread" })}>{tn("readRest", amount())}</a>}</Show>
               </>
             }>
-              {t("roundTally", { kept: tally("kept"), changed: tally("changed"), skipped: tally("skipped") })} {tally("changed") ? t("roundLive") : ""}
+              {([["roundKept", tally("kept")], ["roundChanged", tally("changed")], ["roundSkipped", tally("skipped")]] as const).filter(([, amount]) => amount).map(([key, amount]) => tn(key, amount)).join(" ")}
             </Notice>
           }>
             <Show when={text()?.key} keyed>

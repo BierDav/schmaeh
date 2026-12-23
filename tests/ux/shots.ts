@@ -30,15 +30,15 @@ await seed(app, fakes);
 const browser = await launchBrowser();
 await Promise.all(values.modes.split(",").map(async mode => {
   const [size, theme] = mode.split("-");
-  const context = await browser.newContext({
-    viewport: size === "phone" ? { width: 390, height: 844 } : { width: 1280, height: 800 },
-    deviceScaleFactor: size === "phone" ? 2 : 1.5, colorScheme: theme, locale: "en-GB",
-  });
-  context.setDefaultTimeout(6000);
-  const [name, value] = cookieFor("resi").split("=");
-  await context.addCookies([{ name, value, url: app.url }]);
   await Promise.all(Object.entries(screens).map(async ([screen, go]) => {
     if (values.only && !values.only.split(",").includes(screen)) return;
+    const context = await browser.newContext({
+      viewport: size === "phone" ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+      deviceScaleFactor: size === "phone" ? 2 : 1.5, colorScheme: theme, locale: "en-GB",
+    });
+    context.setDefaultTimeout(2500);
+    const [name, value] = cookieFor("resi").split("=");
+    await context.addCookies([{ name, value, url: app.url }]);
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));
@@ -52,9 +52,8 @@ await Promise.all(values.modes.split(",").map(async mode => {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (wide > 0) errors.push(`scrolls sideways by ${wide}px`);
     if (errors.length) console.log(`${screen} ${mode}: ${[...new Set(errors)].join(" | ")}`);
-    await page.close();
+    await context.close();
   }));
-  await context.close();
 }));
 await browser.close();
 await app.stop();
