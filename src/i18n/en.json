@@ -424,7 +424,6 @@
   "partWeather": "Weather",
   "whyInformal": "Says “{{ word }}”, but this voice says Sie.",
   "settled": "Your wording settles this.",
-  "scheduleYours": "A new version of the app gets its translations when you press “Fetch new texts” on its page.",
   "dialectStyrian": "Styrian",
   "dialectTyrolean": "Tyrolean",
   "dialectCarinthian": "Carinthian",

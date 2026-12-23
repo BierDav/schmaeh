@@ -62,7 +62,7 @@ interface language and shows the user's profile and linked Git accounts.
 
 An AI run first carries over the translations of texts that did not change since the last revision, then sends only what is missing to the model, in bounded batches. It rejects answers that change placeholders; those texts stay missing and show up under "worth a look". The rest goes live when the run finishes, and Schmäh remembers that AI wrote it and whether a person has read it. A run that could not translate anything counts as failed and says why.
 
-Whether AI writes on its own is a setting of each app. "Fetch new texts" follows it: AI writes what is missing, or leaves it to people, and what did not change is carried over either way. A *scheduled* fetch of an app that leaves missing texts to people only updates the English; its translations are carried over once somebody fetches by hand or lets AI write.
+Whether AI writes on its own is a setting of each app. Every fetch follows it, on a schedule or by hand: AI writes what is missing, or leaves it to people. What did not change is carried over and goes live either way.
 
 ## Command line and agents
 
