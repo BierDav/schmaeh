@@ -945,8 +945,10 @@ export function createApi(
         if (request.method !== "GET" && request.method !== "HEAD") return fail("Method not allowed", 405);
         if (!db) return fail("PostgreSQL unavailable", 503);
         if (resource === "release.json") {
-          const rows = await db`SELECT locale, digest FROM releases
-            WHERE project = ${project} AND channel = ${channel} AND catalog = ${catalog}`;
+          // Apps offer the languages listed here, so a removed one must not be among them.
+          const rows = await db`SELECT locale, digest FROM releases r
+            WHERE project = ${project} AND channel = ${channel} AND catalog = ${catalog}
+              AND NOT EXISTS (SELECT FROM project_locales l WHERE l.project = r.project AND l.locale = r.locale AND l.removed_at IS NOT NULL)`;
           if (!rows.length) return notFound();
           const release: Release = { v: 1, catalog, bundles: Object.fromEntries(rows.map((row: { locale: string; digest: string }) => [row.locale, row.digest])) };
           return publicJson(request, canonical(release), "public, max-age=60, must-revalidate");
@@ -1009,7 +1011,7 @@ export function createApi(
         }
         const reviewed = typeof value.reviewed === "boolean" ? value.reviewed : true;
         const entries = Object.entries(value.messages);
-        if (!entries.length || entries.length > 500) return fail("Provide 1 to 500 messages");
+        if (!entries.length || entries.length > 2000) return fail("Provide 1 to 2000 messages");
         const texts: Record<string, { value: string; reviewed: boolean }> = Object.create(null);
         for (const [key, message] of entries) {
           const source = Object.hasOwn(catalog.entries, key) ? catalog.entries[key] : undefined;

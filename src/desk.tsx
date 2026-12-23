@@ -107,7 +107,7 @@ export function Desk(props: {
   const edit = (next: string) => keepUnsent(props.project, locale(), id(), next === saved() ? undefined : next);
 
   async function save(advance: boolean) {
-    if (busy() || !value() || trouble()) return;
+    if (busy() || !dirty() || !value() || trouble()) return;
     setBusy(true);
     const ok = await saveText(props.project, props.list, props.text, value());
     setBusy(false);

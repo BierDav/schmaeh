@@ -111,6 +111,7 @@ test("groups texts into parts of the app and guesses their role", () => {
 
 test("gives languages and dialects a tag", () => {
   expect(localeFor("French", "")).toBe("fr");
+  expect(["Russian", "Vietnamese", "Russisch", "русский", "Brazilian Portuguese", "Swiss German", "pt-br", "ru"].map(name => localeFor(name, "de-AT"))).toEqual(["ru", "vi", "ru", "ru", "pt-BR", "gsw", "pt-BR", "ru"]);
   expect(localeFor("Styrian", "de-AT")).toBe("de-AT-x-styrian");
   expect(localeFor("Grüß Gott Deutsch", "de-AT-x-wien")).toBe("de-AT-x-gruss-gott-deutsch");
   expect(localeFor("  ", "de-AT")).toBe("");
@@ -139,6 +140,12 @@ test("reports each cause once, the worst first, and brings back what has grown",
   const aside = (amount: number) => reportOf({ ...workspace, setAside: { "missing:a:fr": amount } }).setAside.length;
   expect([aside(5), aside(4)]).toEqual([1, 0]);
   expect(reportOf(workspace, "b").needsYou.map(item => item.kind)).toEqual(["ai", "look"]);
+
+  // However many languages one failure hit, it can be put off, stays off while some get done, and comes back when more fails.
+  const broken = (jobs: number[]): Workspace => ({ ...workspace, projects: [project("d", jobs.map(job => language(`l${job}`, { missing: 1, problem: { ...down, at: `2026-01-${10 + job}`, jobId: `${job}`.padStart(36, "0") } })))] });
+  const [cause] = reportOf(broken([1, 2, 3, 4, 5, 6, 7, 8, 9])).needsYou, putOff = { [cause!.id]: cause!.amount };
+  expect(cause!.id.length).toBeLessThan(300);
+  expect([[2, 9], [2, 9, 10]].map(jobs => reportOf({ ...broken(jobs), setAside: putOff }).needsYou.length)).toEqual([0, 1]);
 
   // Many languages of one app are one thing to hear about, also while they get done after it was put off.
   const wide = (locales: string[], setAside = {}): Workspace => ({ ...workspace, setAside, projects: [project("c", locales.map(locale => language(locale, { missing: 2 })))] });
