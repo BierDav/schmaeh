@@ -37,10 +37,10 @@ export function suggestions(taken: string[]): Suggestion[] {
 /** Names of all languages, in English, German and the language itself, with their tags. Two letters are enough for almost all of them. */
 let tags: Map<string, string> | undefined;
 function tagOf(wanted: string): string | undefined {
+  const [english, german] = ["en", "de"].map(ui => new Intl.DisplayNames([ui], { type: "language", fallback: "none" }));
   if (!tags) {
     tags = new Map();
     const letters = [..."abcdefghijklmnopqrstuvwxyz"];
-    const [english, german] = ["en", "de"].map(ui => new Intl.DisplayNames([ui], { type: "language", fallback: "none" }));
     for (const tag of ["en-US", "pt-BR", "pt-PT", "es-419", "es-MX", "fr-CA", "fr-CH", "zh-Hans", "zh-Hant", "fil", "gsw", "yue", "nds", "hsb", ...letters.flatMap(a => letters.map(b => a + b))]) {
       const name = Intl.getCanonicalLocales(tag)[0] === tag && english!.of(tag);
       if (name) for (const known of [name, german!.of(tag), inLanguage(tag, tag)]) if (known && !tags.has(known.toLowerCase())) tags.set(known.toLowerCase(), tag);
@@ -48,7 +48,7 @@ function tagOf(wanted: string): string | undefined {
   }
   if (tags.has(wanted)) return tags.get(wanted);
   // Somebody who knows the tag can type it.
-  if (/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/.test(wanted)) try { const [tag] = Intl.getCanonicalLocales(wanted); if ([...tags.values()].includes(tag!.split("-")[0]!)) return tag; } catch {}
+  if (/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/.test(wanted)) try { const [tag] = Intl.getCanonicalLocales(wanted); if (english!.of(tag!.split("-")[0]!)) return tag; } catch {}
 }
 
 /** "French" is fr; "Styrian" is nobody's official language, so it becomes a dialect of what it is based on. */
