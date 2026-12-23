@@ -9,6 +9,7 @@ const screens: Screens = {
   voice: async (page, goto) => { await goto("/p/hofladen/de-AT-x-wien/voice"); await page.getByRole("button", { name: "Show me" }).click(); await page.waitForTimeout(600); },
   newlanguage: async (_, goto) => goto("/p/hofladen/new-language"),
   project: async (_, goto) => goto("/p/hofladen"),
+  runs: async (page, goto) => { await goto("/p/werkstatt"); await page.getByText("Every AI run").click(); await page.waitForTimeout(250); },
   settings: async (_, goto) => goto("/p/hofladen/settings"),
   connect: async (page, goto) => { await goto("/connect"); await page.locator("button.repo").first().click(); },
   account: async (_, goto) => goto("/account"),
