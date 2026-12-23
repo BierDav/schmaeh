@@ -30,7 +30,7 @@ export function Scrollbar() {
   };
   const place = () => {
     frame = 0;
-    const at = area?.isConnected && !area.closest("[inert]") ? track() : undefined;
+    const at = area?.isConnected ? track() : undefined;
     const shown = Boolean(at && at.hidden > 0 && at.travel > 0);
     bar.toggleAttribute("data-shown", shown);
     if (!at || !shown) return;

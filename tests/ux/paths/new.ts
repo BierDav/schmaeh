@@ -4,12 +4,12 @@ import { byHand, corrections, place, styrian, wrong, type Paths, type World } fr
 
 const editor = (page: any) => page.locator(".desk textarea").first();
 const english = async (page: any) => (await page.locator(".desk .sources dd").first().innerText()).trim();
-const language = (page: any, project: string, name: string) => page.locator(`.rail-level:not([inert]) a[href^="/p/${project}/"]`, { hasText: name });
+const language = (page: any, project: string, name: string) => page.locator(`.rail-level:not([hidden]) a[href^="/p/${project}/"]`, { hasText: name });
 /** The menu shows all apps or one app with its languages, so another app is one level up and down again. */
 async function open(user: User, project: string, name: string) {
-  const { page } = user, app = page.locator(`.rail-level:not([inert]) a[href="/p/${project}"]`);
+  const { page } = user, app = page.locator(`.rail-level:not([hidden]) a[href="/p/${project}"]`);
   if (!await language(page, project, name).count()) {
-    if (!await app.count()) await user.click(page.locator(".rail-level:not([inert]) .rail-head"), "out of the app");
+    if (!await app.count()) await user.click(page.locator(".rail-level:not([hidden]) .rail-head"), "out of the app");
     await user.click(app, project);
   }
   await user.click(language(page, project, name), name);
@@ -95,8 +95,8 @@ const paths: Paths = {
     },
     async 6({ user }) {
       const { page } = user;
-      await user.click(page.locator(".rail-level:not([inert]) a", { hasText: "Hofladen" }), "Hofladen");
-      await user.click(page.locator(".rail-level:not([inert])").getByRole("link", { name: "Add a language" }), "Add a language");
+      await user.click(page.locator(".rail-level:not([hidden]) a", { hasText: "Hofladen" }), "Hofladen");
+      await user.click(page.locator(".rail-level:not([hidden])").getByRole("link", { name: "Add a language" }), "Add a language");
       const form = page.locator(".voice-form");
       await user.fill(form.getByLabel("Language or dialect"), styrian.name, "name");
       await user.fill(form.getByLabel("How it sounds"), styrian.instructions, "instructions");

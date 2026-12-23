@@ -270,13 +270,15 @@ The first person to use the app was its owner, with twenty apps and up to forty 
 
 - **The scheduled fetch** now carries over what did not change also where AI is turned off, as decided by the owner. A new version of an app no longer starts in English there.
 - **The menu** listed every app with its languages below it, and only the sign of an app could be clicked, not its row. With twenty apps it ran off the screen. It now shows the level the page is on: all
-  apps, or one app. It took three attempts:
+  apps, or one app. It took four attempts:
   1. "Today" and "All apps" stayed on top and an app slid in from the side below them. The way back, the name of the app and its pages were three kinds of rows right below each other, and the way back looked
      like a page. The app somebody pressed left to the left while its name came in from the right.
   2. Other apps with such a menu do two things better. [Dub](https://github.com/dubinc/dub/blob/main/apps/web/ui/layout/sidebar/sidebar-nav.tsx) makes the title of an area and the way out of it one
      element, with only pages below it. [Material](https://github.com/material-components/material-components-android/blob/master/docs/theming/Motion.md) lets the pressed item become the view it opens.
-  3. So both levels are built alike now, pages first and then one section with its list, and only an app has a heading, which is also the way out. Its name goes from its row to the heading and back.
-     Inside an app, "Today" is behind the logo.
+  3. So both levels were built alike, pages first and then one section with its list, and only an app has a heading, which is also the way out. Its sign travelled from its row to the heading and back.
+  4. The owner found that a menu built like this explains itself without an animation. The menu now changes at once, and the heading is plain text, so the sign is only on the page.
+
+  Inside an app, "Today" is behind the logo.
 - **All apps** is a page of its own, with what each app speaks and how it is doing. At first, "All apps" only changed the menu and left the page as it was, which was confusing: the menu says where the page is, so both have to move.
 - **Back** is in the bar on top and names where it leads. Before, the way back was the app's sign, which does not look like one. In between it was a button in front of the title, which people then read before the title.
   The phone shows it in place of the logo. On a small window the name was cut off ("Gipfel…"); now it says "Overview", since the menu has the name, and the search gives way first.
