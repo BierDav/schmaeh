@@ -15,22 +15,15 @@ function around<T extends SceneText>(items: SceneItem<T>[], key: string, limit: 
 
 const order: Role[] = ["subject", "title", "label", "placeholder", "body", "item", "hint", "error", "nav", "action", "secondary"];
 
-/** Keep related fields together, including flat keys such as signInEmailLabel and signInEmailPlaceholder. */
-function place(key: string) {
-  const name = placeOf(key);
-  // A shared prefix on one-word keys is not evidence that they appear together.
-  return name || key;
-}
-
 export function groupScenes<T extends SceneText>(texts: readonly T[]) {
   const groups = new Map<string, SceneItem<T>[]>();
   for (const text of texts) {
-    const name = place(text.key);
+    const name = placeOf(text.key);
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name)!.push({ text, role: roleOf(text.key, text.source) });
   }
   return (current: T): Scene<T> => {
-    const items = groups.get(place(current.key)) ?? [{ text: current, role: roleOf(current.key, current.source) }];
+    const items = groups.get(placeOf(current.key)) ?? [{ text: current, role: roleOf(current.key, current.source) }];
     const words = keyWords(current.key);
     const has = (...roles: Role[]) => items.some(item => roles.includes(item.role));
     const labels = items.filter(item => item.role === "label").length;
@@ -57,14 +50,9 @@ export function sceneFor<T extends SceneText>(texts: readonly T[], current: T): 
   return { kind: "list", items: around(siblings.map(text => ({ text, role: roleOf(text.key, text.source) })), current.key, 6) };
 }
 
-/** Spend a trial's existing text budget on whole screens. Give a requested text the first place. */
-export function trialScenes(texts: SceneText[], ranked: string[], limit: number, focus?: string) {
-  const at = groupScenes(texts);
-  const byKey = new Map(texts.map(text => [text.key, text]));
-  const candidates = [...new Set(focus ? [focus, ...ranked] : ranked)].map(key => {
-    const scene = at(byKey.get(key)!);
-    return { ...scene, focus: key };
-  });
+/** Spends a trial's budget of texts on whole screens. A requested text gets the first place. */
+function trialScenes<T extends SceneText>(at: (current: T) => Scene<T>, ranked: readonly T[], limit: number, focus?: T) {
+  const candidates = [...new Set(focus ? [focus, ...ranked] : ranked)].map(text => ({ ...at(text), focus: text.key }));
   const result: typeof candidates = [], keys = new Set<string>();
   const add = (scene: typeof candidates[number]) => {
     if (keys.size + scene.items.length > limit || scene.items.some(item => keys.has(item.text.key))) return;
@@ -78,4 +66,24 @@ export function trialScenes(texts: SceneText[], ranked: string[], limit: number,
   for (const scene of candidates) if (!result.some(other => other.kind === scene.kind)) add(scene);
   for (const scene of candidates) add(scene);
   return result;
+}
+
+/**
+ * The trial after [skip] others. Each is drawn from the texts those left out; once all had their turn, it begins again.
+ * [lead] gives the first place to the text that ranks first, [focus] to one somebody asks for.
+ */
+export function trialAfter<T extends SceneText>(texts: readonly T[], keys: readonly string[], rank: (left: string[]) => string[], options: { limit: number; skip: number; lead?: boolean; focus?: string }) {
+  const at = groupScenes(texts), byKey = new Map(texts.map(text => [text.key, text]));
+  const draw = (left: string[], focus?: string) => {
+    const ranked = rank(left).map(key => byKey.get(key)!);
+    return trialScenes(at, ranked, options.limit, focus ? byKey.get(focus) : options.lead ? ranked[0] : undefined);
+  };
+  const trials: { left: string[]; screens: ReturnType<typeof draw> }[] = [];
+  for (let left = [...keys]; left.length && trials.length <= options.skip;) {
+    const screens = draw(left), shown = new Set(screens.flatMap(screen => screen.items.map(item => item.text.key)));
+    trials.push({ left, screens });
+    left = left.filter(key => !shown.has(key));
+  }
+  const trial = trials[options.skip % trials.length];
+  return options.focus ? draw(trial?.left ?? [], options.focus) : trial?.screens ?? [];
 }

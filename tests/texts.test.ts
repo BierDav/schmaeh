@@ -6,7 +6,7 @@ import { addressOf, concernAbout, joinPlural, matchSeen, needsLook, partsOf, pla
 import { localeFor, shownName } from "../src/languages";
 import { plateFor } from "../src/plate";
 import { extentOf, reportOf } from "../src/report";
-import { sceneFor, trialScenes } from "../shared/scene";
+import { sceneFor, trialAfter } from "../shared/scene";
 import english from "../src/i18n/en.json";
 
 const items = "{count, plural, =0 {No boxes} one {# box} other {# boxes}}";
@@ -116,14 +116,22 @@ test("groups texts into parts of the app and guesses their role", () => {
 test("tries a voice on whole screens, each text once and no more than asked for", () => {
   const texts = ["order.cancel.title", "order.cancel.body", "order.cancel.confirm", "order.cancel.keep", "signin.email.label", "signin.email.placeholder", "farm.a", "farm.b", "farm.c", "farm.d", "farm.e", "farm.f", "farm.g", "nav.home", "nav.shop"]
     .map(key => ({ key, kind: "text" as const, source: "Some words" }));
-  const keys = texts.map(text => text.key), said = (screens: ReturnType<typeof trialScenes>) => screens.flatMap(screen => screen.items.map(item => item.text.key));
-  const screens = trialScenes(texts, [...keys].reverse(), 12);
-  expect(screens[0]!.kind).toBe("form");
-  expect(new Set(screens.map(screen => screen.kind)).size).toBe(screens.length);
-  expect([said(screens).length <= 12, new Set(said(screens)).size]).toEqual([true, said(screens).length]);
+  const keys = texts.map(text => text.key);
+  const trial = (skip: number, focus?: string) => trialAfter(texts, keys, left => [...left].reverse().slice(0, 12), { limit: 12, skip, focus });
+  const said = (screens: ReturnType<typeof trial>) => screens.flatMap(screen => screen.items.map(item => item.text.key));
+  const first = trial(0);
+  expect(first[0]!.kind).toBe("form");
+  expect(new Set(first.map(screen => screen.kind)).size).toBe(first.length);
+  expect([said(first).length <= 12, new Set(said(first)).size]).toEqual([true, said(first).length]);
   // The text somebody asks for comes first, also in the middle of a long list.
-  const asked = trialScenes(texts, keys, 12, "farm.g");
+  const asked = trial(0, "farm.g");
   expect([asked[0]!.focus, asked[0]!.items.some(item => item.text.key === "farm.g"), said(asked).length <= 12]).toEqual(["farm.g", true, true]);
+
+  // Other texts are other texts, until all had their turn.
+  expect(said(trial(1)).filter(key => !said(first).includes(key)).length).toBeGreaterThan(0);
+  expect(new Set([...said(first), ...said(trial(1))])).toEqual(new Set(keys));
+  expect(trial(2)).toEqual(first);
+  expect(trialAfter([], [], left => left, { limit: 12, skip: 3 })).toEqual([]);
 });
 
 test("gives languages and dialects a tag", () => {

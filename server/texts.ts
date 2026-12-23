@@ -6,7 +6,7 @@ import type { SQL } from "bun";
 import type { LocaleContext, TranslationInput } from "./ai";
 import type { Translator } from "./settings";
 import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Entry, type Messages } from "../packages/client/src/protocol";
-import { trialScenes, type Scene, type SceneText } from "../shared/scene";
+import { trialAfter, type Scene, type SceneText } from "../shared/scene";
 import { concernAbout, loosely, matchSeen, partsOf, placeOf, sampleKeys, type Concern, type Origin, type Text } from "../shared/texts";
 
 export const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
@@ -296,7 +296,7 @@ export function sortAnswers(catalog: Catalog, keys: string[], output: Record<str
   for (const key of keys) {
     const answer = output[key];
     const entry = catalog.entries[key]!;
-    if (isValidText(answer) && compatible(entry, answer)) good[key] = { value: answer, reviewed: true, concern: concernAbout(key, entry, answer, voice) };
+    if (isValidText(answer) && compatible(entry, answer)) good[key] = { value: answer, reviewed: true, concern: concernAbout(key, entry, answer, voice, catalog.sourceLocale) };
     else if (isValidText(answer) && answer) rejected[key] = answer;
   }
   return { good, rejected };
@@ -330,9 +330,9 @@ export async function recheckTexts(db: SQL, project: string, locale: string, bef
     AND (origin <> 'ai' OR checked_at IS NULL) AND concern IS DISTINCT FROM 'replaced'` as { key: string; value: string; ai: boolean; open: boolean; concern: string | null; concern_detail: unknown }[];
   const changed = rows.flatMap(row => {
     const entry = catalog.entries[row.key];
-    const found = entry ? concernAbout(row.key, entry, row.value, voice) : null;
+    const found = entry ? concernAbout(row.key, entry, row.value, voice, catalog.sourceLocale) : null;
     const asked = row.ai || (row.open && row.concern !== null);
-    const now = asked || (found && before && !concernAbout(row.key, entry!, row.value, { ...voice, ...before })) ? found : null;
+    const now = asked || (found && before && !concernAbout(row.key, entry!, row.value, { ...voice, ...before }, catalog.sourceLocale)) ? found : null;
     if (!asked && !now) return [];
     const same = (now?.code ?? null) === row.concern && Bun.deepEquals(now?.detail ?? null, json(row.concern_detail));
     return same ? [] : [{ key: row.key, concern: now?.code ?? null, detail: now?.detail ?? null }];
@@ -381,18 +381,17 @@ export async function previewVoice(db: SQL, translate: Translator, project: stri
   const [saved] = await db`SELECT 1 FROM project_locales WHERE project = ${project} AND locale = ${voice.locale}`;
   const old = saved && await loadVoice(db, project, voice.locale);
   const fresh = Object.entries(voice.glossary).filter(([term, target]) => old && old.glossary[term] !== target).map(([term]) => term);
-  const ranked = sampleKeys(sourceOf, wouldWrite, voice.glossary, skip, PREVIEW.asked, fresh);
-  const screens = trialScenes(texts, ranked, PREVIEW.asked, focus ?? (fresh.length ? ranked[0] : undefined));
+  const screens = trialAfter(texts, wouldWrite, left => sampleKeys(sourceOf, left, voice.glossary, 0, PREVIEW.asked, fresh), { limit: PREVIEW.asked, skip, lead: fresh.length > 0, focus });
   const keys = screens.flatMap(screen => screen.items.map(item => item.text.key));
-  // Neighbours written by people stay as they are, just as they would in a real run.
-  const kept = (key: string) => ["human", "cli"].includes(own.get(key)?.origin ?? "");
+  // Neighbours a real run would not touch stay as they are. Where it has nothing to write at all, the trial shows how the voice would say what is there.
+  const kept = (key: string) => (byAi.length > 0 || missing.length > 0) && own.has(key) && own.get(key)!.origin !== "ai";
   const write = async (as: Voice, which: string[]): Promise<Record<string, { value: string; concern: Concern | null }>> => (which.length
     ? sortAnswers(catalog, which, await translate(catalog.sourceLocale, as.locale, which.map(key => translationInput(key, catalog.entries[key]!)), contextOf(as)), as).good : {});
   // Where a text is missing, only the saved voice's own attempt shows what the change does.
   const [good, earlier] = await Promise.all([write(voice, keys.filter(key => !kept(key))), old ? write(old, keys.filter(key => !own.has(key))) : ({} as Record<string, { value: string; concern: Concern | null }>)]);
   const samples = keys.map((key): Sample => {
     const entry = catalog.entries[key]!;
-    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: kept(key) ? own.get(key)!.value : good[key]?.value ?? null, written: own.has(key), kept: kept(key), concern: good[key]?.concern ?? null };
+    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: kept(key) ? own.get(key)!.value : good[key]?.value ?? null, written: own.has(key), kept: kept(key) && own.get(key)!.origin !== null, concern: good[key]?.concern ?? null };
   });
   const changes = (sample: Sample) => sample.then !== null && sample.then !== sample.now;
   return {

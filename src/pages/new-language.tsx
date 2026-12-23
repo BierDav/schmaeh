@@ -2,7 +2,7 @@
 import { createEffect, createMemo, For, onSettled, Show } from "solid-js";
 import { loosely } from "../../shared/texts";
 import { presetGroups, presetTitle, type Preset } from "../../shared/presets";
-import { projectOf } from "../data";
+import { keepVoice, projectOf, unsentVoice } from "../data";
 import { t } from "../i18n";
 import { languageFrom, namesFor, parentOf } from "../languages";
 import { aboutPreset, groupName, keepPresets, loadPresets, makeUrl, PresetExamples, PresetFacts, PresetMaker, presetOf, presets, presetsError } from "../presets";
@@ -126,7 +126,9 @@ function TryOut(props: { project: string; use: string }) {
   if (!language || language.added) return (
     <div class="notice">
       <h2>{language ? t("presetTaken", { project: projectName(props.project), language: language.name }) : t("presetGone")}</h2>
-      <div class="actions"><Show when={language}>{item => <a class="button" href={textsUrl(props.project, item().locale)}>{t("openTexts")}</a>}</Show><a class="button primary" href={newLanguageUrl(props.project)}>{t("stepChoose")}</a></div>
+      <div class="actions"><Show when={language}>{item => <a class="button" href={textsUrl(props.project, item().locale)}>{t("openTexts")}</a>}</Show><a class="button primary" href={newLanguageUrl(props.project)}>{t("stepChoose")}</a>
+        <Show when={unsentVoice(props.project, `@${props.use}`)}><button type="button" onClick={() => keepVoice(props.project, `@${props.use}`, undefined)}>{t("discard")}</button></Show>
+      </div>
     </div>
   );
   return (

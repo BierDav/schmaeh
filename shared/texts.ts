@@ -236,7 +236,7 @@ export function addressOf(instructions: string): "du" | "Sie" | undefined {
  * What looks odd about a translation AI wrote. Cheap checks for the ways models go wrong in interface texts; only the
  * first finding counts, because one reason is enough to look.
  */
-export function concernAbout(key: string, entry: Entry, value: string, voice: { instructions?: string; glossary?: Record<string, string>; locale: string }): Concern | null {
+export function concernAbout(key: string, entry: Entry, value: string, voice: { instructions?: string; glossary?: Record<string, string>; locale: string }, sourceLocale = "en"): Concern | null {
   if (entry.kind === "local") return null;
   const source = entry.source;
   const instructions = voice.instructions ?? "";
@@ -250,8 +250,8 @@ export function concernAbout(key: string, entry: Entry, value: string, voice: { 
     const word = /(?<!^|[.!?:„“"]\s?)\b(Sie|Ihnen|Ihre[mnrs]?|Ihr(?!\s+(?:seid|\p{Ll}+t)(?!\p{L})))\b/u.exec(value)?.[1] ?? /\b(\p{Lu}\p{L}+en Sie|Ihnen|Ihre|Ihr(?!\s+(?:seid|\p{Ll}+t)(?!\p{L})))\b/u.exec(value)?.[1];
     if (word) return { code: "formal", detail: { word } };
   }
-  // An English voice may well leave a text as it is.
-  if (value === source && !/^en\b/.test(voice.locale) && source.trim().split(/\s+/).filter(word => /\p{L}{3}/u.test(word)).length >= 2) return { code: "english", detail: {} };
+  // A voice in the language of the source, such as British English, may well leave a text as it is.
+  if (value === source && voice.locale.split("-")[0] !== sourceLocale.split("-")[0] && source.trim().split(/\s+/).filter(word => /\p{L}{3}/u.test(word)).length >= 2) return { code: "english", detail: {} };
   for (const [term, target] of Object.entries(voice.glossary ?? {})) {
     if (!new RegExp(`(?<!\\p{L})${escape(term)}(?!\\p{L})`, "iu").test(source)) continue;
     if (!usesWord(value, target)) return { code: "glossary", detail: { term, target } };
