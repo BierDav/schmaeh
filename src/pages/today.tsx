@@ -1,12 +1,12 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { plain, type Text } from "../../shared/texts";
 import { actionUrl, callAction, pushToast } from "../live";
-import { auth, languageOf, loadWorkspace, refreshWorkspace, unsentTexts, workspace, workspaceError, type Happening, type ProjectState } from "../data";
+import { auth, languageOf, loadWorkspace, refreshWorkspace, unsentTexts, unsentVoices, workspace, workspaceError, type Happening, type ProjectState } from "../data";
 import { reasonFor } from "../desk";
 import { t } from "../i18n";
 import { problemText } from "../problems";
 import { reportOf, type Item, type Place } from "../report";
-import { newLanguageUrl, roundUrl, settingsUrl, textsUrl } from "../router";
+import { newLanguageUrl, roundUrl, settingsUrl, textsUrl, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
 import { Dialog, Failed, Icon, Progress, projectName, Said, Sign, tn, Waiting, when } from "../ui";
 import { ConnectPage } from "./connect";
@@ -260,12 +260,15 @@ export function TodayPage() {
             <div class="report">
               <h1 class="headline"><span>{firstName() ? t("hello", { name: firstName()! }) : t("helloAll")}.</span> {headline(report()!.needsYou.length, report()!.running.length)}.</h1>
 
-              <Show when={unsentTexts().length}>
+              <Show when={unsentTexts().length + unsentVoices().length}>
                 <section class="unfinished">
                   <h2>{t("unfinishedTitle")}</h2>
                   <ul>
                     <For each={unsentTexts().slice(0, 3)}>{item => (
                       <li><a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind="text" value={plain(kindOf(item.value), item.value)} lang={item.locale} quote /><span>{projectName(item.project)}</span></a></li>
+                    )}</For>
+                    <For each={unsentVoices().slice(0, 3)}>{item => (
+                      <li><a href={item.locale ? voiceUrl(item.project, item.locale) : newLanguageUrl(item.project)}><b>{item.locale ? t("voiceOf", { name: item.name }) : item.name ? t("newLanguageNamed", { name: item.name }) : t("newLanguageTitle")}</b><span>{projectName(item.project)}</span></a></li>
                     )}</For>
                   </ul>
                 </section>

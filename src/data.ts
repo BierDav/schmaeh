@@ -90,6 +90,22 @@ const unsentId = (project: string, locale: string, key: string) => `${project} $
 export const unsentText = (project: string, locale: string, key: string): string | undefined => unsent()[unsentId(project, locale, key)]?.value;
 export const unsentTexts = () => Object.values(unsent()).sort((a, b) => b.at - a.at);
 
+/** A voice as somebody was describing it; `locale` is empty while the language does not exist yet. */
+export type UnsentVoice = { project: string; locale: string; tag: string; name: string; parentLocale: string; instructions: string; glossary: Record<string, string>; at: number };
+const UNSENT_VOICES = "schmaeh.unsentVoices";
+const readVoices = (): Record<string, UnsentVoice> => { try { return JSON.parse(localStorage.getItem(UNSENT_VOICES) ?? "{}"); } catch { return {}; } };
+const [voices, setVoices] = createSignal<Record<string, UnsentVoice>>(readVoices(), writes);
+export const unsentVoice = (project: string, locale: string): UnsentVoice | undefined => voices()[`${project} ${locale}`];
+export const unsentVoices = () => Object.values(voices()).sort((a, b) => b.at - a.at);
+export function keepVoice(project: string, locale: string, voice: Omit<UnsentVoice, "project" | "locale" | "at"> | undefined) {
+  setVoices(all => {
+    const { [`${project} ${locale}`]: _old, ...next } = all;
+    if (voice) next[`${project} ${locale}`] = { ...voice, project, locale, at: Date.now() };
+    try { localStorage.setItem(UNSENT_VOICES, JSON.stringify(next)); } catch {}
+    return next;
+  });
+}
+
 export function keepUnsent(project: string, locale: string, key: string, value: string | undefined) {
   setUnsent(all => {
     const next = { ...all };
