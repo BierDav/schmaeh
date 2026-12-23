@@ -101,16 +101,42 @@ async function translateSingleLocale(
   onProgress?: (summary: string) => Promise<void>,
   /** Write AI's own texts again instead of the missing ones, after the voice changed. */
   rewrite = false,
+  /** Only take over what is known from before, and leave the rest missing. */
+  carryOnly = false,
 ): Promise<{ drafted: number; reused: number; problem?: Problem }> {
   if (loc.locale === catalog.sourceLocale) return { drafted: 0, reused: 0 };
   const busyKey = `${project} ${loc.locale}`;
   if (busyLanguages.has(busyKey)) return { drafted: 0, reused: 0 };
   busyLanguages.add(busyKey);
   try {
-    return await translateLocale(db, project, channel, catalog, catalogId, loc, translate, onProgress, rewrite);
+    return await (carryOnly ? carryOver(db, project, channel, catalog, catalogId, loc.locale) : translateLocale(db, project, channel, catalog, catalogId, loc, translate, onProgress, rewrite));
   } finally {
     busyLanguages.delete(busyKey);
   }
+}
+
+/** Takes over what a text said before, for texts that did not change, with everything known about it. Does not publish. */
+async function takeOver(db: SQL, project: string, catalog: Catalog, catalogId: string, locale: string, missing: string[]): Promise<string[]> {
+  const memory = await db`SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by, voice FROM drafts
+    WHERE project = ${project} AND locale = ${locale} AND source_signature = ANY(${missing.map(key => entrySignature(catalog, key))}::text[])
+    ORDER BY key, updated_at DESC NULLS LAST, catalog` as ({ key: string; value: string } & Record<string, unknown>)[];
+  const rows = memory
+    .filter(({ key, value }) => isValidText(value) && compatible(catalog.entries[key]!, value))
+    .map(row => ({ ...row, project, catalog: catalogId, locale, source_signature: entrySignature(catalog, row.key), reviewed: true }));
+  if (rows.length) await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING`;
+  return rows.map(row => row.key);
+}
+
+/** Without AI, a new set of texts still starts with the translations of everything that stayed the same. */
+async function carryOver(db: SQL, project: string, channel: string, catalog: Catalog, catalogId: string, locale: string) {
+  const stored = new Set((await db`SELECT key FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string }[]).map(row => row.key));
+  const missing = Object.keys(catalog.entries).filter(key => catalog.entries[key]!.kind !== "local" && !stored.has(key));
+  const reused = missing.length ? (await takeOver(db, project, catalog, catalogId, locale, missing)).length : 0;
+  if (reused) {
+    await publishLocaleBundle(db, project, channel, catalogId, locale);
+    emitProjectEvent(project, { type: "drafts", locale });
+  }
+  return { drafted: 0, reused };
 }
 
 async function translateLocale(
@@ -156,18 +182,8 @@ async function translateLocale(
     // 1. Reuse translation memory first, with everything known about each text
     const known = new Set<string>();
     if (!rewrite) {
-      const signatures = missing.map(k => entrySignature(catalog, k));
-      const memory = await db`SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by, voice FROM drafts
-        WHERE project = ${project} AND locale = ${loc.locale} AND source_signature = ANY(${signatures}::text[])
-        ORDER BY key, updated_at DESC NULLS LAST, catalog` as ({ key: string; value: string } & Record<string, unknown>)[];
-      const reusedRows = memory
-        .filter(({ key, value }) => isValidText(value) && compatible(catalog.entries[key]!, value))
-        .map(row => ({ ...row, project, catalog: catalogId, locale: loc.locale, source_signature: entrySignature(catalog, row.key), reviewed: true }));
-      if (reusedRows.length) {
-        await db`INSERT INTO drafts ${db(reusedRows)} ON CONFLICT DO NOTHING`;
-        reused = reusedRows.length;
-        for (const { key } of memory) known.add(key);
-      }
+      for (const key of await takeOver(db, project, catalog, catalogId, loc.locale, missing)) known.add(key);
+      reused = known.size;
     }
 
     // 2. Chunked AI translation for novel missing keys
@@ -342,6 +358,8 @@ export async function runProjectMaintenance(
     translatorFor?: (subject: string | undefined) => Promise<ReturnType<typeof makeTranslator> | undefined>;
     session?: SessionRecord;
     forceTranslate?: boolean;
+    /** Without AI, still carry over the translations of texts that did not change. */
+    carryOver?: boolean;
   },
 ): Promise<{ ok: boolean; summary: string }> {
   const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
@@ -396,8 +414,8 @@ export async function runProjectMaintenance(
     let localesProcessed = 0;
     let problem: Problem | undefined;
 
-    if (shouldTranslate) {
-      const translate = await options.translatorFor?.(options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined);
+    if (shouldTranslate || options.carryOver) {
+      const translate = !shouldTranslate ? undefined : await options.translatorFor?.(options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined);
       const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
         FROM project_locales WHERE project = ${project} AND removed_at IS NULL ORDER BY locale ASC` as {
           locale: string;
@@ -423,6 +441,8 @@ export async function runProjectMaintenance(
           async summary => {
             await db`UPDATE project_connections SET last_maintenance_summary = ${summary} WHERE project = ${project}`;
           },
+          false,
+          !shouldTranslate,
         );
         totalDrafted += drafted;
         totalReused += reused;

@@ -10,7 +10,7 @@ export type Explained = {
 };
 
 export function problemText(code: string, args: { repo?: string } = {}): Explained {
-  const repo = args.repo ?? "";
+  const repo = args.repo ?? t("problemTheRepo");
   switch (code as Problem) {
     case "ai_missing": return { what: t("problemAiMissing"), todo: t("problemAiMissingTodo"), help: "account" };
     case "ai_key": return { what: t("problemAiKey"), todo: t("problemAiKeyTodo"), help: "account" };

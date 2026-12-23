@@ -683,7 +683,7 @@ export function createApi(
           const what = !current ? "added" : current.removed_at ? "back" : Bun.deepEquals(before, { name, parentLocale, instructions, glossary }) ? "" : Bun.deepEquals({ ...before, name }, { name, parentLocale, instructions, glossary }) ? "name" : "voice";
           if (what) await noteLanguage(db, project, canonicalLocale, what, writerOf(access).author, what === "voice" || what === "name" ? before : undefined);
           if (what === "voice" || what === "back") {
-            await recheckTexts(db, project, canonicalLocale);
+            await recheckTexts(db, project, canonicalLocale, before);
             emitProjectEvent(project, { type: "drafts", locale: canonicalLocale });
           }
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
@@ -764,7 +764,7 @@ export function createApi(
         return data({ removedRows: deleted.length, removedKeys: uniqueKeys });
       }
 
-      const maintMatch = /^\/api\/projects\/([^/]+)\/maintenance(?:\/(run))?$/.exec(path);
+      const maintMatch = /^\/api\/projects\/([^/]+)\/maintenance(?:\/(run|fetch))?$/.exec(path);
       if (maintMatch) {
         const project = decodeURIComponent(maintMatch[1]!);
         const sub = maintMatch[2];
@@ -773,8 +773,8 @@ export function createApi(
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
 
-        if (sub === "run" && request.method === "POST") {
-          void runProjectMaintenance(db, project, { auth, translatorFor, session: access.session, forceTranslate: true }).catch(err =>
+        if (sub && request.method === "POST") {
+          void runProjectMaintenance(db, project, { auth, translatorFor, session: access.session, ...(sub === "run" ? { forceTranslate: true } : { carryOver: true }) }).catch(err =>
             console.error("Background project maintenance failed:", err instanceof Error ? err.message : err),
           );
           return data({ started: true }, 202);

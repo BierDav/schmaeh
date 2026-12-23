@@ -198,3 +198,18 @@ such a voice, so every start state is the same.
 The reviewer of round 10 found that the smaller rows hid two of the "4 things" the headline counts, and that a failure and a check are already marked apart. What they
 missed in both: "Go through them" lies below the first screen, and four equally heavy buttons. Kept from the attempt, as bug fixes: the quotation marks around an
 app's texts follow the language of the interface. Also fixed: leaving a round with a half-typed text says that it is kept, and where.
+
+## Full review 4 (after round 9)
+
+Reviewer f1: Real use 8, Navigation 8.5, Flow 8.5, Trust 7.5, Looks 8, Coherence 8.5. Shown the old and the new app without knowing which is which, f1 prefers the new
+one (sure 5 of 5).
+
+Bugs from f1, fixed without a round. A connection that fails is no longer remembered as a disconnected app (round 9's "bring it back" did that, and hid the error). "Fetch
+new texts" follows the setting: AI writes only where the settings let it, and what did not change is carried over either way. A run that was taken back says so. A
+changed voice also looks at people's texts and asks about those that fitted before and no longer do. `Say "Sie", never "du"` was read as a voice that says du. Known failures are
+said in the same words in messages and on pages. The save button shows the key that works at the moment. Also: one look for the chosen place in the menu, readable in the
+dark; the search and the filters use the width of the phone; well-known dialects have a name in both languages; a warning that the typed text settles keeps its place.
+
+Decision: a *scheduled* fetch for an app whose settings leave missing texts to people carries nothing over, so the app's next version starts in English until somebody fetches by hand.
+That was so before the redesign. Carrying over would change when translations go live, which has to stay as it is, so the settings now say it and the pull request asks the owner.
+

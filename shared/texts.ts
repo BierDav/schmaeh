@@ -9,7 +9,7 @@ import type { Entry } from "../packages/client/src/protocol";
 export type Origin = "ai" | "human" | "cli";
 
 /** Why a person should look at a translation. */
-export type ConcernCode = "formal" | "glossary" | "long" | "english" | "ambiguous" | "replaced";
+export type ConcernCode = "formal" | "informal" | "glossary" | "long" | "english" | "ambiguous" | "replaced";
 export type Concern = { code: ConcernCode; detail: Record<string, string> };
 
 /** One text in one language, as `texts.list` returns it. */
@@ -36,7 +36,9 @@ export type Text = {
 /** Whether nobody has looked at what AI wrote. */
 export const unseen = (text: Pick<Text, "origin" | "checkedAt" | "value">) => text.value !== null && text.origin === "ai" && !text.checkedAt;
 export const needsLook = (text: Pick<Text, "origin" | "checkedAt" | "value" | "concern" | "rejected">) =>
-  (unseen(text) && text.concern !== null) || (text.value === null && text.rejected !== null);
+  (text.value === null ? text.rejected !== null : text.concern !== null && !text.checkedAt);
+/** Whether somebody should still say that a text is right: AI wrote it, or it no longer fits the voice. */
+export const waits = (text: Pick<Text, "origin" | "checkedAt" | "value" | "concern" | "rejected">) => text.value !== null && (unseen(text) || needsLook(text));
 
 /** The words of a key: `checkout.voucher.applyNow` is checkout, voucher, apply, now. */
 export function keyWords(key: string): string[] {
@@ -219,6 +221,15 @@ function usesWord(value: string, word: string): boolean {
   return flat(value).includes(wanted.length > 5 ? wanted.replace(/en$/, "") : wanted);
 }
 
+/** Whether a voice says du or Sie. What stands after "never" or "not" is what it does not say. */
+export function addressOf(instructions: string): "du" | "Sie" | undefined {
+  const refused = /\b(?:never|not|no|don['’]t(?: say| use)?|instead of|rather than|without|nie|niemals|nicht|kein|statt|ohne)\s+["“”„'‘’‚]?(du|Sie)\b/giu;
+  const says = instructions.replace(refused, ""), not = [...instructions.matchAll(refused)].map(match => match[1]!.toLowerCase());
+  if (/\b(du|informal|duzen?)\b/i.test(says)) return "du";
+  if (/["“„'‘‚]Sie\b|\b(?:[Pp]er|[Ss]ay|[Ss]ag|[Uu]se|[Mm]it) Sie\b|\bsiezen?\b|\bformal\b|\bförmlich\b/iu.test(says)) return "Sie";
+  return not.includes("sie") ? "du" : not.includes("du") ? "Sie" : undefined;
+}
+
 /**
  * What looks odd about a translation AI wrote. Cheap checks for the ways models go wrong in interface texts; only the
  * first finding counts, because one reason is enough to look.
@@ -227,7 +238,12 @@ export function concernAbout(key: string, entry: Entry, value: string, voice: { 
   if (entry.kind === "local") return null;
   const source = entry.source;
   const instructions = voice.instructions ?? "";
-  if (voice.locale.startsWith("de") && /\b(du|informal|duzen)\b/i.test(instructions)) {
+  const address = voice.locale.startsWith("de") ? addressOf(instructions) : undefined;
+  if (address === "Sie") {
+    const word = /(?<!\p{L})(du|dich|dir|dei|dein(?:e[mnrs]?)?)(?!\p{L})/iu.exec(value)?.[1];
+    if (word) return { code: "informal", detail: { word } };
+  }
+  if (address === "du") {
     // "Ihr habt" speaks to several friends; only "Ihr Korb" is formal.
     const word = /(?<!^|[.!?:„“"]\s?)\b(Sie|Ihnen|Ihre[mnrs]?|Ihr(?!\s+(?:seid|\p{Ll}+t)(?!\p{L})))\b/u.exec(value)?.[1] ?? /\b(\p{Lu}\p{L}+en Sie|Ihnen|Ihre|Ihr(?!\s+(?:seid|\p{Ll}+t)(?!\p{L})))\b/u.exec(value)?.[1];
     if (word) return { code: "formal", detail: { word } };

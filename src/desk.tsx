@@ -1,6 +1,6 @@
 /** One text: where it sits, what it says, why to look at it, and everything that can be done with it. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { concernAbout, meaningsOf, needsLook, plain, pluralCounts, templateSamples, unseen, withValues, type Concern, type Text } from "../shared/texts";
+import { concernAbout, meaningsOf, needsLook, plain, pluralCounts, templateSamples, waits, withValues, type Concern, type Text } from "../shared/texts";
 import type { Change } from "../server/texts";
 import { keepUnsent, languageOf, unsentText, type TextList } from "./data";
 import { TextField, troubleWith } from "./field";
@@ -21,6 +21,7 @@ export function reasonFor(concern: Concern): string {
   const { word = "", term = "", target = "" } = concern.detail;
   switch (concern.code) {
     case "formal": return t("whyFormal", { word });
+    case "informal": return t("whyInformal", { word });
     case "glossary": return t("whyGlossary", { term, target });
     case "long": return t("whyLong");
     case "english": return t("whyEnglish");
@@ -115,7 +116,7 @@ export function Desk(props: {
   }
 
   function keep() {
-    if (unseen(props.text)) {
+    if (waits(props.text)) {
       const { project, text } = props, at = locale();
       void checkText(project, at, [text]).then(done => {
         if (done) pushToast(t("foundRight", { text: shortly(plain(text.kind, text.value ?? "")) }), "success", { label: t("undo"), run: () => void unread(project, at, text) });
@@ -196,7 +197,7 @@ export function Desk(props: {
       if (choice) { event.preventDefault(); pick(choice); return; }
       // In the list, the row of this text may still have the focus.
       if (event.key === "Enter" && (!target?.closest("button, a, summary") || target.matches(".row[aria-current]"))) {
-        if (!dirty() && !(props.round ? saved() : unseen(props.text))) return;
+        if (!dirty() && !(props.round ? saved() : waits(props.text))) return;
         event.preventDefault();
         if (dirty()) void save(Boolean(props.round || props.onward)); else keep();
       } else if (event.key === "ArrowLeft" && props.onBack) { event.preventDefault(); props.onBack(); }
@@ -229,17 +230,17 @@ export function Desk(props: {
       </div>
 
       <div class="desk-work">
-        <Show when={needsLook(props.text) && (concern() || !props.text.concern)}>
-          <div class="why">
+        <Show when={needsLook(props.text)}>
+          <div class="why" data-settled={props.text.concern && !concern() ? "" : undefined}>
             <Show
               when={concern()}
-              fallback={
+              fallback={props.text.concern ? <p><Icon name="check" size={14} /> {t("settled")}</p> : (
                 <>
                   <p>{t("whyRejected")}</p>
                   <blockquote lang={locale()}>{props.text.rejected}</blockquote>
                   <button type="button" class="link" onClick={() => { edit(props.text.rejected ?? ""); field?.focus(); }}>{t("startFromAi")}</button>
                 </>
-              }
+              )}
             >
               {concern => (
                 <>
@@ -292,9 +293,9 @@ export function Desk(props: {
             <Show
               when={props.round && !dirty() && saved()}
               fallback={
-                <Show when={props.round || dirty() || !unseen(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>}>
+                <Show when={props.round || dirty() || !waits(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>}>
                   <button type="submit" class={dirty() || !saved() ? "primary" : ""} disabled={busy() || !value() || Boolean(trouble()) || (!dirty() && Boolean(saved()))}>
-                    {props.round || props.onward ? t("saveNext") : t("saveLive")}<Kbd keys={`${mod} ↵`} />
+                    {props.round || props.onward ? t("saveNext") : t("saveLive")}<Kbd keys="↵" typing={`${mod} ↵`} />
                   </button>
                 </Show>
               }
@@ -302,7 +303,7 @@ export function Desk(props: {
               <button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>
               <button type="button" onClick={() => field?.focus()}>{t("changeIt")}<Kbd keys="E" /></button>
             </Show>
-            <Show when={!props.round && unseen(props.text) && !dirty()}>
+            <Show when={!props.round && waits(props.text) && !dirty()}>
               <button type="button" onClick={() => field?.focus()}>{t("changeIt")}<Kbd keys="E" /></button>
             </Show>
             <Show when={props.round}>

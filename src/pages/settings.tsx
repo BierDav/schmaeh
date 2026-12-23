@@ -88,7 +88,7 @@ export function SettingsPage(props: { project: string }) {
                   : tx("scheduleNever", { often: often() })}
               </p>
               <p class="hint">
-                {t("scheduleText")} {!current().auto_sync_enabled ? "" : current().auto_translate_enabled ? t("scheduleLive") : t("scheduleCould")} <Show when={current().synced_at}>{t("scheduleLast", { when: when(current().synced_at) })}</Show>
+                {t(current().auto_sync_enabled && !current().auto_translate_enabled ? "scheduleYours" : "scheduleText")} {!current().auto_sync_enabled ? "" : current().auto_translate_enabled ? t("scheduleLive") : t("scheduleCould")} <Show when={current().synced_at}>{t("scheduleLast", { when: when(current().synced_at) })}</Show>
               </p>
             </section>
 

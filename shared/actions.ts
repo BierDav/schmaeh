@@ -177,6 +177,7 @@ export const actions = {
       autoTranslateEnabled: { type: "boolean", help: "Also translate what is missing" },
     },
   },
+  "maintenance.fetch": { help: "Fetch the texts now and carry over what did not change; AI writes the rest only if the project's settings say so", method: "POST", path: "/api/projects/{project}/maintenance/fetch" },
   "maintenance.run": { help: "Start a sync and translation of every language now", method: "POST", path: "/api/projects/{project}/maintenance/run" },
 
   "jobs.list": { help: "List translation agents, newest first", method: "GET", path: "/api/projects/{project}/jobs" },

@@ -13,11 +13,18 @@ const dialects: { locale: string; name: Key; voice: Key }[] = [
 const inLanguage = (ui: string, locale: string) => { try { return new Intl.DisplayNames([ui], { type: "language" }).of(locale); } catch { return undefined; } };
 /** What the two dialects are called when they were added in the interface's other language. */
 const dialectNames: Record<string, string[]> = { "de-AT-x-wien": ["Viennese", "Wienerisch"], "de-AT-x-mundart": ["Austrian dialect", "Österreichischer Dialekt"] };
+/** Dialects people type in themselves, in either language of the interface. */
+const regions: [name: Key, english: string, german: string][] = [
+  ["dialectStyrian", "Styrian", "Steirisch"], ["dialectTyrolean", "Tyrolean", "Tirolerisch"], ["dialectCarinthian", "Carinthian", "Kärntnerisch"],
+  ["dialectUpperAustrian", "Upper Austrian", "Oberösterreichisch"], ["dialectSalzburg", "Salzburg dialect", "Salzburgerisch"], ["dialectVorarlberg", "Vorarlberg dialect", "Vorarlbergerisch"],
+];
 
 /** A language that still has the name Schmäh gave it is shown in the language of the interface; a name somebody chose stays. */
 export function shownName(locale: string, stored: string): string {
   const dialect = dialects.find(item => item.locale === locale);
   if (dialect) return dialectNames[locale]!.includes(stored) ? t(dialect.name) : stored;
+  const region = regions.find(([, ...names]) => names.includes(stored));
+  if (region) return t(region[0]);
   return stored && ["en", "de", "de-AT"].some(ui => inLanguage(ui, locale) === stored) ? languageName(locale) : stored;
 }
 
