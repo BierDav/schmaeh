@@ -123,7 +123,7 @@
   "problemAiLimit": "The AI service has had enough requests for now.",
   "problemAiLimitTodo": "Try again in a few minutes.",
   "problemAiDown": "The AI service did not answer.",
-  "problemAiDownTodo": "Your texts are fine and nothing was lost. Try again; if it fails again, whoever runs the service has to look at it.",
+  "problemAiDownTodo": "If it fails again, whoever runs the service has to look at it.",
   "problemAiFailed": "The AI service sent something unusable.",
   "problemAiFailedTodo": "Trying again usually helps.",
   "problemGitLogin": "Schmäh may not read {{ repo }} any more, because your Git login has expired.",

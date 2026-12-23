@@ -123,7 +123,7 @@
   "problemAiLimit": "Der KI-Dienst hat für jetzt genug Anfragen.",
   "problemAiLimitTodo": "Versuch es in ein paar Minuten nochmal.",
   "problemAiDown": "Der KI-Dienst hat nicht geantwortet.",
-  "problemAiDownTodo": "Deinen Texten ist nichts passiert, und nichts ist verloren. Versuch es nochmal; klappt es wieder nicht, muss sich jemand den Dienst anschauen.",
+  "problemAiDownTodo": "Klappt es wieder nicht, muss sich jemand den Dienst anschauen.",
   "problemAiFailed": "Der KI-Dienst hat etwas Unbrauchbares geschickt.",
   "problemAiFailedTodo": "Meistens hilft es, es nochmal zu versuchen.",
   "problemGitLogin": "Schmäh darf {{ repo }} nicht mehr lesen, weil deine Git-Anmeldung abgelaufen ist.",

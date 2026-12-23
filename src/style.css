@@ -358,6 +358,7 @@ details[open] > summary > .icon { rotate: 180deg; }
 .why p { font-weight: 500; color: var(--gelb-ink); }
 [data-settled].why { background: var(--ground); }
 [data-settled].why p { color: var(--pine); }
+.why .icon { display: inline-block; vertical-align: -.1em; }
 .why blockquote { font: 1.0625rem/1.4 var(--serif); }
 .sources { display: grid; gap: .5rem; }
 /* The English starts where the translation starts, so that the two can be compared line by line. */
@@ -572,9 +573,10 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 @media (min-width: 861px) and (max-height: 900px) {
   .texts .desk-stage { gap: .5rem; padding: 1.1rem 1.5rem .75rem; }
   .texts .sketch { gap: .5rem; }
-  .texts .scene { gap: .5rem; padding: 1rem 1.2rem; }
+  .texts .scene { padding: 1.1rem 1.3rem; }
   .texts .scene:not(.scene-nav) > :not(.here, .here + *, .here:first-child + * + *, :has(+ .here)) { display: none; }
   .texts .desk-work { gap: 1.1rem; padding-top: 1.35rem; }
+  .texts .desk-help:not(:has(p)) { min-height: 0; margin-top: -.7rem; }
 }
 @media (max-width: 1120px) {
   .today, .project { grid-template-columns: minmax(0, 700px); }
@@ -655,8 +657,10 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .round .desk { padding: 0; }
   /* One text after the other: the buttons stay where the thumb is. */
   .round .desk-actions { position: fixed; inset: auto 0 0; margin: 0; }
+  .round .desk-help:not(:has(p)) { min-height: 0; margin-top: -.7rem; }
   .round .desk-work { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)); }
   .round .desk-stage { border-radius: 0; }
+  .round .scene:not(.scene-nav) > :not(.here, .here + *, .here:first-child + * + *, :has(+ .here)) { display: none; }
   .pair { grid-template-columns: 1fr; }
   .repo, .repo:hover:not(:disabled) { grid-template-columns: 1fr auto; gap: .1rem .75rem; }
   .repo > span:nth-child(2) { grid-row: 2; grid-column: 1 / -1; color: var(--slate); font-size: .9375rem; }
