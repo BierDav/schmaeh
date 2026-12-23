@@ -241,3 +241,10 @@ Bugs from g1, fixed without a round: a value next to the same word showed the de
 reported as a change; the list behind a red "!" says what failed and has "Try again"; messages on the phone are at the bottom everywhere; an unsaved voice has the language's name in the language of the interface; buttons have no
 gaps where a key was; the settings say in one plain sentence each when a new version gets its translations and when AI's texts go live. Not found again: a search field that once stood 28 px further right.
 
+Reviewer g2 (same state): Real use 9, Navigation 9, Flow 8.5, Trust 8.5, Looks 8.5, Coherence 8.5.
+
+Bugs from g2, fixed without a round: search calls a language what every other page calls it; the end of a round counts only what is really left and has the right plural; searching in a language no longer matches
+parts of the developers' keys; a changed voice says that *at least* so many texts no longer fit, because a simple check cannot find all; a trial says that it shows examples of what stays; a voice that was
+taken back is no longer listed as another change; the list says where a half-typed text is kept, like the round; on the phone the buttons of a text are at the bottom, as in a round; the choice on the English
+page has its own name for screen readers.
+

@@ -275,6 +275,7 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
     switch (item.what) {
       case "language":
         if (item.how === "name") return t("renamedLately", { before: item.before?.name ?? "", name: item.language });
+        if (item.undoes) return t("voiceAsBefore", { name: item.language });
         return t(({ added: "languageAdded", voice: "voiceChanged", removed: "removedLately", back: "backLately" } as const)[item.how], { name: item.language });
       case "gone": return t("disconnectedLately", { project: projectName(item.project) });
       case "fetched": return tn(item.first ? "fetchedLately" : "appChanged", item.texts);

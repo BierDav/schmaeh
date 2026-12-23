@@ -1,7 +1,7 @@
 /** The question people come with: "I saw this somewhere." Finds texts by what an app showed, and places by name. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { Found } from "../server/texts";
-import { workspace } from "./data";
+import { languageOf, workspace } from "./data";
 import { t, type Key } from "./i18n";
 import { callAction } from "./live";
 import { go, newLanguageUrl, projectUrl, roundUrl, textsUrl } from "./router";
@@ -98,7 +98,7 @@ export function Find(props: { onLeave?: () => void }) {
                   <>
                     <span class="hit-text"><Show when={text().value !== null} fallback={<em>{t("missing")}</em>}><Said kind={text().kind} value={text().value!} lang={text().locale} /></Show></span>
                     <span class="hit-source"><Said kind={text().kind} value={text().source} /></span>
-                    <span class="hit-where"><Sign project={text().project} /> {text().language}</span>
+                    <span class="hit-where"><Sign project={text().project} /> {languageOf(text().project, text().locale)?.name ?? text().language}</span>
                   </>
                 )}
               </Show>

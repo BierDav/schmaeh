@@ -59,7 +59,7 @@ export type VoiceBefore = { name: string; parentLocale: string; instructions: st
 export type Happening =
   | { what: "text"; id: string; project: string; locale: string; language: string; key: string; value: string; origin: Origin; author: string | null; at: string }
   | { what: "run"; id: string; project: string; locale: string; language: string; written: number; carried: number; failed: number; status: string; rewrites: boolean; changed: number; problem: Problem | null; undoable: boolean; /** Everything it wrote was taken back. */ takenBack: boolean; at: string }
-  | { what: "language"; how: LanguageChange; id: string; project: string; locale: string; language: string; author: string | null; before: VoiceBefore | null; at: string }
+  | { what: "language"; how: LanguageChange; id: string; project: string; locale: string; language: string; author: string | null; before: VoiceBefore | null; /** It only brought back the voice from before the last change. */ undoes: boolean; at: string }
   | { what: "gone"; id: string; project: string; author: string | null; at: string }
   | { what: "fetched"; id: string; project: string; texts: number; first: boolean; at: string };
 
@@ -103,7 +103,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     db`SELECT project, provider, host, owner, repo, branch, auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
       last_maintenance_at, last_maintenance_status, last_maintenance_summary, problem, synced_at FROM project_connections ORDER BY project`,
     db`WITH ${latest} SELECT * FROM latest`,
-    db`SELECT project, locale, name, parent_locale, instructions, removed_at FROM project_locales ORDER BY parent_locale <> '', name, locale`,
+    db`SELECT project, locale, name, parent_locale, instructions, glossary, removed_at FROM project_locales ORDER BY parent_locale <> '', name, locale`,
     db`WITH ${latest} SELECT d.project, d.locale, count(*)::int AS stored, max(d.updated_at) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL) AS last_at,
         count(*) FILTER (WHERE ${inOldVoice(db)})::int AS old_voice,
         count(*) FILTER (WHERE d.origin = 'ai')::int AS by_ai, count(*) FILTER (WHERE d.origin IN ('human', 'cli'))::int AS by_people,
@@ -198,10 +198,18 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     };
   }));
 
+  /** Whether a change of a voice brought back the one before the last change. */
+  const undoes = (row: Row): boolean => {
+    if (row.what !== "voice") return false;
+    const all = voices!.filter(item => item.what === "voice" && id(item) === id(row)), at = all.indexOf(row);
+    const sound = (voice?: Row) => voice && { instructions: voice.instructions ?? "", glossary: voice.glossary ?? {}, parent: voice.parentLocale ?? voice.parent_locale ?? "" };
+    const after = sound(at ? all[at - 1]!.before : languages!.find(item => id(item) === id(row)));
+    return Boolean(all[at + 1]?.before) && Bun.deepEquals(after, sound(all[at + 1]!.before));
+  };
   const lately: Happening[] = [
     ...changes!.map((row): Happening => ({ what: "text", id: row.id, project: row.project, locale: row.locale, language: row.language, key: row.key, value: row.value, origin: row.origin, author: row.author, at: row.changed_at })),
     ...runs!.map((row): Happening => ({ what: "run", id: row.id, project: row.project, locale: row.locale, language: row.language, written: Math.max(0, row.completed_keys - row.reused_keys), carried: row.reused_keys, failed: row.failed_keys, status: row.status, rewrites: row.rewrites, changed: row.changed, problem: row.problem, undoable: row.undoable, takenBack: row.taken_back && !row.undoable, at: row.finished_at ?? row.started_at })),
-    ...voices!.map((row): Happening => ({ what: "language", how: row.what, id: row.id, project: row.project, locale: row.locale, language: row.language, author: row.author, before: row.before, at: row.changed_at })),
+    ...voices!.map((row): Happening => ({ what: "language", how: row.what, id: row.id, project: row.project, locale: row.locale, language: row.language, author: row.author, before: row.before, undoes: undoes(row), at: row.changed_at })),
     ...await Promise.all(fetches!.map(async (row): Promise<Happening> => ({ what: "fetched", id: row.git_commit, project: row.project, texts: (await countTexts(db, row.project, row.catalog)).texts, first: row.first, at: row.imported_at }))),
     ...gone!.map((row): Happening => ({ what: "gone", id: row.project, project: row.project, author: row.author, at: row.disconnected_at })),
   ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
