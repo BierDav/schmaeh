@@ -13,6 +13,8 @@ import { checkText, saveText } from "./text-actions";
 import { Icon, Kbd, mod, Said, when } from "./ui";
 
 const writes = { ownedWrite: true };
+/** Whoever saved with the keyboard goes on typing in the next text. */
+let typing = false;
 export type Outcome = "kept" | "changed" | "skipped";
 
 /** One sentence on why a text is worth a look. */
@@ -79,7 +81,9 @@ export function Desk(props: {
     setBusy(true);
     const ok = await saveText(props.project, props.list, props.text, ready());
     setBusy(false);
-    if (ok) props.onDone("changed", advance);
+    if (!ok) return;
+    typing = advance && document.activeElement === field;
+    props.onDone("changed", advance);
   }
 
   function keep() {
@@ -120,7 +124,9 @@ export function Desk(props: {
   onSettled(() => {
     // Somebody who looks at a doubtful text will want alternatives; have them ready.
     if (props.round && needsLook(props.text)) void ask();
-    if (props.text.value === null && matchMedia("(hover: hover)").matches) field?.focus({ preventScroll: true });
+    const hasKeys = matchMedia("(hover: hover)").matches;
+    if (typing || (props.text.value === null && props.round && hasKeys)) field?.focus({ preventScroll: true });
+    typing = false;
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || document.querySelector("dialog[open]")) return;
       const typing = (event.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
@@ -223,16 +229,18 @@ export function Desk(props: {
             <Show
               when={props.round && !dirty() && saved()}
               fallback={
-                <button type="submit" class="primary" disabled={busy() || !value() || Boolean(trouble()) || (!dirty() && Boolean(saved()))}>
-                  {props.round ? t("saveNext") : t("saveLive")}<Kbd keys={props.round && dirty() && saved() ? "↵" : `${mod} ↵`} />
-                </button>
+                <Show when={props.round || dirty() || !unseen(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}</button>}>
+                  <button type="submit" class={dirty() || !saved() ? "primary" : ""} disabled={busy() || !value() || Boolean(trouble()) || (!dirty() && Boolean(saved()))}>
+                    {props.round ? t("saveNext") : t("saveLive")}<Kbd keys={`${mod} ↵`} />
+                  </button>
+                </Show>
               }
             >
               <button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>
               <button type="button" onClick={() => field?.focus()}>{t("changeIt")}<Kbd keys="E" /></button>
             </Show>
             <Show when={!props.round && unseen(props.text) && !dirty()}>
-              <button type="button" onClick={() => { void checkText(props.project, locale(), [props.text]); props.onDone("kept", true); }}>{t("soundsRight")}</button>
+              <button type="button" onClick={() => field?.focus()}>{t("changeIt")}<Kbd keys="E" /></button>
             </Show>
             <Show when={props.round}>
               <button type="button" class="plain" onClick={() => props.onDone("skipped", true)}>{t("skip")}<Kbd keys="S" /></button>

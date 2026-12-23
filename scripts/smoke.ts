@@ -165,6 +165,39 @@ try {
   assert.ok((await ok("projects", "overview", project)).locales.length);
   await ok("catalogs", "publish", project, "latest", "de-AT", "--channel", "stable");
   assert.ok((await ok("delivery", "release", project, "stable", "latest")).bundles["de-AT"]);
+
+  // Who wrote what, looking, taking back, and finding a text by what somebody saw.
+  type Listed = { key: string; value: string | null; origin: string | null; author: string | null; checkedAt: string | null };
+  const readText = async (key: string) => ((await ok("texts", "list", project, "de-AT")).texts as Listed[]).find(item => item.key === key)!;
+  assert.deepEqual([(await readText("app.new")).origin, (await readText("app.new")).author], ["cli", "Smoke"]);
+  assert.equal((await readText("app.files")).value, null);
+  await ok("drafts", "save", project, "latest", "de-AT", "--messages", '{"app.new":"Ganz neu"}');
+  const [found] = (await ok("texts", "search", "--query", "ganz neu")).texts.filter((item: { project: string }) => item.project === project);
+  assert.deepEqual([found.key, found.locale, found.value], ["app.new", "de-AT", "Ganz neu"]);
+  assert.deepEqual((await ok("texts", "history", project, "de-AT", "--key", "app.new")).changes.map((item: { value: string }) => item.value), ["Ganz neu", "Neu"]);
+  await ok("texts", "undo", project, "de-AT", "--key", "app.new");
+  assert.equal((await readText("app.new")).value, "Neu");
+  const live = async () => {
+    const { catalog: latest } = await ok("projects", "latest", project);
+    const base = `/v1/projects/${project}/channels/beta/catalogs/${latest}`;
+    const { bundles } = await (await request(`${base}/release.json`, "GET", undefined, false)).json();
+    return bundles["de-AT"] && (await (await request(`${base}/locales/de-AT/${bundles["de-AT"]}.json`, "GET", undefined, false)).json()).messages;
+  };
+  assert.equal((await live())["app.new"], "Neu");
+  await db`UPDATE drafts SET origin = 'ai', checked_at = NULL WHERE project = ${project} AND key = 'app.new'`;
+  assert.equal((await ok("texts", "check", project, "de-AT", "--keys", "app.new")).changed, 1);
+  assert.ok((await readText("app.new")).checkedAt);
+
+  // The report, putting something off, and a language that is removed and comes back.
+  const state = async () => { const all = await ok("workspace", "get"); return { ...all, own: all.projects.find((item: { project: string }) => item.project === project) }; };
+  await ok("workspace", "set-aside", "--item", `missing:${project}:de-AT`, "--amount", "2");
+  assert.deepEqual((await state()).setAside, { [`missing:${project}:de-AT`]: 2 });
+  await ok("languages", "remove", project, "de-AT");
+  assert.deepEqual([(await state()).own.languages.length, (await state()).own.removed], [0, [{ locale: "de-AT", name: "Deutsch" }]]);
+  assert.deepEqual((await ok("delivery", "languages", project)).locales, []);
+  const back = (await ok("languages", "describe", project, "de-AT")).locale;
+  assert.deepEqual([back.name, back.instructions, back.glossary], ["Deutsch", "Du", { File: "Datei" }]);
+  assert.equal((await state()).own.languages[0].missing, 2);
   await db`UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE subject = ${subject}`;
   assert.match((await run("projects", "list")).err, /401/);
   await db`UPDATE api_tokens SET expires_at = NULL WHERE subject = ${subject}`;
@@ -254,13 +287,13 @@ try {
   const [own] = await db`SELECT catalog FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${build}`;
   assert.equal((await (await expectStatus(await request("/api/projects/schmaeh/latest"), 200)).json()).catalog, own.catalog);
   await db`DELETE FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${build}`;
-  console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, ETag, SDK delivery, API tokens, CLI and lasting logins.");
+  console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, history, report, ETag, SDK delivery, API tokens, CLI and lasting logins.");
 } finally {
   await db.begin(async tx => {
-    for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "translation_jobs", "project_connections"]) {
+    for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "translation_jobs", "text_changes", "rejected_texts", "project_connections"]) {
       await tx`DELETE FROM ${tx(table)} WHERE project = ${project}`;
     }
-    for (const table of ["sessions", "api_tokens", "user_settings"]) await tx`DELETE FROM ${tx(table)} WHERE subject = ${subject}`;
+    for (const table of ["sessions", "api_tokens", "user_settings", "set_aside"]) await tx`DELETE FROM ${tx(table)} WHERE subject = ${subject}`;
   });
   await db.close();
 }

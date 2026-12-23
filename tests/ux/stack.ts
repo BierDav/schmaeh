@@ -1,7 +1,7 @@
 /** A throwaway Postgres, and app servers on copies of a seeded database. */
 import { SQL } from "bun";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { people } from "./fakes";
@@ -90,6 +90,10 @@ const builds = new Set<string>();
 export function build(root: string) {
   if (builds.has(root)) return;
   builds.add(root);
+  const newest = (dir: string) => Math.max(...[...new Bun.Glob("**/*").scanSync(join(root, dir))].map(file => statSync(join(root, dir, file)).mtimeMs));
+  const built = join(root, "dist/index.html");
+  // Scripts that run at the same time would otherwise write the same directory.
+  if (existsSync(built) && statSync(built).mtimeMs > Math.max(newest("src"), newest("shared"), newest("packages/client/src"), statSync(join(root, "index.html")).mtimeMs)) return;
   run(["bun", "run", "build"], { cwd: root });
 }
 

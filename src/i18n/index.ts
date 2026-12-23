@@ -7,7 +7,8 @@ import { callAction } from "../live";
 import english from "./en.json";
 
 declare const __SCHMAEH_CATALOG__: string;
-export const buildCatalog = __SCHMAEH_CATALOG__;
+// Only the build knows it; unit tests run without one.
+export const buildCatalog = typeof __SCHMAEH_CATALOG__ === "string" ? __SCHMAEH_CATALOG__ : "0".repeat(64);
 const defaultLanguages: Record<string, string> = {
   en: "English",
   "de-AT": "Deutsch (Österreich)",
@@ -46,23 +47,26 @@ export async function refreshUiLanguages() {
   } catch { /* Ignore if offline or unconfigured. */ }
 }
 
-export async function setLocale(value: string) {
-  if (!value) return;
+/** Switches the interface. Returns false when there are no texts in that language, so it stays in English. */
+export async function setLocale(value: string): Promise<boolean> {
+  if (!value) return false;
   request?.abort();
   setSelectedLocale(value);
   setDictionary(english);
   document.documentElement.lang = sourceLocale;
   try { storage?.setItem(preference, value); } catch { /* Storage is optional. */ }
-  if (value === sourceLocale) return;
+  if (value === sourceLocale) return true;
 
   const active = new AbortController();
   request = active;
   try {
     const layers = await client.loadLayers(value, { signal: active.signal });
-    if (active.signal.aborted || !layers.some(layer => Object.keys(layer.messages).length)) return;
+    if (active.signal.aborted) return true;
+    if (!layers.some(layer => Object.keys(layer.messages).length)) return false;
     setDictionary(overlayDictionary(english, layers));
     document.documentElement.lang = value;
-  } catch { /* The bundled dictionary covers unavailable translations. */ }
+    return true;
+  } catch { return active.signal.aborted; /* The bundled dictionary covers unavailable translations. */ }
   finally { if (request === active) request = undefined; }
 }
 

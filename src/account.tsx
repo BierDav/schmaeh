@@ -29,7 +29,7 @@ const writes = { ownedWrite: true };
 
 /** Switches the interface language and, when signed in, remembers it on the account. */
 export function chooseUiLocale(tag: string, signedIn: boolean) {
-  void setLocale(tag);
+  void setLocale(tag).then(works => { if (!works) pushToast(t("uiMissing", { language: languages()[tag] ?? tag })); });
   // The language still applies in this browser when the account can't be reached.
   if (signedIn) void callAction("account.update", { uiLocale: tag }).catch(() => {});
 }

@@ -32,7 +32,7 @@ export function Find(props: { onLeave?: () => void }) {
     timer = setTimeout(async () => {
       try {
         const answer: { texts: Found[] } = await callAction("texts.search", { query: words });
-        if (turn === asked) { setTexts(answer.texts); setFailed(false); setAt(0); }
+        if (turn === asked) { setTexts(answer.texts); setFailed(false); }
       } catch { if (turn === asked) { setTexts([]); setFailed(true); } }
     }, 160);
   });
@@ -85,7 +85,7 @@ export function Find(props: { onLeave?: () => void }) {
         <input
           ref={el => { field = el; }} type="search" value={query()} placeholder={t("findPlaceholder")} aria-label={t("findPlaceholder")} role="combobox" autocomplete="off"
           aria-expanded={open() && query().trim().length > 1 ? "true" : "false"} aria-controls="found" aria-activedescendant={hits().length ? `hit-${at()}` : undefined}
-          onFocus={() => setOpen(true)} onInput={event => { setQuery(event.currentTarget.value); setOpen(true); }} onKeyDown={keys}
+          onFocus={() => setOpen(true)} onInput={event => { setQuery(event.currentTarget.value); setAt(0); setOpen(true); }} onKeyDown={keys}
         />
         <span class="find-key" aria-hidden="true">{mod}K</span>
       </label>

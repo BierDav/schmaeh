@@ -162,7 +162,7 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
 }
 
 export function Items(props: { items: Item[]; sign: boolean; aside?: boolean }) {
-  return <ul class="items"><For each={props.items} keyed={item => `${item.id} ${item.amount}`}>{item => <>{ItemRow({ item: item(), sign: props.sign, aside: props.aside })}</>}</For></ul>;
+  return <Show when={props.items.length}><ul class="items"><For each={props.items} keyed={item => `${item.id} ${item.amount}`}>{item => <>{ItemRow({ item: item(), sign: props.sign, aside: props.aside })}</>}</For></ul></Show>;
 }
 
 export function Lately(props: { items: Happening[]; sign?: boolean }) {
