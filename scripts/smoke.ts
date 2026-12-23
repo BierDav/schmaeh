@@ -185,6 +185,13 @@ try {
   };
   assert.equal((await live())["app.new"], "Neu");
   await db`UPDATE drafts SET origin = 'ai', checked_at = NULL WHERE project = ${project} AND key = 'app.new'`;
+  // A changed voice looks at AI's texts again, and changing it back takes the doubt away.
+  const doubt = async () => ((await ok("texts", "list", project, "de-AT")).texts as { key: string; concern: { code: string } | null }[]).find(item => item.key === "app.new")!.concern?.code;
+  const { source: english } = (await ok("texts", "list", project, "de-AT")).texts.find((item: { key: string }) => item.key === "app.new");
+  await ok("languages", "describe", project, "de-AT", "--glossary", JSON.stringify({ [english]: "Frischware" }));
+  assert.equal(await doubt(), "glossary");
+  await ok("languages", "describe", project, "de-AT", "--glossary", '{"File":"Datei"}');
+  assert.equal(await doubt(), undefined);
   assert.equal((await ok("texts", "check", project, "de-AT", "--keys", "app.new")).changed, 1);
   assert.ok((await readText("app.new")).checkedAt);
 

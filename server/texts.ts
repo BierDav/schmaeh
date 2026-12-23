@@ -298,6 +298,25 @@ export async function markReplaced(db: SQL, project: string, locale: string, tex
   }
 }
 
+/** Looks at AI's texts again after the voice changed: what kept to the old words may break the new ones, and the other way round. */
+export async function recheckTexts(db: SQL, project: string, locale: string) {
+  const catalogId = await latestCatalogId(db, project);
+  const catalog = catalogId && await loadCatalog(db, project, catalogId);
+  if (!catalog) return;
+  const voice = await loadVoice(db, project, locale);
+  const rows = await db`SELECT key, value, concern, concern_detail FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}
+    AND origin = 'ai' AND checked_at IS NULL AND concern IS DISTINCT FROM 'replaced'` as { key: string; value: string; concern: string | null; concern_detail: unknown }[];
+  const changed = rows.flatMap(row => {
+    const entry = catalog.entries[row.key];
+    const now = entry ? concernAbout(row.key, entry, row.value, voice) : null;
+    const same = (now?.code ?? null) === row.concern && Bun.deepEquals(now?.detail ?? null, json(row.concern_detail));
+    return same ? [] : [{ key: row.key, concern: now?.code ?? null, detail: now?.detail ?? null }];
+  });
+  if (!changed.length) return;
+  await db`UPDATE drafts d SET concern = n.concern, concern_detail = n.detail FROM jsonb_to_recordset(${JSON.stringify(changed)}::text::jsonb) AS n(key text, concern text, detail jsonb)
+    WHERE d.project = ${project} AND d.catalog = ${catalogId} AND d.locale = ${locale} AND d.key = n.key AND d.origin = 'ai' AND d.checked_at IS NULL`;
+}
+
 /** Other ways to say one text. Nothing is saved. */
 export async function suggest(translate: Translator, catalog: Catalog, key: string, voice: Voice, wish: string | undefined, neighbours: Record<string, string>): Promise<string[]> {
   const entry = catalog.entries[key]!;

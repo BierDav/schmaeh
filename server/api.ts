@@ -17,7 +17,7 @@ import { emitProjectEvent, EVERY_PROJECT, subscribeProjectEvents } from "./event
 import { cancelTranslationJob, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
 import { aiProblem, NO_AI, problemOf } from "./problems";
 import {
-  channelOf, checkTexts, contextOf, entrySignature, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, previewVoice, publishLocaleBundle,
+  channelOf, checkTexts, contextOf, entrySignature, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, previewVoice, publishLocaleBundle, recheckTexts,
   searchTexts, sha, sortAnswers, suggest, textHistory, translationInput, undo, writeTexts, type Voice, type Writer,
 } from "./texts";
 import { noteLanguage, putAside, readWorkspace } from "./workspace";
@@ -681,6 +681,10 @@ export function createApi(
           const before = current && { name: current.name, parentLocale: current.parent_locale ?? "", instructions: current.instructions ?? "", glossary: current.glossary ?? {} };
           const what = !current ? "added" : current.removed_at ? "back" : Bun.deepEquals(before, { name, parentLocale, instructions, glossary }) ? "" : "voice";
           if (what) await noteLanguage(db, project, canonicalLocale, what, writerOf(access).author, what === "voice" ? before : undefined);
+          if (what === "voice" || what === "back") {
+            await recheckTexts(db, project, canonicalLocale);
+            emitProjectEvent(project, { type: "drafts", locale: canonicalLocale });
+          }
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           // Automatically kick off on-the-fly translation for newly added languages when AI is configured.
           const translate = describeOnly ? undefined : await translatorFor(access.user?.sub);
