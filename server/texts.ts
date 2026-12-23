@@ -302,15 +302,16 @@ export function sortAnswers(catalog: Catalog, keys: string[], output: Record<str
   return { good, rejected };
 }
 
-/** Marks texts that replace a sentence a person wrote, because the English changed. */
-export async function markReplaced(db: SQL, project: string, locale: string, texts: Record<string, { concern: Concern | null }>) {
+/** Marks texts that replace a sentence a person other than [except] wrote, because the English changed. */
+export async function markReplaced(db: SQL, project: string, locale: string, texts: Record<string, { concern: Concern | null }>, except = "") {
   const keys = Object.keys(texts);
   if (!keys.length) return;
-  const rows = await db`SELECT DISTINCT ON (key) key, value, catalog FROM drafts
-    WHERE project = ${project} AND locale = ${locale} AND key IN ${db(keys)} AND origin IN ('human', 'cli') ORDER BY key, updated_at DESC` as { key: string; value: string; catalog: string }[];
+  const rows = await db`SELECT DISTINCT ON (key) key, value, catalog, author FROM drafts
+    WHERE project = ${project} AND locale = ${locale} AND key IN ${db(keys)} AND origin IN ('human', 'cli')
+    ORDER BY key, updated_at DESC` as { key: string; value: string; catalog: string; author: string | null }[];
   for (const catalogId of new Set(rows.map(row => row.catalog))) {
     const old = await loadCatalog(db, project, catalogId);
-    for (const { key, value } of rows.filter(row => row.catalog === catalogId)) {
+    for (const { key, value } of rows.filter(row => row.catalog === catalogId && !(except && row.author === except))) {
       const entry = old?.entries[key];
       texts[key]!.concern = { code: "replaced", detail: { before: value, source: entry && entry.kind !== "local" ? entry.source : "" } };
     }

@@ -3,7 +3,7 @@ import { createApi } from "./api";
 import { proxyOptions } from "./ai";
 import { oauthConfig } from "./auth";
 import { bucket, Icons } from "./icons";
-import { startMaintenanceScheduler, syncSelfCatalog } from "./maintenance";
+import { handOver, startMaintenanceScheduler, syncSelfCatalog } from "./maintenance";
 import { AccountSettings, SecretBox } from "./settings";
 
 const db = Bun.env.DATABASE_URL ? new SQL({ url: Bun.env.DATABASE_URL, maxLifetime: 60 }) : undefined;
@@ -51,3 +51,15 @@ const server = Bun.serve({
 });
 
 console.log(`Schmaeh listening on ${server.url}`);
+
+// A new version replaces this one. Kubernetes waits 30 seconds, and all this takes 21 at most. Requests under way finish; an open event stream would never.
+process.once("SIGTERM", async () => {
+  const leave = async (patience: number) => {
+    if (db) await handOver(db, patience).catch(err => console.error("Could not hand over agents:", err instanceof Error ? err.message : err));
+  };
+  await leave(8_000);
+  await Promise.race([server.stop(), Bun.sleep(10_000)]);
+  // The last requests may have started an agent.
+  await leave(3_000);
+  process.exit(0);
+});
