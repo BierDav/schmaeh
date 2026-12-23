@@ -5,6 +5,7 @@ they cost. Nothing here runs in `bun test` or CI. Needs Nix (Postgres and Playwr
 
 ```sh
 bun tests/ux/run.ts                    # all tasks against this checkout
+bun tests/ux/presets.ts                # presets, examples, drafts, settings and tablet layout
 bun tests/ux/run.ts 3 7                # only tasks 3 and 7
 bun tests/ux/run.ts --root DIR --ui old   # another checkout, driven by the script for the old UI
 bun tests/ux/shots.ts OUT_DIR          # screenshots of the main screens; --many with 20 apps, some in 40 languages

@@ -85,7 +85,7 @@ export function Desk(props: {
     const { concern } = props.text, { source, kind } = props.text;
     if (!concern || !dirty() || !value() || concern.code === "replaced") return concern;
     const { voice } = props.list;
-    return concernAbout(id(), kind === "icu" ? { kind, source, args: props.text.args ?? [] } : { kind, source }, value(), voice);
+    return concernAbout(id(), kind === "icu" ? { kind, source, args: props.text.args ?? [] } : { kind, source }, value(), voice, props.list.sourceLocale);
   });
   /** The first translation of a text can be taken back only as a whole. */
   const wasMissing = () => { const last = history()?.find(item => !item.undone); return Boolean(last && !last.before && last.value === props.text.value); };
@@ -217,15 +217,16 @@ export function Desk(props: {
         <Sketch
           texts={props.list.texts} text={props.text} value={shown()} count={count()} lang={locale()} sourceLang={props.list.sourceLocale}
           onOpen={props.onOpen}
-        />
-        <Show when={counts().length}>
-          <div class="counts" role="radiogroup" aria-label={t("tryNumber")}>
-            <span>{t("tryNumber")}</span>
-            <For each={counts()}>{number => (
-              <button type="button" role="radio" aria-checked={count() === number ? "true" : "false"} onClick={() => setCount(number)}>{number}</button>
-            )}</For>
-          </div>
-        </Show>
+        >
+          <Show when={counts().length}>
+            <div class="counts" role="radiogroup" aria-label={t("tryNumber")}>
+              <span>{t("tryNumber")}</span>
+              <For each={counts()}>{number => (
+                <button type="button" role="radio" aria-checked={count() === number ? "true" : "false"} onClick={() => setCount(number)}>{number}</button>
+              )}</For>
+            </div>
+          </Show>
+        </Sketch>
       </div>
 
       <div class="desk-work">

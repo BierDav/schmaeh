@@ -33,6 +33,12 @@ const gitToken = {
   help: "Git access token, when the account's linked Git login is missing or expired",
 } as const satisfies Param;
 
+const presetVoice = {
+  instructions: { type: "string", help: "Dialect and tone instructions for the agent" },
+  glossary: { type: "json", help: 'Terms as {"source": "target"}; replaces the glossary' },
+  samples: { type: "json", help: "JSON array of four examples in the order returned by `presets try`" },
+} as const satisfies Record<string, Param>;
+
 /** Names are `<noun>.<verb>`; the CLI command is `schmaeh <noun> <verb>`. */
 export const actions = {
   "auth.status": { help: "Show the sign-in provider and who you are", method: "GET", path: "/api/auth/config" },
@@ -176,6 +182,39 @@ export const actions = {
       instructions: { type: "string", help: "Dialect and tone instructions" },
       glossary: { type: "json", help: 'Terms as {"source": "target"}' },
       skip: { type: "number", help: "Show another part of the app: 1, 2, …" },
+      focus: { type: "string", help: "Preview the screen containing this catalog key first" },
+    },
+  },
+
+  "presets.list": {
+    help: "List the voices to add a language with: built-in and workspace presets with examples", method: "GET", path: "/api/presets",
+    params: { in: { type: "string", help: "Language of names and instructions: en or de (default: en)" } },
+  },
+  "presets.create": {
+    help: "Create a workspace preset for use in any app", method: "POST", path: "/api/presets",
+    params: {
+      name: { type: "string", required: true, help: "What a language made from it is called" },
+      locale: { type: "string", required: true, help: "Tag a language gets from it, e.g. de-AT or de-AT-x-oma" },
+      ...presetVoice,
+    },
+  },
+  "presets.update": {
+    help: "Change a workspace preset. Existing languages keep their settings.", method: "PUT", path: "/api/presets/{preset}",
+    params: {
+      ifRevision: { type: "string", help: "Save only if the preset still has this revision" },
+      name: { type: "string", help: "What a language made from it is called" },
+      locale: { type: "string", help: "Tag a language gets from it, e.g. de-AT or de-AT-x-oma" },
+      ...presetVoice,
+    },
+  },
+  "presets.remove": { help: "Delete a workspace preset. Existing languages keep their settings.", method: "DELETE", path: "/api/presets/{preset}" },
+  "presets.try": {
+    help: "Let AI write the examples in a voice; saves nothing", method: "POST", path: "/api/presets/try",
+    params: {
+      name: { type: "string", required: true, help: "Name of the language or dialect" },
+      locale: { type: "string", required: true, help: "Its tag, e.g. de-AT-x-oma" },
+      instructions: { type: "string", help: "Dialect and tone instructions" },
+      glossary: { type: "json", help: 'Terms as {"source": "target"}' },
     },
   },
 

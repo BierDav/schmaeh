@@ -8,8 +8,29 @@ const screens: Screens = {
   round: async (page, goto) => { await goto("/p/hofladen/de-AT/round?of=look"); await page.waitForTimeout(400); },
   voice: async (page, goto) => { await goto("/p/hofladen/de-AT-x-wien/voice"); await page.locator(".voice-form").getByLabel("How it sounds").fill("Thick, strong Viennese. Say “du”."); await page.getByRole("button", { name: /Show me|Try this voice/ }).click(); await page.waitForTimeout(600); },
   voicenow: async (_, goto) => goto("/p/hofladen/de-AT-x-wien/voice"),
-  newlanguage: async (page, goto) => { await goto("/p/hofladen/new-language"); await page.waitForTimeout(500); },
-  styrian: async (page, goto) => { await goto("/p/hofladen/new-language"); await page.locator(".voice-form").getByLabel("Language or dialect").fill("Styrian"); await page.locator(".voice-form").getByLabel("How it sounds").fill("Styrian, warm and short. Say “du”."); await page.getByRole("button", { name: /Show me|Try this voice/ }).click(); await page.waitForTimeout(600); },
+  presets: async (page, goto) => { await goto("/p/hofladen/new-language"); await page.waitForTimeout(300); },
+  preset: async (page, goto) => { await goto("/p/hofladen/new-language?look=arabic"); await page.waitForTimeout(300); },
+  presetnone: async (page, goto) => { await goto("/p/hofladen/new-language?q=klingon"); await page.waitForTimeout(300); },
+  trypreset: async (page, goto) => { await goto("/p/hofladen/new-language?use=styrian"); await page.waitForTimeout(700); },
+  tryodd: async (page, goto) => {
+    await goto("/p/hofladen/new-language?use=styrian");
+    for (const [i, word] of ["Saturday", "Sonnabend"].entries()) await page.locator(".term input").nth(i).fill(word);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await page.waitForTimeout(500);
+    await page.locator(".trial-odd").click({ timeout: 800 }).catch(() => {});
+    await page.getByRole("button", { name: "Narrow screen" }).click();
+  },
+  tryarabic: async (page, goto) => { await goto("/p/hofladen/new-language?use=arabic"); await page.getByRole("button", { name: "Next screen" }).click(); await page.waitForTimeout(300); },
+  tryfind: async (page, goto) => { await goto("/p/hofladen/new-language?use=styrian"); await page.getByRole("button", { name: "Find a text" }).click(); await page.getByLabel("Search by wording or key").fill("basket"); await page.waitForTimeout(200); },
+  makepreset: async (page, goto) => {
+    await goto("/p/hofladen/new-language?make=viennese");
+    const dialog = page.locator("dialog[open]");
+    await dialog.getByLabel("Name", { exact: true }).fill("Grandma’s Viennese");
+    await dialog.getByRole("button", { name: "Warm" }).click();
+    await dialog.getByRole("button", { name: "Show examples" }).click();
+    await page.waitForTimeout(500);
+  },
+  general: async (_, goto) => goto("/settings"),
   project: async (_, goto) => goto("/p/hofladen"),
   failedapp: async (_, goto) => goto("/p/werkstatt"),
   fineapp: async (_, goto) => goto("/p/gipfelbuch"),

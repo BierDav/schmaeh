@@ -1,69 +1,75 @@
-/** Languages people can pick, and how a dialect without an official name gets its technical one. */
-import { t, languageName, type Key } from "./i18n";
+/** What languages are called, and how one without an official name gets its tag. */
+import { localeTag } from "../packages/client/src/protocol";
+import { languageNames } from "../shared/language-names";
+import { dialects, nameIn, presetTitle, type Preset } from "../shared/presets";
+import { languageName, spoken } from "./i18n";
 
-export type Suggestion = { locale: string; name: string; parentLocale: string; instructions: string };
-
-const common = ["de-AT", "de", "fr", "it", "es", "hu", "cs", "sk", "sl", "hr", "pl", "nl", "pt", "tr", "uk", "ro", "sv", "da", "ja", "de-CH", "en-GB", "bg", "el", "fi", "nb", "sr", "ar", "ko", "zh"];
-
-const dialects: { locale: string; name: Key; voice: Key }[] = [
-  { locale: "de-AT-x-wien", name: "dialectViennese", voice: "voiceViennese" },
-  { locale: "de-AT-x-mundart", name: "dialectAustrian", voice: "voiceAustrianDialect" },
-];
+declare const __SCHMAEH_LANGUAGES__: ReturnType<typeof languageNames>;
+const names = typeof __SCHMAEH_LANGUAGES__ === "undefined" ? languageNames() : __SCHMAEH_LANGUAGES__;
 
 const inLanguage = (ui: string, locale: string) => { try { return new Intl.DisplayNames([ui], { type: "language" }).of(locale); } catch { return undefined; } };
-/** What the two dialects are called when they were added in the interface's other language. */
-const dialectNames: Record<string, string[]> = { "de-AT-x-wien": ["Viennese", "Wienerisch"], "de-AT-x-mundart": ["Austrian dialect", "Österreichischer Dialekt"] };
-/** Dialects people type in themselves, in either language of the interface. */
-const regions: [name: Key, english: string, german: string][] = [
-  ["dialectStyrian", "Styrian", "Steirisch"], ["dialectTyrolean", "Tyrolean", "Tirolerisch"], ["dialectCarinthian", "Carinthian", "Kärntnerisch"],
-  ["dialectUpperAustrian", "Upper Austrian", "Oberösterreichisch"], ["dialectSalzburg", "Salzburg dialect", "Salzburgerisch"], ["dialectVorarlberg", "Vorarlberg dialect", "Vorarlbergerisch"],
-];
+/** Which of the two languages that presets are written in fits the interface. */
+export const presetLanguage = () => (spoken().startsWith("de") ? "de" : "en");
+/** A language in the language of the interface, also when only Schmäh has a name for it. */
+export function nameOf(locale: string) {
+  if (dialects[locale]) return nameIn(presetLanguage(), locale);
+  const local = languageName(locale);
+  return local === locale ? names[locale]?.[presetLanguage() === "de" ? 1 : 0] ?? locale : local;
+}
 
 /** A language that still has the name Schmäh gave it is shown in the language of the interface; a name somebody chose stays. */
 export function shownName(locale: string, stored: string): string {
-  const dialect = dialects.find(item => item.locale === locale);
   // A language that only has texts was never given a name, only its tag.
-  if (dialect) return stored === locale || dialectNames[locale]!.includes(stored) ? t(dialect.name) : stored;
-  if (stored === locale && !locale.includes("-x-")) return languageName(locale);
-  const region = regions.find(([, ...names]) => names.includes(stored));
-  if (region) return t(region[0]);
-  return stored && ["en", "de", "de-AT"].some(ui => inLanguage(ui, locale) === stored) ? languageName(locale) : stored;
+  if (stored === locale) return dialects[locale] || !locale.includes("-x-") ? nameOf(locale) : stored;
+  const known = dialects[locale]?.includes(stored) ? locale : Object.keys(dialects).find(tag => dialects[tag]!.includes(stored));
+  if (known) return nameOf(known);
+  return stored && (names[locale]?.includes(stored) || ["en", "de", "de-AT"].some(ui => inLanguage(ui, locale) === stored)) ? nameOf(locale) : stored;
 }
 
-export function suggestions(taken: string[]): Suggestion[] {
-  const plain = common.slice(0, 5).map((locale): Suggestion => ({ locale, name: languageName(locale), parentLocale: "", instructions: locale === "de-AT" ? t("voiceAustrian") : "" }));
-  const spoken = dialects.map((item): Suggestion => ({ locale: item.locale, name: t(item.name), parentLocale: taken.includes("de-AT") ? "de-AT" : "", instructions: t(item.voice) }));
-  return [plain[0]!, ...spoken, ...plain.slice(1)].filter(item => !taken.includes(item.locale));
+/** Names of all languages, in English, German and the language itself, with their tags. */
+const tags = new Map<string, string>();
+export const namesFor = (locale: string) => [...(dialects[locale] ?? []), ...(names[locale.replace(/-x-.*$/, "")] ?? []), ...(names[locale.split("-")[0]!] ?? [])];
+for (const [tag, labels] of [...Object.entries(dialects), ...Object.entries(names)]) {
+  for (const label of labels) if (!tags.has(label.toLowerCase())) tags.set(label.toLowerCase(), tag);
 }
 
-/** Names of all languages, in English, German and the language itself, with their tags. Two letters are enough for almost all of them. */
-let tags: Map<string, string> | undefined;
-function tagOf(wanted: string): string | undefined {
-  const [english, german] = ["en", "de"].map(ui => new Intl.DisplayNames([ui], { type: "language", fallback: "none" }));
-  if (!tags) {
-    tags = new Map();
-    const letters = [..."abcdefghijklmnopqrstuvwxyz"];
-    for (const tag of ["en-US", "pt-BR", "pt-PT", "es-419", "es-MX", "fr-CA", "fr-CH", "zh-Hans", "zh-Hant", "fil", "gsw", "yue", "nds", "hsb", ...letters.flatMap(a => letters.map(b => a + b))]) {
-      const name = Intl.getCanonicalLocales(tag)[0] === tag && english!.of(tag);
-      if (name) for (const known of [name, german!.of(tag), inLanguage(tag, tag)]) if (known && !tags.has(known.toLowerCase())) tags.set(known.toLowerCase(), tag);
-    }
-  }
-  if (tags.has(wanted)) return tags.get(wanted);
-  // Somebody who knows the tag can type it.
-  if (/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/.test(wanted)) try { const [tag] = Intl.getCanonicalLocales(wanted); if (english!.of(tag!.split("-")[0]!)) return tag; } catch {}
-}
-
-/** "French" is fr; "Styrian" is nobody's official language, so it becomes a dialect of what it is based on. */
-export function localeFor(name: string, parentLocale: string): string {
+/** The tag of a language that has a name of its own: "French" is fr. */
+export function knownTag(name: string): string | undefined {
   const wanted = name.trim().toLowerCase();
-  if (!wanted) return "";
-  for (const tag of common) {
-    const own = (() => { try { return new Intl.DisplayNames([tag], { type: "language" }).of(tag)?.toLowerCase(); } catch { return undefined; } })();
-    if (languageName(tag).toLowerCase() === wanted || own === wanted) return tag;
+  if (tags.has(wanted)) return tags.get(wanted);
+  if (/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/.test(wanted)) {
+    try {
+      const tag = new Intl.Locale(wanted);
+      if (Object.hasOwn(names, tag.language)) return localeTag(wanted);
+    } catch { /* An invented name can start like a tag. */ }
   }
-  const tag = tagOf(wanted);
-  if (tag) return tag;
-  const words = wanted.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").split(/[^a-z0-9]+/).filter(Boolean).map(word => word.slice(0, 8));
-  const base = parentLocale.replace(/-x-.*$/, "") || "de-AT";
-  return words.length ? `${base}-x-${words.slice(0, 3).join("-")}` : "";
+}
+
+/** What nobody has a tag for becomes a dialect of what it is based on. Apps then use the texts of that language where one is missing. */
+export function dialectTag(name: string, basis: string): string {
+  const words = name.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").split(/[^a-z0-9]+/).filter(Boolean).map(word => word.slice(0, 8));
+  // A name in other letters leaves nothing a tag may contain.
+  const own = words.length ? words.slice(0, 3).join("-") : name.trim() ? "own" : "";
+  return own && `${basis.replace(/-x-.*$/, "") || "de-AT"}-x-${own}`;
+}
+
+export const localeFor = (name: string, basis: string): string => knownTag(name) ?? dialectTag(name, basis);
+
+/** The language apps fall back to: the same tag, cut shorter and shorter (as packages/client does). */
+export function parentOf(locale: string, languages: string[]): string {
+  for (const parts = new Intl.Locale(locale).baseName.split("-"); parts.length; parts.pop()) {
+    const tag = parts.join("-");
+    if (tag !== locale && languages.includes(tag)) return tag;
+  }
+  return "";
+}
+
+/** A second voice for a language gets a tag of its own. Its tag must stay the same in both UI languages. */
+export function languageFrom(preset: Preset, taken: { locale: string; name: string; voice: string }[]) {
+  const existing = taken.find(item => item.locale === preset.locale);
+  const same = existing && (preset.own ? existing.name === preset.name : existing.voice === preset.instructions);
+  const secondary = existing && !same && (preset.own || preset.style);
+  const locale = secondary ? dialectTag(preset.own ? preset.name : preset.id, preset.locale) : preset.locale;
+  const name = secondary ? presetTitle(preset) : preset.name;
+  return { locale, name, added: taken.some(item => item.locale === locale) };
 }

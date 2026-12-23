@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import type { Catalog, Entry } from "../../packages/client/src/protocol";
 import { placeholders } from "../../packages/client/src/protocol";
+import { sampleTexts } from "../../shared/presets";
 import { iconOf, manyApps, otherPictures } from "./sample/icons";
 import { gipfelbuch, hofladen, kellerkino, parse, werkstatt, type SampleText } from "./sample/texts";
 
@@ -17,6 +18,8 @@ export type Control = {
   aiStatus: number;
   /** Whether the AI makes the mistakes in the sample texts. */
   aiSlips: boolean;
+  /** How many texts the AI leaves out of each answer. */
+  aiLosses: number;
   gitDown: boolean;
   /** The Git login has expired. */
   gitLoginExpired: boolean;
@@ -95,7 +98,10 @@ function filesOf(repo: Repo): { path: string; sha: string; content: string }[] {
   return Object.entries(files).map(([path, content]) => ({ path, content, sha: new Bun.CryptoHasher("sha1").update(`blob ${Buffer.byteLength(content)}\0${content}`).digest("hex") }));
 }
 
-const everything = new Map<string, SampleText>();
+/** What the examples of a preset are written from. */
+const examples = sampleTexts.map((en, i): SampleText => ({ key: `example.${i}`, en, de: ["Willkommen zurück, Anna!", "Dein Korb ist noch leer. Schau dich um!", "Änderungen speichern", "Das hat nicht geklappt. Bitte probier es noch einmal."][i]! }));
+
+const everything = new Map<string, SampleText>(examples.map(text => [text.en, text]));
 for (const text of [...stammtisch, ...kellerkino, ...werkstatt, ...gipfelbuch, ...farmShop(3)]) everything.set(text.en, text);
 
 const soft: [RegExp, string][] = [[/\bnicht\b/g, "ned"], [/\bNicht\b/g, "Ned"], [/\bnichts\b/g, "nix"], [/\bNichts\b/g, "Nix"], [/\bist\b/g, "is"]];
@@ -147,7 +153,7 @@ export function imitate(source: string, locale: string, voice: string, glossary:
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 export function startFakes(port = 0, initial: Partial<Control> = {}) {
-  const control: Control = { aiDelay: 0, aiStatus: 0, aiSlips: true, gitDown: false, gitLoginExpired: false, revision: 2, ...initial };
+  const control: Control = { aiDelay: 0, aiStatus: 0, aiSlips: true, aiLosses: 0, gitDown: false, gitLoginExpired: false, revision: 2, ...initial };
   const codes = new Map<string, string>();
   const objects = new Map<string, ArrayBuffer>();
   /** Who the sign-in page signs in next. */
@@ -164,7 +170,7 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
     const answer: Record<string, unknown> = {};
     // With a handful of texts a model takes its time; slips happen in the long batches of a run, each from one part of the app.
     const slips = control.aiSlips && input.entries.length > 6 && new Set(input.entries.map(entry => entry.key.split(".")[0])).size === 1;
-    for (const { key, source } of input.entries) {
+    for (const { key, source } of input.entries.slice(control.aiLosses)) {
       const plain = imitate(source, input.targetLocale, voice, glossary, false);
       if (input.variants) {
         const shorter = plain.replace(/^(Bitte|Noch) /, "").replace(/[.!]$/, "");
