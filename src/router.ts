@@ -49,6 +49,8 @@ export function withQuery(change: Record<string, string | undefined>): string {
 const seg = encodeURIComponent;
 export const projectUrl = (project: string) => `/p/${seg(project)}`;
 export const settingsUrl = (project: string) => `/p/${seg(project)}/settings`;
+/** The texts the app itself has, before any translation. */
+export const sourceUrl = (project: string) => `/p/${seg(project)}/source`;
 export const newLanguageUrl = (project: string) => `/p/${seg(project)}/new-language`;
 export const textsUrl = (project: string, locale: string, query: Record<string, string> = {}) => {
   const text = new URLSearchParams(query).toString();

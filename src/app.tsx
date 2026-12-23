@@ -3,7 +3,7 @@ import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 import { AccountPage, chooseUiLocale } from "./account";
 import mark from "./assets/mark.svg";
 import type { AuthConfig } from "./connect-types";
-import { auth, authError, forgetWorkspace, languageOf, loadWorkspace, onServerChange, refreshWorkspace, setAuth, setAuthError, workspace, type ProjectState } from "./data";
+import { auth, authError, forgetWorkspace, languageOf, loadWorkspace, onServerChange, refreshWorkspace, setAuth, setAuthError, workspace, type LanguageState, type ProjectState } from "./data";
 import { Find } from "./find";
 import { KeyOverview, showKeys } from "./keys";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t } from "./i18n";
@@ -14,13 +14,14 @@ import { NoLanguage } from "./pages/place";
 import { ProjectPage } from "./pages/project";
 import { RoundPage } from "./pages/round";
 import { SettingsPage } from "./pages/settings";
+import { SourcePage } from "./pages/source";
 import { TextsPage } from "./pages/texts";
 import { TodayPage } from "./pages/today";
 import { NewLanguagePage, VoicePage } from "./pages/voice";
 import { reportOf, waiting } from "./report";
 import { go, lastPlace, projectUrl, route, startRouter } from "./router";
 import { sayError } from "./text-actions";
-import { Failed, Icon, Kbd, Menu, Notice, projectName, Waiting } from "./ui";
+import { Failed, Icon, Kbd, Menu, Notice, projectName, tn, Waiting } from "./ui";
 
 const writes = { ownedWrite: true };
 const WANTED = "schmaeh.wantedPage";
@@ -64,6 +65,13 @@ function SignIn() {
 function Rail(props: { onGo: () => void }) {
   const here = () => route().parts;
   const needs = () => { const data = workspace(); return data ? reportOf(data).needsYou.length : 0; };
+  const stateMark = (project: ProjectState, language: LanguageState) => {
+    const look = waiting(workspace()!, project.project, language);
+    if (language.run) return <span class="busy" role="img" aria-label={t("aiWriting")} />;
+    if (language.problem) return <span class="badge" role="img" aria-label={t("markTrouble")}>!</span>;
+    if (look) return <span class="badge" title={tn("statusLook", look)}>{look}</span>;
+    return language.missing ? <span class="lacking" role="img" title={tn("statusMissing", language.missing)} aria-label={tn("statusMissing", language.missing)} /> : null;
+  };
   const rows = () => (workspace()?.projects ?? []).reduce((sum, project) => sum + 1 + project.languages.length, 0);
   const expanded = (project: ProjectState) => rows() <= 18 || here()[1] === project.project;
   return (
@@ -73,13 +81,14 @@ function Rail(props: { onGo: () => void }) {
       <ul class="rail-projects">
         <For each={workspace()?.projects ?? []} keyed={project => project.project}>{project => (
           <li>
-            <a class="sign" href={projectUrl(project().project)} aria-current={here()[0] === "p" && here()[1] === project().project && (here().length === 2 || here()[2] === "settings" || here()[2] === "new-language") ? "page" : undefined}>{projectName(project().project)}</a>
+            <a class="sign" href={projectUrl(project().project)} aria-current={here()[0] === "p" && here()[1] === project().project && (here().length === 2 || here()[2] === "settings" || here()[2] === "new-language" || here()[2] === "source") ? "page" : undefined}>{projectName(project().project)}</a>
+            <Show when={project().problem}><span class="badge" role="img" aria-label={t("gitTrouble")}>!</span></Show>
             <Show when={expanded(project()) && project().languages.length}>
               <ul>
                 <For each={project().languages} keyed={language => language.locale}>{language => (
                   <li><a class="rail-link" href={lastPlace(project().project, language().locale)} aria-current={here()[0] === "p" && here()[1] === project().project && here()[2] === language().locale ? "page" : undefined}>
                     <span>{language().name}</span>
-                    <Show when={language().run} fallback={<Show when={waiting(workspace()!, project().project, language())}><span class="badge">{waiting(workspace()!, project().project, language())}</span></Show>}><span class="busy" role="img" aria-label={t("aiWriting")} /></Show>
+                    {stateMark(project(), language())}
                   </a></li>
                 )}</For>
               </ul>
@@ -126,7 +135,7 @@ function Page() {
     if (first === "connect" || first === "account") return first;
     if (first !== "p" || !project) return "none";
     if (!second) return `project ${project}`;
-    if (second === "settings" || second === "new-language") return `${second} ${project}`;
+    if (second === "settings" || second === "new-language" || second === "source") return `${second} ${project}`;
     if (!third) return `texts ${project} ${second}`;
     return third === "voice" ? `voice ${project} ${second}` : third === "round" ? `round ${project} ${second} ${route().query.get("of") ?? "look"}` : "none";
   };
@@ -144,6 +153,7 @@ function Page() {
           <Show when={known(project)} fallback={<ProjectPage project={project} />}>
             {kind === "settings" ? <SettingsPage project={project} />
               : kind === "new-language" ? <NewLanguagePage project={project} />
+              : kind === "source" ? <SourcePage project={project} />
               : (
                 <Show when={!workspace() || languageOf(project, language)} fallback={<NoLanguage project={project} locale={language} />}>
                   {kind === "texts" ? <TextsPage project={project} locale={language} />
@@ -162,7 +172,7 @@ const pageTitle = () => {
   const [first, project, locale, view] = route().parts;
   const language = workspace()?.projects.find(item => item.project === project)?.languages.find(item => item.locale === locale)?.name;
   const names = first === "connect" ? [t("connectTitle")] : first === "account" ? [t("account")] : first === "p" && project
-    ? [locale === "settings" ? t("settings") : locale === "new-language" ? t("newLanguageTitle") : view === "voice" ? `${t("voice")}, ${language ?? locale}` : language ?? locale ?? "", projectName(project)] : [];
+    ? [locale === "settings" ? t("settings") : locale === "new-language" ? t("newLanguageTitle") : locale === "source" ? t("sourceTexts") : view === "voice" ? `${t("voice")}, ${language ?? locale}` : language ?? locale ?? "", projectName(project)] : [];
   return [...names.filter(Boolean), "Schmäh"].join(" – ");
 };
 

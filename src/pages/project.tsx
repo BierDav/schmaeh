@@ -1,11 +1,11 @@
 /** One app: what it needs, which languages it speaks, what happened. */
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { loadWorkspace, projectOf, workspace, workspaceError, type LanguageState, type ProjectState } from "../data";
-import { t } from "../i18n";
+import { languageName, t } from "../i18n";
 import { callAction } from "../live";
 import { problemText } from "../problems";
 import { reportOf, toLook, untouched } from "../report";
-import { lastPlace, newLanguageUrl, settingsUrl, voiceUrl } from "../router";
+import { lastPlace, newLanguageUrl, settingsUrl, sourceUrl, voiceUrl } from "../router";
 import { Failed, Icon, Notice, projectName, Sign, tn, Waiting, when } from "../ui";
 import { bringBack } from "./place";
 import { fetchTexts, Items, Lately, Running } from "./today";
@@ -68,6 +68,11 @@ function Languages(props: { project: ProjectState }) {
     <section class="languages">
       <header><h2>{t("languages")}</h2><Show when={props.project.texts !== null}><a class="button" href={newLanguageUrl(props.project.project)}><Icon name="plus" size={13} />{t("addLanguage")}</a></Show></header>
       <ul class="language-rows">
+        <Show when={props.project.texts !== null}>
+          <li>
+            <a class="language" href={sourceUrl(props.project.project)}><strong>{languageName(props.project.sourceLocale)}</strong><span>{t("sourceRow")}</span></a>
+          </li>
+        </Show>
         <For each={props.project.languages} fallback={<li class="hint">{props.project.texts === null ? t("languagesLater") : t("languagesNone")}</li>}>{language => (
           <li>
             <a class="language" href={lastPlace(props.project.project, language.locale)}>

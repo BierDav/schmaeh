@@ -90,8 +90,10 @@ export function TextsPage(props: { project: string; locale: string }) {
   }
   const show = (which: Filter) => go(withQuery({ show: which === "all" ? undefined : which, text: undefined, q: query() || undefined }), { replace: true });
 
+  /** What can be marked without looking at it: the odd ones wait for a decision. */
+  const readable = () => shown().filter(text => unseen(text) && !needsLook(text));
   async function readAll() {
-    const texts = shown().filter(unseen);
+    const texts = readable();
     if (await checkText(props.project, props.locale, texts)) {
       pushToast(tn("markedRead", texts.length), "success", { label: t("undo"), run: () => void checkText(props.project, props.locale, texts, false) });
     }
@@ -107,9 +109,11 @@ export function TextsPage(props: { project: string; locale: string }) {
     document.addEventListener("keydown", onKey);
     const more = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) setLimit(current => current + 120); }, { root: null, rootMargin: "600px" });
     if (sentinel) more.observe(sentinel);
-    if (asked()) reveal(asked()!);
     return () => { document.removeEventListener("keydown", onKey); more.disconnect(); };
   });
+
+  // The list arrives after the address does.
+  createEffect(() => (list() ? asked() : undefined), key => { if (key) reveal(key); });
 
   const chip = (which: Filter, label: string) => (
     <button type="button" class="chip" aria-pressed={filter() === which ? "true" : "false"} onClick={() => show(which)}>{label} <span>{count(which).toLocaleString()}</span></button>
@@ -153,11 +157,11 @@ export function TextsPage(props: { project: string; locale: string }) {
                 <Show when={count("unread") || filter() === "unread"}>{chip("unread", t("notRead"))}</Show>
                 <Show when={count("missing") || filter() === "missing"}>{chip("missing", t("missing"))}</Show>
               </div>
-              <Show when={filter() === "unread" && oldest()}><p class="hint">{t("unreadNote", { when: when(oldest()) })}</p></Show>
+              <Show when={filter() === "unread" && oldest()}><p class="hint">{t("unreadNote", { when: when(oldest()) })}<Show when={count("unread") - readable().length}>{odd => ` ${tn("oddStay", odd())}`}</Show></p></Show>
               <Show when={filter() !== "all" && count(filter())}>
                 <div class="list-actions">
                   <a class="button" href={roundUrl(props.project, props.locale, filter() as RoundOf)}>{t("oneByOne")}</a>
-                  <Show when={filter() === "unread"}><button type="button" onClick={() => void readAll()}>{tn("markAllRead", count("unread"))}</button></Show>
+                  <Show when={filter() === "unread" && readable().length}>{amount => <button type="button" onClick={() => void readAll()}>{tn("markAllRead", amount())}</button>}</Show>
                   <Show when={filter() === "missing" && language() && project()}>
                     <button type="button" disabled={Boolean(language()!.run)} onClick={() => void translate([{ project: project()!, language: language()! }])}>{t("letAi")}</button>
                   </Show>
@@ -177,7 +181,7 @@ export function TextsPage(props: { project: string; locale: string }) {
           <section class="detail" aria-label={t("chosenText")}>
             <Show when={asked()}><p class="back"><a href={withQuery({ text: undefined })}><Icon name="back" />{t("backToList")}</a><span><Sign project={props.project} link /> {language()?.name ?? props.locale}</span></p></Show>
             <Show when={selected()?.key} keyed fallback={<Show when={asked()} fallback={<p class="hint">{t("chooseText")}</p>}><Notice title={t("textGone")}>{t("textGoneText")}</Notice></Show>}>
-              {_key => <Show when={selected()}>{text => <Desk project={props.project} list={list()!} text={text()} onDone={done} onOpen={key => { open(key); reveal(key); }} />}</Show>}
+              {_key => <Show when={selected()}>{text => <Desk onward={filter() !== "all"} project={props.project} list={list()!} text={text()} onDone={done} onOpen={key => { open(key); reveal(key); }} />}</Show>}
             </Show>
           </section>
         </div>

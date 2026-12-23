@@ -290,7 +290,7 @@ try {
   console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, history, report, ETag, SDK delivery, API tokens, CLI and lasting logins.");
 } finally {
   await db.begin(async tx => {
-    for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "translation_jobs", "text_changes", "rejected_texts", "project_connections"]) {
+    for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "translation_jobs", "text_changes", "rejected_texts", "language_changes", "project_connections"]) {
       await tx`DELETE FROM ${tx(table)} WHERE project = ${project}`;
     }
     for (const table of ["sessions", "api_tokens", "user_settings", "set_aside"]) await tx`DELETE FROM ${tx(table)} WHERE subject = ${subject}`;

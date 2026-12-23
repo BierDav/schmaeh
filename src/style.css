@@ -158,6 +158,8 @@ details[open] > summary > .icon { rotate: 180deg; }
 .rail-link[aria-current] { background: var(--paper); font-weight: 600; }
 .rail-projects { display: grid; gap: 1.1rem; }
 .rail-projects > li > .sign { margin: 0 .5rem .3rem; }
+.rail-projects > li > .badge { vertical-align: middle; }
+.lacking { width: .6rem; height: .6rem; margin-right: .4rem; border: 1.5px solid var(--slate); border-radius: 50%; }
 .rail-projects .sign[aria-current] { outline: 2px solid var(--ink); outline-offset: 2px; }
 .connect-link { justify-content: flex-start; color: var(--slate); }
 .busy { width: .85rem; height: .85rem; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--enamel-ink); animation: turn 1s linear infinite; }
@@ -190,7 +192,7 @@ details[open] > summary > .icon { rotate: 180deg; }
 .avatar { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: var(--ink); color: var(--paper); font-weight: 600; object-fit: cover; }
 .avatar.large { width: 3.5rem; height: 3.5rem; font-size: 1.4rem; }
 .only-phone { display: none; }
-@media (hover: none) { .only-keys { display: none !important; } }
+@media (hover: none), (max-width: 860px) { .only-keys { display: none !important; } }
 .veil { display: none; }
 
 /* Pages */
@@ -313,7 +315,8 @@ details[open] > summary > .icon { rotate: 180deg; }
 .why p { font-weight: 500; }
 .why blockquote { font: 1.0625rem/1.4 var(--serif); }
 .sources { display: grid; gap: .5rem; }
-.sources div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: .75rem; align-items: baseline; }
+/* The English starts where the translation starts, so that the two can be compared line by line. */
+.sources div { display: grid; gap: .1rem; padding-inline: calc(.95rem + 1px); }
 .sources dt { color: var(--slate); font-size: .9375rem; }
 .sources dd { font-size: 1.125rem; }
 .area { position: relative; display: grid; }
@@ -435,6 +438,15 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 .connect-form .more > .pair, .other-source { margin-top: .6rem; }
 .other-source { display: grid; gap: 1rem; max-width: 40rem; justify-items: stretch; }
 .other-source > button { justify-self: start; }
+
+/* The app's own texts */
+.source { max-width: 820px; }
+.source > .lead { margin-bottom: 1.25rem; }
+.source-part { margin-top: 1.75rem; }
+.source-part h2 { margin-bottom: .35rem; font-size: .9375rem; color: var(--slate); }
+.source-part li { padding: .45rem 0; border-top: 1px solid var(--line); font-size: 1.125rem; }
+.source-part a { text-decoration: none; }
+.source-part a:hover { text-decoration: underline; text-underline-offset: .2em; }
 
 /* Settings and account */
 .setting { display: grid; gap: .8rem; padding: 1.75rem 0; border-top: 1px solid var(--line); scroll-margin-top: 5rem; }
