@@ -321,3 +321,31 @@ export function pluralForms(source: string, locale: string): string[] {
   const order = ["zero", "one", "two", "few", "many", "other"];
   return [...exact, ...grammar.sort((a, b) => order.indexOf(a) - order.indexOf(b))];
 }
+
+/**
+ * Texts that show a voice well: sentences, texts that speak to somebody and texts with glossary terms, from all over the
+ * app and no two that begin alike. [skip] turns the page.
+ */
+export function sampleKeys(sourceOf: (key: string) => string, keys: string[], glossary: Record<string, string>, skip: number, size: number): string[] {
+  const parts = partsOf(keys);
+  const terms = Object.keys(glossary).map(term => term.toLowerCase());
+  const score = (key: string) => {
+    const source = sourceOf(key).toLowerCase(), words = source.split(/\s+/).length;
+    return (words >= 4 ? 2 : 0) + Math.min(words, 12) / 12 + (/\b(you|your|yours)\b/.test(source) ? 2 : 0) + (terms.some(term => source.includes(term)) ? 4 : 0);
+  };
+  const left = keys.map(key => ({ key, score: score(key), start: sourceOf(key).toLowerCase().split(/\s+/).slice(0, 2).join(" ") })).sort((a, b) => b.score - a.score);
+  const ranked: string[] = [], starts = new Map<string, number>(), taken = new Map<string, number>();
+  const pages = Math.max(1, Math.ceil(keys.length / size)), wanted = ((skip % pages) + 1) * size;
+  while (left.length && ranked.length < wanted) {
+    let best = 0, most = -Infinity;
+    for (const [i, item] of left.entries()) {
+      const worth = item.score - 3 * (starts.get(item.start) ?? 0) - (taken.get(parts.get(item.key)!) ?? 0);
+      if (worth > most) { best = i; most = worth; }
+    }
+    const [item] = left.splice(best, 1);
+    ranked.push(item!.key);
+    starts.set(item!.start, (starts.get(item!.start) ?? 0) + 1);
+    taken.set(parts.get(item!.key)!, (taken.get(parts.get(item!.key)!) ?? 0) + 1);
+  }
+  return ranked.slice((skip % pages) * size);
+}

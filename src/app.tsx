@@ -64,11 +64,12 @@ function SignIn() {
 
 function Rail(props: { onGo: () => void }) {
   const here = () => route().parts;
+  const failing = () => { const data = workspace(); return Boolean(data && reportOf(data).needsYou.some(item => item.kind === "ai" || item.kind === "git")); };
   const needs = () => { const data = workspace(); return data ? reportOf(data).needsYou.length : 0; };
   const stateMark = (project: ProjectState, language: LanguageState) => {
     const look = waiting(workspace()!, project.project, language), put = look ? 0 : toLook(language);
     if (language.run) return <span class="busy" role="img" aria-label={t("aiWriting")} />;
-    if (language.problem) return <span class="badge" role="img" aria-label={t("markTrouble")}>!</span>;
+    if (language.problem) return <span class="badge failed" role="img" aria-label={t("markTrouble")}>!</span>;
     if (look) return <span class="badge" title={tn("statusLook", look)}>{look}</span>;
     if (put) return <span class="badge quiet" title={tn("statusLook", put)}>{put}</span>;
     return language.missing ? <span class="lacking" title={tn("statusMissing", language.missing)} aria-label={tn("statusMissing", language.missing)} role="img">{language.missing.toLocaleString()}</span> : null;
@@ -78,12 +79,12 @@ function Rail(props: { onGo: () => void }) {
   return (
     <nav class="rail" aria-label={t("navigation")} onClick={event => { if ((event.target as Element).closest("a")) props.onGo(); }}>
       <a class="brand" href="/"><img src={mark} alt="" width="30" height="30" /><span>Schmäh</span></a>
-      <a class="rail-link" href="/" aria-current={route().path === "/" ? "page" : undefined}>{t("today")}<Show when={needs()}><span class="badge">{needs()}</span></Show></a>
+      <a class="rail-link" href="/" aria-current={route().path === "/" ? "page" : undefined}>{t("today")}<Show when={needs()}><span class={["badge", { failed: failing() }]}>{needs()}</span></Show></a>
       <ul class="rail-projects">
         <For each={workspace()?.projects ?? []} keyed={project => project.project}>{project => (
           <li>
             <a class="sign" href={projectUrl(project().project)} aria-current={here()[0] === "p" && here()[1] === project().project && (here().length === 2 || here()[2] === "settings" || here()[2] === "new-language" || here()[2] === "source") ? "page" : undefined}>{projectName(project().project)}</a>
-            <Show when={project().problem}><span class="badge" role="img" aria-label={t("gitTrouble")}>!</span></Show>
+            <Show when={project().problem}><span class="badge failed" role="img" aria-label={t("gitTrouble")}>!</span></Show>
             <Show when={expanded(project()) && project().languages.length}>
               <ul>
                 <For each={project().languages} keyed={language => language.locale}>{language => (

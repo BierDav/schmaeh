@@ -20,6 +20,7 @@ const icons = {
   plus: "M8 3v10M3 8h10",
   menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h7",
   undo: "M5.5 3L2.5 6l3 3M2.5 6h6.75a4 4 0 1 1 0 8H6",
+  edit: "M3 13l.7-2.9L10.8 3l2.2 2.2-7.1 7.1L3 13Z",
   settings: "M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5M9.5 3v4M6.5 9v4",
   today: "M2.5 3.5h11v9h-11zM2.5 6.5h11M5.5 9.5h5",
 } as const;

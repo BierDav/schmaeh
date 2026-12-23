@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { matchSeen, needsLook, partName, partsOf, unseen, type Text } from "../../shared/texts";
 import { languageOf, loadTexts, projectOf, textsError, textsOf, unsentText } from "../data";
-import { Desk, type Outcome } from "../desk";
+import { Desk, reasonFor, type Outcome } from "../desk";
 import { t } from "../i18n";
 import { pushToast } from "../live";
 import { go, roundUrl, route, withQuery, type RoundOf } from "../router";
@@ -124,7 +124,9 @@ export function TextsPage(props: { project: string; locale: string }) {
   const row = (text: Text) => {
     const half = () => unsentText(props.project, props.locale, text.key);
     const state = () => (text.value === null ? "missing" : needsLook(text) ? "look" : unseen(text) ? "unread" : "ok");
-    const label = () => (text.value === null ? t("missing") : needsLook(text) ? t("worthALook") : unseen(text) ? t("notRead") : "");
+    // In a list of nothing but odd texts, what is odd about each says more than that it is.
+    const why = () => (filter() === "look" && text.value !== null && text.concern ? reasonFor(text.concern) : "");
+    const label = () => (text.value === null ? t("missing") : needsLook(text) ? (why() ? "" : t("worthALook")) : unseen(text) ? t("notRead") : "");
     return (
       <li>
         <button type="button" class="row" data-text={text.key} data-state={state()} aria-current={selected()?.key === text.key ? "true" : undefined} onClick={() => open(text.key)}>
@@ -132,6 +134,7 @@ export function TextsPage(props: { project: string; locale: string }) {
           <span class="row-text">
             <Show when={text.value !== null} fallback={<Said kind={text.kind} value={text.source} lang={list()!.sourceLocale} />}><Said kind={text.kind} value={text.value!} lang={props.locale} /></Show>
             <span class="row-source">{half() !== undefined ? <em>{t("unfinished")}</em> : null}<Show when={text.value !== null}><Said kind={text.kind} value={text.source} lang={list()!.sourceLocale} /></Show></span>
+            <Show when={why()}><span class="row-why">{why()}</span></Show>
           </span>
           <Show when={label()}><span class="row-state">{label()}</span></Show>
         </button>

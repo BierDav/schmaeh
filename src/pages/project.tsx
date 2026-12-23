@@ -63,29 +63,28 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState }) 
   const facts = createMemo((): { text: string; to: string; look?: boolean }[] => {
     const { language } = props, [project, locale] = at();
     return [
-      ...(toLook(language) ? [{ text: tn("statusLook", toLook(language)), to: textsUrl(project, locale, { show: "look" }), look: true }] : []),
-      ...(language.missing ? [{ text: tn("statusMissing", language.missing), to: textsUrl(project, locale, { show: "missing" }) }] : []),
+      { text: t("statusWritten", { done: done(), total: total() }), to: textsUrl(project, locale) },
       ...(language.unseen ? [{ text: tn("statusUnread", language.unseen), to: textsUrl(project, locale, { show: "unread" }) }] : []),
       ...(language.oldVoice ? [{ text: tn("statusOldVoice", language.oldVoice), to: voiceUrl(project, locale) }] : []),
+      ...(toLook(language) ? [{ text: tn("statusLook", toLook(language)), to: textsUrl(project, locale, { show: "look" }), look: true }] : []),
     ];
   });
   return (
     <li class="tongue">
       <div class="tongue-what">
         <h3><a href={lastPlace(...at())}>{props.language.name}</a></h3>
-        <a class="tongue-voice" href={voiceUrl(...at())} title={t("voice")}>{props.language.voice || t("voiceNone")}</a>
+        <Show when={why()}>{reason => (
+          <div class="tongue-trouble">
+            <p><span class="badge failed" aria-hidden="true">!</span>{tn("aiTrouble", props.language.missing)}</p>
+            <p>{reason().what} {t("happenedAt", { when: when(props.language.problem!.at) })} {reason().todo}</p>
+          </div>
+        )}</Show>
+        <a class="tongue-voice" href={voiceUrl(...at())} title={t("voice")}><span>{props.language.voice || t("voiceNone")}</span><Icon name="edit" size={14} /></a>
         <Show when={props.language.run} fallback={
-          <>
-            <div class="tongue-state">
-              <span class="coverage" role="img" aria-label={t("coverage", { done: done(), total: total() })}><span style={{ width: `${total() ? (done() / total()) * 100 : 0}%` }} /></span>
-              <p>
-                <Show when={facts().length} fallback={t("statusFine")}>
-                  <For each={facts()}>{fact => <a href={fact.to} data-look={fact.look ? "" : undefined}>{fact.text}</a>}</For>
-                </Show>
-              </p>
-            </div>
-            <Show when={why()}>{reason => <p class="trouble">{tn("aiTrouble", props.language.missing)}. {reason().what} {t("happenedAt", { when: when(props.language.problem!.at) })} {reason().todo}</p>}</Show>
-          </>
+          <div class="tongue-state">
+            <span class="coverage" aria-hidden="true"><span style={{ width: `${total() ? (done() / total()) * 100 : 0}%` }} /></span>
+            <p><For each={facts()}>{fact => <a href={fact.to} data-look={fact.look ? "" : undefined}>{fact.text}</a>}</For></p>
+          </div>
         }>
           {run => (
             <div class="tongue-state">
@@ -100,9 +99,10 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState }) 
           <Show when={toLook(props.language)}>{amount => <a class="button primary" href={roundUrl(...at(), "look")}>{tn("lookHere", amount())}</a>}</Show>
           <Show when={why()?.help === "account"}><a class="button primary" href="/account#ai">{t("openAiSettings")}</a></Show>
           <Show when={untouched(props.language)}>
-            <button type="button" class={toLook(props.language) || why()?.help === "account" ? "" : "primary"} disabled={busy()} onClick={start}>{why() ? t("tryAgain") : t("letAi")}</button>
+            <button type="button" class={toLook(props.language) || why()?.help === "account" ? "" : "primary"} disabled={busy()} onClick={start}>{why() ? t("tryAgain") : tn("letAiWrite", untouched(props.language))}</button>
             <a class="button plain" href={roundUrl(...at(), "missing")}>{t("writeYourself")}</a>
           </Show>
+          <Show when={!toLook(props.language) && !untouched(props.language)}><a class="button" href={textsUrl(...at())}>{t("openTexts")}</a></Show>
         </Show>
       </div>
     </li>
@@ -112,18 +112,19 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState }) 
 function Languages(props: { project: ProjectState }) {
   return (
     <section class="languages">
+      <header>
+        <h2>{t("languages")}</h2>
+        <Show when={props.project.texts !== null}><a class={["button", { primary: !props.project.languages.length }]} href={newLanguageUrl(props.project.project)}><Icon name="plus" size={13} />{t("addLanguage")}</a></Show>
+      </header>
       <ul class="tongues">
         <For each={props.project.languages} keyed={language => language.locale} fallback={<li class="hint">{props.project.texts === null ? t("languagesLater") : t("languagesNone")}</li>}>
           {language => <LanguageRow project={props.project} language={language()} />}
         </For>
         <Show when={props.project.texts !== null}>
-          <li class="tongue">
-            <div class="tongue-what"><h3><a href={sourceUrl(props.project.project)}>{languageName(props.project.sourceLocale)}</a></h3><p class="tongue-voice">{t("sourceRow")}</p></div>
-            <div class="actions"><a class="button" href={newLanguageUrl(props.project.project)}><Icon name="plus" size={13} />{t("addLanguage")}</a></div>
-          </li>
+          <li class="aside"><span><strong>{languageName(props.project.sourceLocale)}</strong> {t("sourceRow")}</span><a href={sourceUrl(props.project.project)}>{t("openTexts")}</a></li>
         </Show>
         <For each={props.project.removed}>{language => (
-          <li class="removed"><span>{t("removedNote", { name: language.name })}</span><button type="button" class="link" onClick={() => void bringBack(props.project.project, language.locale, language.name)}>{t("bringBack")}</button></li>
+          <li class="aside"><span>{t("removedNote", { name: language.name })}</span><button type="button" class="link" onClick={() => void bringBack(props.project.project, language.locale, language.name)}>{t("bringBack")}</button></li>
         )}</For>
       </ul>
     </section>

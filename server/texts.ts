@@ -6,7 +6,7 @@ import type { SQL } from "bun";
 import type { LocaleContext, TranslationInput } from "./ai";
 import type { Translator } from "./settings";
 import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Entry, type Messages } from "../packages/client/src/protocol";
-import { concernAbout, matchSeen, partsOf, placeOf, type Concern, type Origin, type Text } from "../shared/texts";
+import { concernAbout, matchSeen, partsOf, placeOf, sampleKeys, type Concern, type Origin, type Text } from "../shared/texts";
 
 export const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
 export type Writer = { origin: Origin; author: string | null; jobId?: string };
@@ -325,38 +325,10 @@ export async function suggest(translate: Translator, catalog: Catalog, key: stri
   return [...new Set(answers.filter((answer): answer is string => isValidText(answer) && compatible(entry, answer)))].slice(0, 4);
 }
 
-export type Sample = { key: string; kind: Text["kind"]; source: string; now: string | null; then: string | null };
+export type Sample = { key: string; kind: Text["kind"]; source: string; now: string | null; then: string | null; /** Whether the language has this text already. */ written: boolean };
 
-/**
- * Texts that show a voice well: sentences, texts that speak to somebody and texts with glossary terms, from all over the
- * app and no two that begin alike. [skip] turns the page.
- */
-export function sampleKeys(catalog: Catalog, keys: string[], glossary: Record<string, string>, skip: number, size: number): string[] {
-  const parts = partsOf(keys);
-  const terms = Object.keys(glossary).map(term => term.toLowerCase());
-  const sourceOf = (key: string) => { const entry = catalog.entries[key]!; return entry.kind === "local" ? "" : entry.source; };
-  const score = (key: string) => {
-    const source = sourceOf(key).toLowerCase(), words = source.split(/\s+/).length;
-    return (words >= 4 ? 2 : 0) + Math.min(words, 12) / 12 + (/\b(you|your|yours)\b/.test(source) ? 2 : 0) + (terms.some(term => source.includes(term)) ? 4 : 0);
-  };
-  const left = keys.map(key => ({ key, score: score(key), start: sourceOf(key).toLowerCase().split(/\s+/).slice(0, 2).join(" ") })).sort((a, b) => b.score - a.score);
-  const ranked: string[] = [], starts = new Map<string, number>(), taken = new Map<string, number>();
-  const pages = Math.max(1, Math.ceil(keys.length / size)), wanted = ((skip % pages) + 1) * size;
-  while (left.length && ranked.length < wanted) {
-    let best = 0, most = -Infinity;
-    for (const [i, item] of left.entries()) {
-      const worth = item.score - 3 * (starts.get(item.start) ?? 0) - (taken.get(parts.get(item.key)!) ?? 0);
-      if (worth > most) { best = i; most = worth; }
-    }
-    const [item] = left.splice(best, 1);
-    ranked.push(item!.key);
-    starts.set(item!.start, (starts.get(item!.start) ?? 0) + 1);
-    taken.set(parts.get(item!.key)!, (taken.get(parts.get(item!.key)!) ?? 0) + 1);
-  }
-  return ranked.slice((skip % pages) * size);
-}
-
-const PREVIEW = { asked: 12, shown: 6 };
+const PREVIEW = { asked: 12, changed: 6, shown: 5 };
+/** [same] counts the texts that would stay as they are, of which some are among the samples. */
 export type Preview = { own: boolean; same: number; samples: Sample[] };
 
 /** Real texts as they are and as a changed voice would say them, those that change first. Nothing is saved. */
@@ -370,7 +342,8 @@ export async function previewVoice(db: SQL, translate: Translator, project: stri
   const all = Object.entries(catalog.entries).filter(([, entry]) => entry.kind !== "local").map(([key]) => key).sort();
   // AI never writes over people, so a preview of their texts would promise something that does not happen.
   const byAi = all.filter(key => !["human", "cli"].includes(own.get(key)?.origin ?? ""));
-  const keys = sampleKeys(catalog, byAi.length ? byAi : all, voice.glossary, skip, PREVIEW.asked);
+  const sourceOf = (key: string) => { const entry = catalog.entries[key]!; return entry.kind === "local" ? "" : entry.source; };
+  const keys = sampleKeys(sourceOf, byAi.length ? byAi : all, voice.glossary, skip, PREVIEW.asked);
   const write = async (as: Voice, which: string[]): Promise<Record<string, { value: string }>> => (which.length
     ? sortAnswers(catalog, which, await translate(catalog.sourceLocale, as.locale, which.map(key => translationInput(key, catalog.entries[key]!)), contextOf(as)), as).good : {});
   // Where a text is missing, only the saved voice's own attempt shows what the change does.
@@ -378,14 +351,14 @@ export async function previewVoice(db: SQL, translate: Translator, project: stri
   const [good, earlier] = await Promise.all([write(voice, keys), saved ? loadVoice(db, project, voice.locale).then(old => write(old, keys.filter(key => !own.has(key)))) : ({} as Record<string, { value: string }>)]);
   const samples = keys.map((key): Sample => {
     const entry = catalog.entries[key]!;
-    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: good[key]?.value ?? null };
+    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: good[key]?.value ?? null, written: own.has(key) };
   });
   const changes = (sample: Sample) => sample.then !== null && sample.then !== sample.now;
   return {
     // Whether "now" is this language or the one it is based on.
     own: Boolean(saved) || own.size > 0,
     same: samples.filter(sample => sample.then !== null && !changes(sample)).length,
-    // Where something changes, the rest is only counted; where nothing does, seeing it is the proof.
-    samples: (samples.some(changes) ? samples.filter(changes) : samples).slice(0, PREVIEW.shown),
+    // Those that change come first; a few that do not show how far the change goes.
+    samples: [...samples.filter(changes).slice(0, PREVIEW.changed), ...samples.filter(sample => !changes(sample)).slice(0, Math.max(2, PREVIEW.shown - samples.filter(changes).length))],
   };
 }

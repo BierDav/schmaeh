@@ -126,6 +126,9 @@ page, fixed tabs, a page of its own for AI runs, several texts editable at once.
 | 4 | Flow 7.75: in a round, a long sketch pushes the buttons and the other wordings below the fold on a desktop. | On wide screens the sketch is on the left and the question on the right; in lists the buttons stay in sight. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 | 5 | The same blind reviewer: the panel around the sketch is mostly empty and not level with the text beside it. | The panel fits its content and starts on the same line as the question. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 | 6 | Looks, both reviewers of review 1: Settings and Account are plain forms next to the rest, and show every technical field all the time. | What is set is said in a sentence with the choices in it; the fields for another source, another AI service and tokens open on request. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
+| 7 | An app's page repeats Today's large items and pushes its languages below the fold; three reviewers missed the voice and the progress of each language there. | The page is a list of its languages: how each sounds, how far it is, what is worth a look, and the one or two things to do about it. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
+| 8 | Red means both "failed" and "worth a look", so a routine check looks as serious as a failure. | Yellow is worth a look, red has failed, green is live. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
+| 9 | The voice page is a form that opens with an empty box, although people come because of how the app's sentences sound. | It opens with sentences of the app; what AI is told stands beside them, the trial comes before saving, and name and fallback are one plain sentence each. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 
 The fake AI made its slips in every batch of more than 6 texts, so also in the preview of a voice that rules them out. Now it makes them only
 in batches from one part of the app, which is what a run sends. What the seed writes, and so every start state, is the same as for the baseline.
@@ -150,3 +153,11 @@ while typing; the voice trial compares the old voice with the new one also where
 ("summit" was taken for a sum); line breaks at the end are not saved; "Mark as read" clears the list; taking a voice back stops its rewrite; choosing a
 text is a step that Back takes back; messages appear in the free corner at the bottom left; the filters fit on one line; the phone list says what the
 dots mean; the log of a run reads like the rest.
+
+From the blind pair of round 7, fixed without a round: a failure starts with a mark and a headline and says the rest in normal colour; "Add a language" sits in the
+heading of the languages; a finished language has a button to open its texts; the counts say what they count ("70 of them not read yet"). From the pair of
+round 8: Today's number is red while something has failed, the note around a reason is quieter, items worth a look have the yellow dot on Today too, and
+the list of texts worth a look gives the reason instead of repeating that they are. From the pair of round 9: a trial also shows texts that would stay as they
+are, says once what the grey lines are, and the sentence about missing texts says what people see instead of "based on".
+
+Task 6 found its save button through `.voice-form`, which no longer contains it since round 9; it now looks in the whole form. Steps and cost are the same.

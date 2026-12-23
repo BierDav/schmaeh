@@ -1,20 +1,21 @@
 /** How AI should sound in one language, tried on real texts before anything goes live. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { plain, readable } from "../../shared/texts";
+import { plain, readable, sampleKeys } from "../../shared/texts";
 import type { Preview, Sample } from "../../server/texts";
 import { keepVoice, languageOf, loadTexts, loadWorkspace, projectOf, refreshWorkspace, textsError, textsOf, unsentVoice } from "../data";
-import { t } from "../i18n";
+import { t, tx } from "../i18n";
 import { localeFor, suggestions, type Suggestion } from "../languages";
 import { callAction, pushToast, RequestError } from "../live";
 import { problemText } from "../problems";
 import { go, projectUrl, textsUrl } from "../router";
 import { sayError } from "../text-actions";
-import { Failed, Icon, projectName, Said, Sign, tn, Waiting } from "../ui";
+import { Choice, Failed, Icon, projectName, Said, Sign, tn, Waiting } from "../ui";
 import { LanguageHead } from "./place";
 import { stopping } from "./today";
 
 const writes = { ownedWrite: true };
 type Term = { from: string; to: string };
+const differs = (sample: Sample) => sample.then !== sample.now;
 
 /** Marks the words that differ, because that is what people compare. */
 function Changed(props: { before: string | null; after: string; lang: string; kind: Sample["kind"] }) {
@@ -41,7 +42,8 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
   const [parent, setParent] = createSignal(first.parentLocale, writes);
   const [instructions, setInstructions] = createSignal(first.instructions, writes);
   const [terms, setTerms] = createSignal<Term[]>(termsOf(first.glossary), writes);
-  const [preview, setPreview] = createSignal<Preview | undefined>(undefined, writes);
+  const [preview, setPreview] = createSignal<(Preview & { voice: string }) | undefined>(undefined, writes);
+  const [renaming, setRenaming] = createSignal(!props.locale || first.name !== props.start.name, writes);
   const [trying, setTrying] = createSignal(false, writes);
   const [failed, setFailed] = createSignal("", writes);
   const [skip, setSkip] = createSignal(0, writes);
@@ -67,7 +69,31 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
     setInstructions(props.start.instructions);
     setTerms(termsOf(props.start.glossary));
     setPreview(undefined);
+    setRenaming(!props.locale);
   }
+
+  /** The language whose texts stand for how the app sounds today: this one, the one it is based on, or else the app's own. */
+  const shown = () => (props.locale ? props.locale : parent());
+  const listed = () => textsOf(props.project, shown() || project()?.languages[0]?.locale || "");
+  createEffect(() => (project()?.texts ? shown() || project()?.languages[0]?.locale : ""), from => { if (from && !textsOf(props.project, from)) void loadTexts(props.project, from); });
+  const today = createMemo(() => {
+    const texts = new Map((listed()?.texts ?? []).map(text => [text.key, text])), written = [...texts.values()].filter(text => text.value !== null);
+    // The same texts a trial begins with: AI's, because it never writes over people.
+    const byAi = written.filter(text => text.origin !== "human" && text.origin !== "cli"), spoken = byAi.length ? byAi : written;
+    const own = Boolean(shown()) && spoken.length > 0;
+    const keys = sampleKeys(key => texts.get(key)!.source, own ? spoken.map(text => text.key) : [...texts.keys()], props.start.glossary, 0, props.locale ? 5 : 3);
+    return { own, samples: keys.map(key => texts.get(key)!) };
+  });
+  const parentName = () => languageOf(props.project, parent())?.name ?? t("english");
+  /** What the grey line under each sample is. */
+  const older = () => {
+    const changed = preview()!.samples.filter(differs);
+    if (!changed.length) return "";
+    if (!changed.some(item => item.now)) return t("greyEnglish");
+    if (!preview()!.own) return t("greyOther", { name: parentName() });
+    return changed.every(item => !item.written) ? t("greyOldVoice") : t("greyNow");
+  };
+  const outdated = () => preview() && preview()!.voice !== JSON.stringify(voice());
 
   /** What AI could do with the new voice right away. */
   const offer = (): "rewrite" | "write" | "" => (!voiceChanged() || language()?.run ? "" : language()?.byAi ? "rewrite" : language()?.missing ? "write" : "");
@@ -92,7 +118,8 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
     setFailed("");
     setSkip(next);
     try {
-      setPreview(await callAction("languages.preview", { project: props.project, locale: locale(), ...voice(), skip: next }) as Preview);
+      const asked = voice();
+      setPreview({ ...(await callAction("languages.preview", { project: props.project, locale: locale(), ...asked, skip: next }) as Preview), voice: JSON.stringify(asked) });
     } catch (cause) {
       setFailed(cause instanceof RequestError && cause.problem ? problemText(cause.problem).what : cause instanceof Error ? cause.message : t("unexpectedError"));
     } finally { setTrying(false); }
@@ -118,27 +145,20 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
   }
 
   return (
-    <div class="voice">
-      <form class="voice-form" onSubmit={event => { event.preventDefault(); void save(props.locale ? "only" : "write"); }} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void hear(); } }}>
+    <form class="voice" onSubmit={event => { event.preventDefault(); void save(props.locale ? "only" : "write"); }} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void hear(); } }}>
+      <div class="voice-form">
         <Show when={!props.locale}>
           <div class="picks">
             <p class="label">{t("pickLanguage")}</p>
             <div class="chips"><For each={suggestions(taken())}>{item => <button type="button" class="chip" aria-pressed={picked()?.locale === item.locale && name() === item.name ? "true" : "false"} onClick={() => choose(item)}>{item.name}</button>}</For></div>
           </div>
         </Show>
-        <div class="pair">
+        <Show when={renaming()}>
           <label>{props.locale ? t("nameLabel") : t("nameLabelNew")}<input value={name()} onInput={event => setName(event.currentTarget.value)} placeholder={t("namePlaceholder")} required autocomplete="off" /></label>
-          <label>{t("basedOn")}
-            <select value={parent()} onChange={event => setParent(event.currentTarget.value)}>
-              <option value="">{t("basedOnNothing")}</option>
-              <For each={(project()?.languages ?? []).filter(item => item.locale !== props.locale)}>{item => <option value={item.locale} selected={parent() === item.locale}>{item.name}</option>}</For>
-            </select>
-          </label>
-        </div>
-        <p class="hint">{parent() ? t("basedOnHint", { parent: languageOf(props.project, parent())?.name ?? parent() }) : t("basedOnNothingHint")}</p>
+        </Show>
         <Show when={clash()}><p class="trouble" role="alert">{t("languageExists", { name: name() })}</p></Show>
         <label>{t("howItSounds")}
-          <textarea rows={5} value={instructions()} onInput={event => setInstructions(event.currentTarget.value)} placeholder={t("howItSoundsPlaceholder")} />
+          <textarea class="spoken-to" rows={props.locale ? 4 : 3} value={instructions()} onInput={event => setInstructions(event.currentTarget.value)} placeholder={t("howItSoundsPlaceholder")} />
         </label>
         <fieldset class="terms">
           <legend>{t("terms")}</legend>
@@ -154,62 +174,82 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
             </div>
           )}</For>
         </fieldset>
+        <p class="voice-base">
+          {tx("fallsBack", { parent: <Choice label={t("basedOn")} value={parent()} options={[["", t("english")], ...(project()?.languages ?? []).filter(item => item.locale !== props.locale).map((item): [string, string] => [item.locale, item.name])]} onChoose={setParent} /> })}
+        </p>
+        <Show when={!renaming()}><p class="voice-base">{t("calledName", { name: name() })} <button type="button" class="link" onClick={() => { setRenaming(true); setTimeout(() => document.querySelector<HTMLElement>(".voice-form input")?.focus()); }}>{t("rename")}</button></p></Show>
+      </div>
 
-        <div class="voice-save">
-          <Show
-            when={props.locale}
-            fallback={
-              <>
-                <button type="submit" class="primary" disabled={saving() || !locale() || clash()}>{name().trim() ? tn("addAndWrite", project()?.texts ?? 0, { name: name().trim() }) : t("addLanguage")}</button>
-                <button type="button" disabled={saving() || !locale() || clash()} onClick={() => void save("only")}>{t("addOnly")}</button>
-                <p class="hint">{t("addHint", { project: projectName(props.project) })}</p>
-                <Show when={changed()}><p class="not-saved">{t("languageNotSaved")} <button type="button" class="link" onClick={discard}>{t("startOver")}</button></p></Show>
-              </>
-            }
-          >
-            <Show when={offer()}>
-              <button type="button" class="primary" disabled={saving()} onClick={() => void save(offer() as "rewrite")}>{offer() === "rewrite" ? tn("saveAndRewrite", language()!.byAi) : tn("saveAndWrite", language()!.missing)}</button>
-            </Show>
-            <button type="submit" class={offer() ? "" : "primary"} disabled={saving() || !changed()}>{offer() === "rewrite" ? t("saveForNew") : offer() ? t("saveOnly") : t("saveVoice")}</button>
-            <p class="hint">
-              {!changed() ? t("voiceUnchanged") : offer() === "rewrite" ? t("rewriteAll") : offer() ? t("writeAll") : t("saveForNewHint")}
-              {voiceChanged() && language()?.byPeople ? ` ${tn("peopleStay", language()!.byPeople)}` : ""}
-            </p>
-            <Show when={changed()}><p class="not-saved">{t("voiceNotSaved")} <button type="button" class="link" onClick={discard}>{t("discard")}</button></p></Show>
-            <Show when={!voiceChanged() && !language()?.run && language()?.oldVoice}>
-              {amount => <p class="old-voice"><span>{tn("oldVoice", amount())}</span> <button type="button" class="link" disabled={saving()} onClick={() => void save("rewrite")}>{t("rewriteThem")}</button></p>}
-            </Show>
-          </Show>
-        </div>
-      </form>
-
-      <section class="voice-try" aria-label={t("tryTitle")}>
+      <section class="sounds" aria-label={preview() ? t("then") : t("soundsNow")}>
         <header>
-          <h2>{t("tryTitle")}</h2>
+          <h2>{preview() ? (outdated() ? t("thenBefore") : t("then")) : !today().own ? t("saysEnglish") : props.locale ? t("soundsNow") : t("saysNow", { name: parentName() })}</h2>
           <button type="button" disabled={trying() || !locale() || !project()?.texts} onClick={() => void hear()}>{trying() ? t("trying") : preview() ? t("tryAgainVoice") : t("tryIt")}</button>
         </header>
         <Show when={failed()}><p class="trouble" role="alert">{failed()}</p></Show>
-        <Show when={preview()} fallback={<Show when={trying()} fallback={<p class="hint">{project()?.texts ? t("tryText") : t("tryNoTexts")}</p>}><Waiting lines={6} /></Show>}>
-          {result => (
-            <div data-stale={trying() ? "" : undefined}>
-              <Show when={result().samples.some(item => item.now) && result().same}>
-                {same => <p class="try-same">{result().samples.some(item => item.then !== null && item.then !== item.now) ? tn("trySame", same()) : t("tryAllSame")}</p>}
-              </Show>
-              <div class="try-names" aria-hidden="true"><span>{!result().samples.some(item => item.now) ? t("english") : result().own ? t("now") : languageOf(props.project, parent())?.name ?? t("now")}</span><span>{t("then")}</span></div>
-              <ol class="tries">
-                <For each={result().samples}>{sample => (
-                  <li>
-                    <p><Said kind={sample.kind} value={sample.now ?? sample.source} lang={sample.now ? locale() : "en"} /></p>
-                    <p>{sample.then ? <Changed before={sample.now} after={sample.then} kind={sample.kind} lang={locale()} /> : <span class="hint">{t("tryRejected")}</span>}</p>
-                  </li>
-                )}</For>
+        <Show when={preview()} fallback={
+          <Show when={project()?.texts} fallback={<p class="hint">{t("tryNoTexts")}</p>}>
+            <Show when={listed()} fallback={<Show when={project()?.languages.length} fallback={<p class="hint">{t("tryText")}</p>}><Waiting lines={6} /></Show>}>
+              <ol class="tries" data-stale={trying() ? "" : undefined}>
+                <For each={today().samples}>{text => <li><p><Said kind={text.kind} value={today().own ? text.value! : text.source} lang={today().own ? shown() : "en"} /></p></li>}</For>
               </ol>
+              <p class="hint">{props.locale ? t("tryText") : t("tryTextNew")}</p>
+            </Show>
+          </Show>
+        }>
+          {result => (
+            <div data-stale={trying() || outdated() ? "" : undefined}>
+              <Show when={result().samples.some(differs)}>
+                <p class="hint">{older()}</p>
+                <ol class="tries">
+                  <For each={result().samples.filter(differs)}>{sample => (
+                    <li>
+                      <p>{sample.then ? <Changed before={sample.now} after={sample.then} kind={sample.kind} lang={locale()} /> : <span class="hint">{t("tryRejected")}</span>}</p>
+                      <p class="older"><Said kind={sample.kind} value={sample.now ?? sample.source} lang={sample.now ? locale() : "en"} /></p>
+                    </li>
+                  )}</For>
+                </ol>
+              </Show>
+              <Show when={result().same}>
+                {same => (
+                  <>
+                    <h3 class="try-same">{result().samples.some(differs) ? tn("trySame", same()) : t("tryAllSame")}</h3>
+                    <ol class="tries stays"><For each={result().samples.filter(item => !differs(item))}>{sample => <li><p><Said kind={sample.kind} value={sample.then!} lang={locale()} /></p></li>}</For></ol>
+                  </>
+                )}
+              </Show>
               <button type="button" class="link" disabled={trying()} onClick={() => void hear(skip() + 1)}>{t("tryOther")}</button>
             </div>
           )}
         </Show>
       </section>
-    </div>
+
+      <div class="voice-save">
+        <Show
+          when={props.locale}
+          fallback={
+            <>
+              <button type="submit" class="primary" disabled={saving() || !locale() || clash()}>{name().trim() ? tn("addAndWrite", project()?.texts ?? 0, { name: name().trim() }) : t("addLanguage")}</button>
+              <button type="button" disabled={saving() || !locale() || clash()} onClick={() => void save("only")}>{t("addOnly")}</button>
+              <p class="hint">{t("addHint", { project: projectName(props.project) })}</p>
+              <Show when={changed()}><p class="not-saved">{t("languageNotSaved")} <button type="button" class="link" onClick={discard}>{t("startOver")}</button></p></Show>
+            </>
+          }
+        >
+          <Show when={offer()}>
+            <button type="button" class="primary" disabled={saving()} onClick={() => void save(offer() as "rewrite")}>{offer() === "rewrite" ? tn("saveAndRewrite", language()!.byAi) : tn("saveAndWrite", language()!.missing)}</button>
+          </Show>
+          <button type="submit" class={offer() ? "" : "primary"} disabled={saving() || !changed()}>{offer() === "rewrite" ? t("saveForNew") : offer() ? t("saveOnly") : t("saveVoice")}</button>
+          <p class="hint">
+            {!changed() ? t("voiceUnchanged") : offer() === "rewrite" ? t("rewriteAll") : offer() ? t("writeAll") : t("saveForNewHint")}
+            {voiceChanged() && language()?.byPeople ? ` ${tn("peopleStay", language()!.byPeople)}` : ""}
+          </p>
+          <Show when={changed()}><p class="not-saved">{t("voiceNotSaved")} <button type="button" class="link" onClick={discard}>{t("discard")}</button></p></Show>
+          <Show when={!voiceChanged() && !language()?.run && language()?.oldVoice}>
+            {amount => <p class="old-voice"><span>{tn("oldVoice", amount())}</span> <button type="button" class="link" disabled={saving()} onClick={() => void save("rewrite")}>{t("rewriteThem")}</button></p>}
+          </Show>
+        </Show>
+      </div>
+    </form>
   );
 }
 
