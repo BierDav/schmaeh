@@ -454,7 +454,7 @@ export function createApi(
 
         if (!jobId && request.method === "GET") {
           const jobs = await db`SELECT id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys,
-            current_chunk, total_chunks, message, started_at, updated_at, finished_at
+            current_chunk, total_chunks, message, problem, reused_keys, rewrites, started_at, updated_at, finished_at
             FROM translation_jobs WHERE project = ${project}
             ORDER BY started_at DESC LIMIT 100`;
           return data({ jobs });
@@ -489,7 +489,7 @@ export function createApi(
         const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
           default_channel, default_locale, linked_user_id, linked_username, updated_at,
           auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
-          last_maintenance_at, last_maintenance_status, last_maintenance_summary
+          last_maintenance_at, last_maintenance_status, last_maintenance_summary, synced_at
           FROM project_connections WHERE project = ${project}`;
         if (!conn) return notFound();
 
@@ -673,6 +673,8 @@ export function createApi(
               instructions = excluded.instructions,
               glossary = excluded.glossary,
               removed_at = NULL,
+              voice_changed_at = CASE WHEN (project_locales.instructions, project_locales.glossary, project_locales.parent_locale)
+                IS DISTINCT FROM (excluded.instructions, excluded.glossary, excluded.parent_locale) THEN now() ELSE project_locales.voice_changed_at END,
               updated_at = now()
             RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });

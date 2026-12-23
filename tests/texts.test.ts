@@ -9,7 +9,7 @@ import english from "../src/i18n/en.json";
 
 const items = "{count, plural, =0 {No boxes} one {# box} other {# boxes}}";
 const text = (key: string, source: string, more: Partial<Text> = {}): Text => ({
-  key, kind: "text", source, value: null, origin: null, author: null, updatedAt: null, concern: null, checkedAt: null, checkedBy: null, rejected: null, parentValue: null, ...more,
+  key, kind: "text", source, value: null, live: false, origin: null, author: null, updatedAt: null, concern: null, checkedAt: null, checkedBy: null, rejected: null, parentValue: null, ...more,
 });
 
 test("reads a text with believable values", () => {
@@ -86,7 +86,7 @@ test("gives languages and dialects a tag", () => {
 
 test("reports each cause once, the worst first, and brings back what has grown", () => {
   const language = (locale: string, more: Partial<LanguageState> = {}): LanguageState => ({
-    locale, name: locale, parentLocale: "", missing: 0, rejected: 0, unseen: 0, odd: 0, examples: [], byAi: 0, byPeople: 0, lastWrittenAt: null, run: null, problem: null, ...more,
+    locale, name: locale, parentLocale: "", missing: 0, rejected: 0, unseen: 0, odd: 0, examples: [], byAi: 0, byPeople: 0, oldVoice: 0, lastWrittenAt: null, run: null, problem: null, ...more,
   });
   const project = (name: string, languages: LanguageState[], more: Partial<ProjectState> = {}): ProjectState => ({
     project: name, provider: "gitea", host: "", owner: "", repo: "", branch: "main", texts: 10, sourceLocale: "en", fetchedAt: null, fetching: false,

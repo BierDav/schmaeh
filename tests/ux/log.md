@@ -77,3 +77,10 @@ type a value; now they type what they see ("12,50 €") and Schmäh puts the pla
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Old | 23 | 19 | 50 | 55 | 50 | 20 | 22 | 43 | 50 | 62 | 394 |
 | New | 5 | 0 | 5 | 25 | 8 | 12 | 1 | 13 | 7 | 13 | 89 |
+
+### Full review 1, reviewer c2
+
+Real use 8.5, Navigation 8.5, Flow 8, **Trust 6.5**, Looks 8.5, Coherence 8.5. Trust: "This is live" on texts of a run that has not finished, a
+stopped rewrite says nothing about what is live and can't be continued, unsaved voice changes are lost, counts and times differ
+between screens. Flow: ⌘↵ does nothing after picking a suggestion in a round, focus stays in the field when judging. 17 bugs
+listed, all reproduced or explained below.

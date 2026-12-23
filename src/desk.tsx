@@ -255,8 +255,8 @@ export function Desk(props: {
               <button type="button" class="plain" onClick={() => edit(saved())}>{t("discard")}</button>
             </Show>
           </div>
-          <p class="live-note" data-state={dirty() ? "unsaved" : saved() ? "live" : "missing"}>
-            {dirty() ? t("stateUnsaved") : saved() ? t("stateLive") : t("stateMissing", { language: props.text.parentValue ? parentName() : languageName(props.list.sourceLocale) })}
+          <p class="live-note" data-state={dirty() ? "unsaved" : !saved() ? "missing" : props.text.live ? "live" : "waiting"}>
+            {dirty() ? t("stateUnsaved") : saved() ? (props.text.live ? t("stateLive") : languageOf(props.project, locale())?.run ? t("stateWaiting") : t("stateNotLive")) : t("stateMissing", { language: props.text.parentValue ? parentName() : languageName(props.list.sourceLocale) })}
           </p>
         </form>
 

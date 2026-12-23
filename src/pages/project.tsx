@@ -11,7 +11,7 @@ import { bringBack } from "./place";
 import { fetchTexts, Items, Lately, Running } from "./today";
 
 const writes = { ownedWrite: true };
-type Job = { id: string; locale: string; locale_name: string; status: string; total_keys: number; completed_keys: number; failed_keys: number; problem?: string | null; started_at: string; logs?: { ts: string; level: string; msg: string }[] };
+type Job = { id: string; reused_keys: number; rewrites: boolean; locale: string; locale_name: string; status: string; total_keys: number; completed_keys: number; failed_keys: number; problem?: string | null; started_at: string; logs?: { ts: string; level: string; msg: string }[] };
 
 export function LanguageStatus(props: { language: LanguageState }) {
   const parts = () => {
@@ -20,8 +20,8 @@ export function LanguageStatus(props: { language: LanguageState }) {
     if (language.run) return t("statusWriting", { done: language.run.done, total: language.run.total });
     if (toLook(language)) result.push(tn("statusLook", toLook(language)));
     if (untouched(language)) result.push(tn("statusMissing", untouched(language)));
-    const calm = language.unseen - language.odd;
-    if (calm > 0) result.push(tn("statusUnread", calm));
+    if (language.unseen) result.push(tn("statusUnread", language.unseen));
+    if (language.oldVoice) result.push(tn("statusOldVoice", language.oldVoice));
     return result.join(", ") || t("statusFine");
   };
   return <>{parts()}</>;
@@ -52,7 +52,7 @@ function Runs(props: { project: string }) {
                 <button type="button" class="link" aria-expanded={open()?.id === job.id ? "true" : "false"} onClick={() => void inspect(job)}>
                   {job.locale_name || job.locale}, {when(job.started_at)}
                 </button>
-                <span class="hint"> {t("runCounts", { done: job.completed_keys, total: job.total_keys, failed: job.failed_keys })}{job.problem ? ` ${problemText(job.problem).what}` : ""}</span>
+                <span class="hint"> {[tn(job.rewrites ? "ranRewrote" : "ranWrote", job.completed_keys - job.reused_keys), job.reused_keys ? tn("runCarried", job.reused_keys) : "", job.failed_keys ? tn("ranMissed", job.failed_keys) : ""].filter(Boolean).join(", ")}.{job.problem ? ` ${problemText(job.problem).what}` : ""}</span>
                 <Show when={open()?.id === job.id}><pre>{(open()?.logs ?? []).map(entry => `${new Date(entry.ts).toLocaleTimeString()}  ${entry.msg}`).join("\n")}</pre></Show>
               </li>
             )}</For>

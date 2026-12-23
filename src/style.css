@@ -331,7 +331,7 @@ details[open] > summary > .icon { rotate: 180deg; }
 .live-note::before { content: ""; flex: none; width: .5rem; height: .5rem; border-radius: 50%; border: 1.5px solid var(--slate); }
 .live-note[data-state="live"] { color: var(--pine); }
 .live-note[data-state="live"]::before { background: currentColor; border-color: currentColor; }
-.live-note[data-state="unsaved"]::before { border-color: var(--enamel-ink); }
+.live-note[data-state="unsaved"]::before, .live-note[data-state="waiting"]::before { border-color: var(--enamel-ink); }
 .counts { display: flex; align-items: center; gap: .35rem; font-size: .9375rem; color: var(--slate); }
 .counts button { min-width: 2.25rem; min-height: 2.25rem; padding: .2rem .5rem; margin-left: .2rem; }
 .counts button[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
@@ -403,7 +403,8 @@ button.sk:hover:not(:disabled) { color: var(--ink); }
 .term input { color: var(--ink); }
 .term button { min-height: 2.25rem; padding: 0; }
 .voice-save { display: flex; flex-wrap: wrap; gap: .625rem; }
-.voice-save .hint { flex-basis: 100%; }
+.voice-save .hint, .old-voice { flex-basis: 100%; }
+.old-voice { font-size: .9375rem; }
 .voice-try { display: grid; gap: 1rem; padding: 1.4rem 1.5rem 1.75rem; border-radius: 12px; background: var(--ground); position: sticky; top: 5.5rem; max-height: calc(100dvh - 7rem); overflow-y: auto; }
 .voice-try > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .voice-try [data-stale] { opacity: .5; }
