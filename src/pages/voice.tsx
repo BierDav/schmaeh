@@ -219,7 +219,7 @@ export function VoiceForm(props: { project: string; locale?: string; fresh?: { p
               <button type="submit" class="primary" disabled={saving() || clash()}>{tn("addAndWrite", project()?.texts ?? 0, { name: name().trim() || props.start.name })}</button>
               <button type="button" disabled={saving() || clash()} onClick={() => void save("only")}>{t("addOnly")}</button>
               <p class="hint">{t("addHint", { project: projectName(props.project) })}</p>
-              <Show when={changed()}><p class="not-saved">{t("languageNotSaved")} <button type="button" class="link" onClick={discard}>{t("startOver")}</button></p></Show>
+              <Show when={changed()}><p class="not-saved">{t("languageNotSaved")} <button type="button" class="link" disabled={trying()} onClick={discard}>{t("startOver")}</button></p></Show>
             </>
           }
         >
