@@ -1,7 +1,7 @@
 /** One app: what it needs, which languages it speaks, what happened. */
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { loadWorkspace, projectOf, workspace, workspaceError, type LanguageState, type ProjectState } from "../data";
-import { languageName, t } from "../i18n";
+import { languageName, region, t } from "../i18n";
 import { callAction } from "../live";
 import { problemText } from "../problems";
 import { reportOf, toLook, untouched } from "../report";
@@ -53,7 +53,7 @@ function Runs(props: { project: string }) {
                   {job.locale_name || job.locale}, {when(job.started_at)}
                 </button>
                 <span class="hint"> {[tn(job.rewrites ? "ranRewrote" : "ranWrote", job.completed_keys - job.reused_keys), job.reused_keys ? tn("runCarried", job.reused_keys) : "", job.failed_keys ? tn("ranMissed", job.failed_keys) : ""].filter(Boolean).join(", ")}.{job.problem ? ` ${problemText(job.problem).what}` : ""}</span>
-                <Show when={open()?.id === job.id}><pre>{(open()?.logs ?? []).map(entry => `${new Date(entry.ts).toLocaleTimeString()}  ${entry.msg}`).join("\n")}</pre></Show>
+                <Show when={open()?.id === job.id}><ol class="run-log"><For each={open()?.logs ?? []}>{entry => <li><time datetime={entry.ts}>{new Date(entry.ts).toLocaleTimeString(region())}</time>{entry.msg}</li>}</For></ol></Show>
               </li>
             )}</For>
           </ul>

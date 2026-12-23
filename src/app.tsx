@@ -8,7 +8,7 @@ import { Find } from "./find";
 import { KeyOverview, showKeys } from "./keys";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t } from "./i18n";
 import { project as uiProject } from "./i18n/catalog";
-import { actionUrl, callAction, dismissToast, followChanges, toasts } from "./live";
+import { actionUrl, callAction, dismissToast, followChanges, toasts, undoLast } from "./live";
 import { ConnectPage } from "./pages/connect";
 import { NoLanguage } from "./pages/place";
 import { ProjectPage } from "./pages/project";
@@ -183,7 +183,15 @@ export function App() {
   onSettled(() => {
     const stop = startRouter();
     void initLocale().then(loadAuth);
-    return stop;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      // While something typed is not saved, the browser's own undo is the one that is meant.
+      const field = (event.target as Element | null)?.closest?.("input, textarea, select, dialog");
+      if (field && (!field.closest(".desk") || document.querySelector(".live-note[data-state=unsaved]"))) return;
+      if (undoLast()) event.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { stop(); document.removeEventListener("keydown", onKey); };
   });
   createEffect(() => Boolean(auth()?.user), signedIn => {
     if (!signedIn) return;
@@ -227,7 +235,7 @@ export function App() {
         <For each={toasts()}>{toast => (
           <div class="toast" data-kind={toast.kind}>
             <span>{toast.text}</span>
-            <Show when={toast.undo}>{undo => <button type="button" onClick={() => { dismissToast(toast.id); undo().run(); }}>{undo().label}</button>}</Show>
+            <Show when={toast.undo}>{undo => <button type="button" onClick={() => { if (undo().during || !undoLast()) { dismissToast(toast.id); undo().run(); } }}>{undo().label}</button>}</Show>
             <button type="button" class="toast-close" aria-label={t("close")} onClick={() => dismissToast(toast.id)}><Icon name="close" size={12} /></button>
           </div>
         )}</For>

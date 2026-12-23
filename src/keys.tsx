@@ -1,16 +1,16 @@
 /** Every key in one place, opened with "?" from anywhere. */
 import { createSignal, For, onSettled } from "solid-js";
 import { t, type Key } from "./i18n";
-import { Dialog, Kbd, mod } from "./ui";
+import { alt, Dialog, Kbd, mod } from "./ui";
 
 const [open, setOpen] = createSignal(false, { ownedWrite: true });
 export const showKeys = () => setOpen(true);
 
 const groups: [Key, [string[], Key][]][] = [
-  ["keysText", [[["↵"], "soundsRight"], [["E"], "changeIt"], [["W"], "showOther"], [["1–4"], "keyTake"], [[`${mod} ↵`], "keySaveNext"], [[`${mod} S`], "keySaveStay"], [["Esc"], "keyLeave"]]],
+  ["keysText", [[["↵"], "soundsRight"], [["E"], "changeIt"], [["W", `${alt} W`], "showOther"], [["1–4", `${alt} 1–4`], "keyTake"], [[`${mod} ↵`], "keySaveNext"], [[`${mod} S`], "keySaveStay"], [["Esc"], "keyLeave"]]],
   ["keysRound", [[["S", "→"], "skip"], [["←"], "previousText"], [["Esc"], "endRound"]]],
   ["keysList", [[["↓", "J"], "keyNext"], [["↑", "K"], "keyBefore"]]],
-  ["keysEverywhere", [[[`${mod} K`, "/"], "findPlaceholder"], [["?"], "keysTitle"]]],
+  ["keysEverywhere", [[[`${mod} Z`], "undo"], [[`${mod} K`, "/"], "findPlaceholder"], [["?"], "keysTitle"]]],
 ];
 
 export function KeyOverview() {

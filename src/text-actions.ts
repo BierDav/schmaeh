@@ -5,12 +5,14 @@ import { t } from "./i18n";
 import { callAction, pushToast } from "./live";
 import { projectName } from "./ui";
 
-const shortly = (text: string) => (text.length > 44 ? `${text.slice(0, 42).trimEnd()}…` : text);
+export const shortly = (text: string) => (text.length > 44 ? `${text.slice(0, 42).trimEnd()}…` : text);
 export const me = () => auth()?.user?.name || auth()?.user?.username || null;
 export const sayError = (cause: unknown) => pushToast(cause instanceof Error ? cause.message : t("unexpectedError"), "error");
 
 export async function saveText(project: string, list: TextList, text: Text, value: string): Promise<boolean> {
   const locale = list.voice.locale;
+  // A line break at the end is a slip of the hand, unless the app's own text has one.
+  if (!/\s$/.test(text.source)) value = value.trimEnd();
   try {
     await callAction("drafts.save", { project, catalog: list.catalog, locale, messages: { [text.key]: value }, reviewed: true });
   } catch (cause) {
