@@ -1,37 +1,69 @@
 name: Service image
 
+# Every push to main becomes the image ghcr.io/bierdav/schmaeh:main. Servers that follow that tag roll it out unattended, so it
+# exists only once everything here has passed. Only what can never be part of the image is left out below: a file that is
+# forgotten here gives one image too many, not one that is missing.
 on:
   push:
     branches: [main]
-    paths:
-      - .github/workflows/container.yml
-      - .dockerignore
-      - Dockerfile
-      - LICENSE
-      - bun.lock
-      - index.html
-      - package.json
-      - packages/client/**
-      - server/**
-      - shared/**
-      - src/**
-      - tests/**
-      - tsconfig.json
-      - vite.config.ts
+    paths-ignore: ["**.md", "packages/kotlin/**"]
+  pull_request:
+    paths-ignore: ["**.md", "packages/kotlin/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
+
+# One push after the other.
+concurrency:
+  group: service-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  image:
+  database:
+    name: Test against PostgreSQL
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18.2-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun server/migrate.ts
+      - run: bun scripts/smoke.ts
+      - run: bun scripts/smoke-restart.ts
+
+  # The Dockerfile runs the type check and the unit tests.
+  image:
+    needs: database
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # `main` never goes back, not even when somebody starts an old run again: that one gets the tag of its commit only.
+      - name: Is this still the newest?
+        id: newest
+        run: |
+          git fetch --quiet --depth 1 origin "$GITHUB_REF"
+          if git diff --quiet HEAD FETCH_HEAD -- . ':(exclude)*.md' ':(exclude)packages/kotlin'; then echo "yes=true"; else echo "yes=false"; fi >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -43,7 +75,9 @@ jobs:
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}
-          tags: type=sha,format=long
+          tags: |
+            type=sha,format=long
+            type=ref,event=branch,enable=${{ steps.newest.outputs.yes }}
           labels: org.opencontainers.image.licenses=Apache-2.0
       - uses: docker/build-push-action@v6
         with:

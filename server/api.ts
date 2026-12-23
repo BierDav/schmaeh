@@ -762,7 +762,7 @@ export function createApi(
           // Automatically kick off on-the-fly translation for newly added languages when AI is configured.
           const translate = describeOnly ? undefined : await translatorFor(access.user?.sub);
           if (translate) {
-            void translateLocaleRemaining(db, project, canonicalLocale, { translate }).catch(err =>
+            void translateLocaleRemaining(db, project, canonicalLocale, { translate, startedBy: access.user?.sub }).catch(err =>
               console.error("Background locale translation failed:", err instanceof Error ? err.message : err),
             );
           }
@@ -807,7 +807,7 @@ export function createApi(
             return data({ error: "AI could not write a preview", problem: aiProblem(err) }, 502);
           }
         }
-        void translateLocaleRemaining(db, project, canonicalLocale, { translate, rewrite: task === "rewrite" }).catch(err =>
+        void translateLocaleRemaining(db, project, canonicalLocale, { translate, startedBy: access.user?.sub, rewrite: task === "rewrite" }).catch(err =>
           console.error("Background locale translation failed:", err instanceof Error ? err.message : err),
         );
         return data({ started: true, locale: canonicalLocale }, 202);

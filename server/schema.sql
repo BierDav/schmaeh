@@ -121,6 +121,12 @@ CREATE INDEX IF NOT EXISTS translation_jobs_project_started
 ALTER TABLE translation_jobs
   ADD COLUMN IF NOT EXISTS logs jsonb NOT NULL DEFAULT '[]'::jsonb;
 
+-- handed_over: set when a server stops while the agent runs, so that the next server goes on with it, with the AI of
+-- started_by; NULL for the server's own.
+ALTER TABLE translation_jobs
+  ADD COLUMN IF NOT EXISTS handed_over boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS started_by text;
+
 CREATE TABLE IF NOT EXISTS app_settings (
   key text PRIMARY KEY,
   value text NOT NULL,

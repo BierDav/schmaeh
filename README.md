@@ -40,7 +40,7 @@ bun run start     # API, including GET /api/health
 bun run dev       # in a second terminal; serves Solid with hot reload
 ```
 
-Set `SCHMAEH_ADMIN_TOKEN` in `.env` to a strong, random value for the workspace and admin API. Set `DATABASE_URL` to your local PostgreSQL connection string. Run `bun run build` to produce the UI in `dist/`; the Bun server serves that build at `/`. Run `bun run check` and `bun test` locally. Run `bun scripts/smoke.ts` against a disposable migrated PostgreSQL database to test the complete import-to-delivery flow.
+Set `SCHMAEH_ADMIN_TOKEN` in `.env` to a strong, random value for the workspace and admin API. Set `DATABASE_URL` to your local PostgreSQL connection string. Run `bun run build` to produce the UI in `dist/`; the Bun server serves that build at `/`. Run `bun run check` and `bun test` locally. Run `bun scripts/smoke.ts` against a disposable migrated PostgreSQL database to test the complete import-to-delivery flow, and `bun scripts/smoke-restart.ts` to test that a restart costs nobody work. GitHub Actions runs both.
 
 ## Heller pilot
 
@@ -70,7 +70,7 @@ order. Set `SCHMAEH_SECRETS_KEY` to a random value of at least 16 characters. Ch
 saved keys unreadable, and users have to enter them again. The account page also stores the
 interface language and shows the user's profile and linked Git accounts.
 
-An AI run first carries over the translations of texts that did not change since the last revision, then sends only what is missing to the model, in bounded batches. It rejects answers that change placeholders; those texts stay missing and show up under "worth a look". The rest goes live when the run finishes, and Schmäh remembers that AI wrote it and whether a person has read it. A run that could not translate anything counts as failed and says why.
+An AI run first carries over the translations of texts that did not change since the last revision, then sends only what is missing to the model, in bounded batches. It rejects answers that change placeholders; those texts stay missing and show up under "worth a look". The rest goes live when the run finishes, and Schmäh remembers that AI wrote it and whether a person has read it. An answer that cannot be read is asked for once more; the server log says what was wrong with it. When the server stops for a new version, the next one goes on with the runs by itself. A run that could not translate anything counts as failed and says why.
 
 Whether AI writes on its own is a setting of each app. Every fetch follows it, on a schedule or by hand: AI writes what is missing, or leaves it to people. What did not change is carried over and goes live either way.
 
@@ -100,7 +100,7 @@ Every operation is defined once, in [`shared/actions.ts`](shared/actions.ts). Th
 
 ## Translate Schmäh
 
-The workspace ships English and loads translations for its exact build from its own delivery API. Choose the language in the profile menu; it says so when there are no texts in that language yet. The service image imports its own texts as the project `schmaeh` when it starts.
+The workspace ships English and loads translations for its exact build from its own delivery API. Choose the language in the profile menu; it says so when there are no texts in that language yet. The service image imports its own texts as the project `schmaeh` when it starts. Where that project has Austrian German, new texts come from [`scripts/schmaeh-de-AT.json`](scripts/schmaeh-de-AT.json) before AI writes what is left. That file only fills gaps: once a text is there, change it in Schmäh.
 
 To do that by hand, import the catalog under the project `schmaeh`, using the running image's source commit:
 
@@ -112,7 +112,7 @@ For the initial German publication, `bun scripts/self-catalog.ts --ref "$revisio
 
 ## Service image
 
-GitHub Actions publishes both Linux architectures at `ghcr.io/bierdav/schmaeh:sha-<full-commit>`. The image serves the UI and API on port 3000. Set `DATABASE_URL` and `SCHMAEH_ADMIN_TOKEN`, and run `bun server/migrate.js` in the image before starting the service.
+Every push to `main` is a release: once the tests pass, GitHub Actions publishes both Linux architectures at `ghcr.io/bierdav/schmaeh:main` and `ghcr.io/bierdav/schmaeh:sha-<full-commit>`. A platform that follows the digest of `main`, with Renovate for example, rolls out every push by itself. The image serves the UI and API on port 3000. Set `DATABASE_URL` and `SCHMAEH_ADMIN_TOKEN`, and run `bun server/migrate.js` in the image before starting the service. Send it `SIGTERM` to stop it, and give it 30 seconds.
 
 ## SDK releases
 
