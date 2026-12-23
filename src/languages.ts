@@ -10,6 +10,17 @@ const dialects: { locale: string; name: Key; voice: Key }[] = [
   { locale: "de-AT-x-mundart", name: "dialectAustrian", voice: "voiceAustrianDialect" },
 ];
 
+const inLanguage = (ui: string, locale: string) => { try { return new Intl.DisplayNames([ui], { type: "language" }).of(locale); } catch { return undefined; } };
+/** What the two dialects are called when they were added in the interface's other language. */
+const dialectNames: Record<string, string[]> = { "de-AT-x-wien": ["Viennese", "Wienerisch"], "de-AT-x-mundart": ["Austrian dialect", "Österreichischer Dialekt"] };
+
+/** A language that still has the name Schmäh gave it is shown in the language of the interface; a name somebody chose stays. */
+export function shownName(locale: string, stored: string): string {
+  const dialect = dialects.find(item => item.locale === locale);
+  if (dialect) return dialectNames[locale]!.includes(stored) ? t(dialect.name) : stored;
+  return stored && ["en", "de", "de-AT"].some(ui => inLanguage(ui, locale) === stored) ? languageName(locale) : stored;
+}
+
 export function suggestions(taken: string[]): Suggestion[] {
   const plain = common.slice(0, 5).map((locale): Suggestion => ({ locale, name: languageName(locale), parentLocale: "", instructions: locale === "de-AT" ? t("voiceAustrian") : "" }));
   const spoken = dialects.map((item): Suggestion => ({ locale: item.locale, name: t(item.name), parentLocale: taken.includes("de-AT") ? "de-AT" : "", instructions: t(item.voice) }));

@@ -1,8 +1,9 @@
 /** The facts behind the report on the first screen: all projects and languages, and what happened lately. */
 import type { SQL } from "bun";
 import type { Problem } from "./problems";
-import { STALE_MINUTES } from "./maintenance";
+import { isQueued, STALE_MINUTES } from "./maintenance";
 import type { Concern, Origin } from "../shared/texts";
+import { inOldVoice } from "./texts";
 
 export type Run = { id: string; done: number; total: number; startedAt: string };
 export type Trouble = { code: Problem; message: string; at: string | null; jobId?: string; failed?: number };
@@ -29,6 +30,8 @@ export type LanguageState = {
   /** When AI wrote the newest text nobody has read. */
   lastWrittenAt: string | null;
   run: Run | null;
+  /** AI comes to this language when it has finished another one. */
+  queued: boolean;
   problem: Trouble | null;
 };
 
@@ -51,16 +54,21 @@ export type ProjectState = {
   removed: { locale: string; name: string }[];
 };
 
-export type LanguageChange = "added" | "voice" | "removed" | "back";
+export type LanguageChange = "added" | "voice" | "name" | "removed" | "back";
 export type VoiceBefore = { name: string; parentLocale: string; instructions: string; glossary: Record<string, string> };
 export type Happening =
   | { what: "text"; id: string; project: string; locale: string; language: string; key: string; value: string; origin: Origin; author: string | null; at: string }
   | { what: "run"; id: string; project: string; locale: string; language: string; written: number; carried: number; failed: number; status: string; rewrites: boolean; changed: number; problem: Problem | null; undoable: boolean; at: string }
   | { what: "language"; how: LanguageChange; id: string; project: string; locale: string; language: string; author: string | null; before: VoiceBefore | null; at: string }
+  | { what: "gone"; id: string; project: string; author: string | null; at: string }
   | { what: "fetched"; id: string; project: string; texts: number; first: boolean; at: string };
+
+/** An app somebody disconnected. Everything it had is kept. */
+export type Disconnected = { project: string; provider: string; owner: string; repo: string; languages: { locale: string; name: string }[]; author: string | null; at: string };
 
 export type Workspace = {
   projects: ProjectState[];
+  disconnected: Disconnected[];
   /** Report items this person put off, with how much there was of each. */
   setAside: Record<string, number>;
   lately: Happening[];
@@ -91,13 +99,13 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     SELECT DISTINCT ON (c.project) c.project, c.catalog, c.imported_at FROM catalog_commits c JOIN project_connections p USING (project)
     ORDER BY c.project, c.imported_at DESC
   )`;
-  const [connections, catalogs, languages, stats, examples, rejected, jobs, aside, changes, runs, fetches, voices] = await Promise.all([
+  const [connections, catalogs, languages, stats, examples, rejected, jobs, aside, changes, runs, fetches, voices, gone] = await Promise.all([
     db`SELECT project, provider, host, owner, repo, branch, auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
       last_maintenance_at, last_maintenance_status, last_maintenance_summary, problem, synced_at FROM project_connections ORDER BY project`,
     db`WITH ${latest} SELECT * FROM latest`,
     db`SELECT project, locale, name, parent_locale, instructions, removed_at FROM project_locales ORDER BY parent_locale <> '', name, locale`,
     db`WITH ${latest} SELECT d.project, d.locale, count(*)::int AS stored, max(d.updated_at) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL) AS last_at,
-        count(*) FILTER (WHERE d.origin = 'ai' AND d.updated_at < l.voice_changed_at)::int AS old_voice,
+        count(*) FILTER (WHERE ${inOldVoice(db)})::int AS old_voice,
         count(*) FILTER (WHERE d.origin = 'ai')::int AS by_ai, count(*) FILTER (WHERE d.origin IN ('human', 'cli'))::int AS by_people,
         count(*) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL)::int AS unseen,
         count(*) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL AND d.concern IS NOT NULL)::int AS odd
@@ -132,6 +140,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     db`SELECT c.*, c.id::text AS id, COALESCE(l.name, c.locale) AS language FROM project_connections p
       CROSS JOIN LATERAL (SELECT * FROM language_changes WHERE project = p.project ORDER BY id DESC LIMIT ${LATELY}) c
       LEFT JOIN project_locales l ON l.project = c.project AND l.locale = c.locale`,
+    db`SELECT project, connection->>'provider' AS provider, connection->>'owner' AS owner, connection->>'repo' AS repo, author, disconnected_at FROM disconnected_projects ORDER BY disconnected_at DESC`,
   ]) as Row[][];
 
   const catalogOf = new Map(catalogs!.map(row => [row.project as string, row]));
@@ -162,6 +171,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
         })),
         byAi: Number(stat?.by_ai ?? 0), byPeople: Number(stat?.by_people ?? 0), oldVoice: Number(stat?.old_voice ?? 0), lastWrittenAt: stat?.last_at ?? null,
         run: running ? { id: job.id, done: job.completed_keys, total: job.total_keys, startedAt: job.started_at } : null,
+        queued: !running && isQueued(project, row.locale),
         problem: failedRun ? {
           code: job.status === "running" ? "interrupted" : job.problem ?? "unknown", message: job.message,
           at: job.finished_at ?? job.updated_at, jobId: job.id, failed: job.failed_keys,
@@ -186,9 +196,14 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     ...runs!.map((row): Happening => ({ what: "run", id: row.id, project: row.project, locale: row.locale, language: row.language, written: Math.max(0, row.completed_keys - row.reused_keys), carried: row.reused_keys, failed: row.failed_keys, status: row.status, rewrites: row.rewrites, changed: row.changed, problem: row.problem, undoable: row.undoable, at: row.finished_at ?? row.started_at })),
     ...voices!.map((row): Happening => ({ what: "language", how: row.what, id: row.id, project: row.project, locale: row.locale, language: row.language, author: row.author, before: row.before, at: row.changed_at })),
     ...await Promise.all(fetches!.map(async (row): Promise<Happening> => ({ what: "fetched", id: row.git_commit, project: row.project, texts: (await countTexts(db, row.project, row.catalog)).texts, first: row.first, at: row.imported_at }))),
+    ...gone!.map((row): Happening => ({ what: "gone", id: row.project, project: row.project, author: row.author, at: row.disconnected_at })),
   ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
 
-  return { projects, setAside: Object.fromEntries(aside!.map(row => [row.item, row.amount])), lately };
+  const disconnected = gone!.map((row): Disconnected => ({
+    project: row.project, provider: row.provider, owner: row.owner, repo: row.repo, author: row.author, at: row.disconnected_at,
+    languages: languages!.filter(item => item.project === row.project && !item.removed_at).map(item => ({ locale: item.locale, name: item.name })),
+  }));
+  return { projects, disconnected, setAside: Object.fromEntries(aside!.map(row => [row.item, row.amount])), lately };
 }
 
 export async function noteLanguage(db: SQL, project: string, locale: string, what: LanguageChange, author: string | null, before?: VoiceBefore) {

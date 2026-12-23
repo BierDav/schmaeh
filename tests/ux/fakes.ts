@@ -100,6 +100,8 @@ const thick: [RegExp, string][] = [
   ...broad,
   [/\bschau\b/g, "schau amoi"], [/\bgeht\b/g, "geht eh"], [/\bDanke\b/g, "Dank da schee"], [/\bPasst\b/g, "Passt, Oida"], [/\bweg\b/g, "furt"],
   [/\bklein(e|er|es|en)?\b/g, "klan"], [/\bgut\b/g, "guat"], [/\bzurück\b/g, "z'ruck"], [/\bmorgen\b/g, "morg'n"], [/\bSamstag\b/g, "Samsdog"],
+  [/\bFreitag\b/g, "Freidog"], [/\bimmer\b/g, "imma"], [/\bnur\b/g, "nua"], [/\bmehr\b/g, "mea"], [/\bvon\b/g, "vo"], [/\bwartet\b/g, "woat"], [/\bleer\b/g, "laar"],
+  [/\bdeine\b/g, "dei"], [/\bDeine\b/g, "Dei"], [/\bgepackt\b/g, "packt"], [/\bsobald\b/g, "waun"], [/\bauch\b/g, "a"], [/\bsind\b/g, "san"],
 ];
 
 const formal: [RegExp, string][] = [[/\bdu\b/g, "Sie"], [/\bDu\b/g, "Sie"], [/\bdeine\b/g, "Ihre"], [/\bDeine\b/g, "Ihre"], [/\bdein\b/g, "Ihr"], [/\bDein\b/g, "Ihr"], [/\bdir\b/g, "Ihnen"], [/\bkannst\b/g, "können"]];
@@ -120,7 +122,7 @@ export function imitate(source: string, locale: string, voice: string, glossary:
   const wanted = voice.toLowerCase();
   if (/formal "?sie|say ["“„]?sie|per sie|höflich/.test(wanted)) for (const [from, to] of formal) out = out.replace(from, to);
   if (locale.includes("-x-") || /mundart|dialect|wien/.test(wanted)) {
-    const rules = /thick|strong|broad|stark|kräftig|breit/.test(wanted) ? thick : /light|subtle|leicht|dezent|hint/.test(wanted) ? soft : broad;
+    const rules = /thick|strong|broad|heavy|more dialect|stark|kräftig|breit|mehr dialekt/.test(wanted) ? thick : /light|subtle|leicht|dezent|hint/.test(wanted) ? soft : broad;
     // Placeholders and the plural syntax are not words.
     out = out.split(/(\{\{\s*\w+\s*\}\}|\{\w+, plural,)/).map((part, i) => (i % 2 ? part : rules.reduce((s, [from, to]) => s.replace(from, to), part))).join("");
   }

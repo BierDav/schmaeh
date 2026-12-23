@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import type { Workspace } from "../server/workspace";
 import type { Text } from "../shared/texts";
 import type { AuthConfig } from "./connect-types";
+import { shownName } from "./languages";
 import { callAction, coalesce, RequestError } from "./live";
 
 export type { LanguageState, ProjectState, Happening, Trouble, Workspace } from "../server/workspace";
@@ -25,7 +26,14 @@ export { workspace, workspaceError };
 
 export async function loadWorkspace(): Promise<void> {
   try {
-    setWorkspace(await callAction("workspace.get") as Workspace);
+    const data = await callAction("workspace.get") as Workspace;
+    const named = <T extends { locale: string; name: string }>(item: T): T => ({ ...item, name: shownName(item.locale, item.name) });
+    setWorkspace({
+      ...data,
+      projects: data.projects.map(project => ({ ...project, languages: project.languages.map(named), removed: project.removed.map(named) })),
+      disconnected: data.disconnected.map(item => ({ ...item, languages: item.languages.map(named) })),
+      lately: data.lately.map(item => ("language" in item ? { ...item, language: shownName(item.locale, item.language) } : item)),
+    });
     setWorkspaceError("");
   } catch (cause) {
     // The session has ended: the sign-in page says so better than an error.

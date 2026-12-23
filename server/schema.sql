@@ -168,7 +168,9 @@ ALTER TABLE drafts
   ADD COLUMN IF NOT EXISTS concern text,
   ADD COLUMN IF NOT EXISTS concern_detail jsonb,
   ADD COLUMN IF NOT EXISTS checked_at timestamptz,
-  ADD COLUMN IF NOT EXISTS checked_by text;
+  ADD COLUMN IF NOT EXISTS checked_by text,
+  -- Which voice AI wrote it in (voiceMark in server/texts.ts); NULL for people and for texts from before this was recorded.
+  ADD COLUMN IF NOT EXISTS voice text;
 
 CREATE INDEX IF NOT EXISTS drafts_unseen ON drafts (project, catalog, locale) WHERE origin = 'ai' AND checked_at IS NULL;
 
@@ -207,7 +209,7 @@ CREATE TABLE IF NOT EXISTS rejected_texts (
 -- A removed language keeps its instructions and glossary, so it can be brought back.
 ALTER TABLE project_locales
   ADD COLUMN IF NOT EXISTS removed_at timestamptz,
-  -- When the instructions, the glossary or the base last changed. AI's texts from before still have the old voice.
+  -- When the instructions or the glossary last changed. AI's texts from before still have the old voice.
   ADD COLUMN IF NOT EXISTS voice_changed_at timestamptz;
 
 -- Why an agent or a sync failed, as a code the UI can explain (server/problems.ts).
@@ -241,3 +243,11 @@ CREATE TABLE IF NOT EXISTS language_changes (
   changed_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS language_changes_recent ON language_changes (project, id DESC);
+
+-- Apps somebody disconnected, with the whole connection, so that one click brings them back.
+CREATE TABLE IF NOT EXISTS disconnected_projects (
+  project text PRIMARY KEY,
+  connection jsonb NOT NULL,
+  author text,
+  disconnected_at timestamptz NOT NULL DEFAULT now()
+);

@@ -8,7 +8,7 @@ export const showKeys = () => setOpen(true);
 
 const groups: [Key, [string[], Key][]][] = [
   ["keysText", [[["↵"], "soundsRight"], [["E"], "changeIt"], [["W", `${alt} W`], "showOther"], [["1–4", `${alt} 1–4`], "keyTake"], [[`${mod} ↵`], "keySaveNext"], [[`${mod} S`], "keySaveStay"], [["Esc"], "keyLeave"]]],
-  ["keysRound", [[["S", "→"], "skip"], [["←"], "previousText"], [["Esc"], "endRound"]]],
+  ["keysRound", [[["S", "→", `${alt} ↓`], "skip"], [["←", `${alt} ↑`], "previousText"], [["Esc"], "endRound"]]],
   ["keysList", [[["↓", "J"], "keyNext"], [["↑", "K"], "keyBefore"]]],
   ["keysEverywhere", [[[`${mod} Z`], "undo"], [[`${mod} K`, "/"], "findPlaceholder"], [["?"], "keysTitle"]]],
 ];

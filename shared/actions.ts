@@ -126,6 +126,7 @@ export const actions = {
     },
   },
   "projects.disconnect": { help: "Remove a repository connection; catalogs and translations stay", method: "DELETE", path: "/api/connections/{project}" },
+  "projects.reconnect": { help: "Bring back a project that was disconnected, with the repository and settings it had", method: "POST", path: "/api/connections/{project}/reconnect" },
   "projects.sync": { help: "Import the current catalog from Git", method: "POST", path: "/api/connections/{project}/sync", params: { gitToken } },
   "projects.overview": { help: "Show connection, latest catalog, language progress, recent agents and unused keys", method: "GET", path: "/api/projects/{project}/overview" },
   "projects.latest": { help: "Show the digest of the latest catalog", method: "GET", path: "/api/projects/{project}/latest" },

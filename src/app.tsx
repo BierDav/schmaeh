@@ -8,7 +8,7 @@ import { Find } from "./find";
 import { KeyOverview, showKeys } from "./keys";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t } from "./i18n";
 import { project as uiProject } from "./i18n/catalog";
-import { actionUrl, callAction, dismissToast, followChanges, toasts, undoLast } from "./live";
+import { actionUrl, callAction, dismissToast, followChanges, pushToast, toasts, undoLast } from "./live";
 import { ConnectPage } from "./pages/connect";
 import { NoLanguage } from "./pages/place";
 import { ProjectPage } from "./pages/project";
@@ -189,7 +189,8 @@ export function App() {
       // While something typed is not saved, the browser's own undo is the one that is meant.
       const field = (event.target as Element | null)?.closest?.("input, textarea, select, dialog");
       if (field && (!field.closest(".desk") || document.querySelector(".live-note[data-state=unsaved]"))) return;
-      if (undoLast()) event.preventDefault();
+      event.preventDefault();
+      if (!undoLast()) pushToast(t("nothingToUndo"));
     };
     document.addEventListener("keydown", onKey);
     return () => { stop(); document.removeEventListener("keydown", onKey); };
@@ -206,6 +207,8 @@ export function App() {
   createEffect(() => { const toast = toasts()[0]; return toast?.undo?.during ? { id: toast.id, runs: toast.undo.during() } : undefined; }, now => {
     if (now?.runs) ran = now.id; else if (now && now.id === ran) dismissToast(now.id);
   });
+  // Names of languages are shown in the language of the interface.
+  createEffect(locale, () => { if (workspace()) refreshWorkspace(); });
   createEffect(pageTitle, title => { document.title = title; });
   createEffect(() => route().path, () => { setMenuOpen(false); setFinding(false); });
   const focus = () => route().parts[3] === "round";
@@ -223,6 +226,7 @@ export function App() {
                 <button type="button" class="plain only-phone" aria-label={t("navigation")} aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(open => !open)}><Icon name="menu" size={20} /></button>
                 <a class="brand only-phone" href="/"><img src={mark} alt="" width="26" height="26" /><span>Schmäh</span></a>
                 <Find onLeave={() => setFinding(false)} />
+                <button type="button" class="plain only-phone find-close" aria-label={t("close")} onClick={() => setFinding(false)}><Icon name="close" size={18} /></button>
                 <button type="button" class="plain only-phone find-open" aria-label={t("findPlaceholder")} onClick={() => { setFinding(true); requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".finder input")?.focus()); }}><Icon name="search" size={20} /></button>
                 <Profile />
               </header>

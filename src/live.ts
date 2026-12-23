@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { actionRequest, type ActionArgs, type ActionName } from "../shared/actions";
+import { t } from "./i18n";
 
 export type ToastKind = "info" | "success" | "error";
 /** Something that just happened, with the way back when there is one. */
@@ -57,8 +58,9 @@ export function actionUrl(name: ActionName): string {
 /** Runs an action from shared/actions.ts, the UI's only way to reach the server. Callers annotate the result. */
 export async function callAction<N extends ActionName>(name: N, ...[input]: ActionArgs<N>): Promise<any> {
   const { method, path: url, headers, body } = actionRequest(name, input);
-  const response = await fetch(url, { method, credentials: "same-origin", headers, body });
-  const result = await response.json().catch(() => ({}));
+  // A browser's own words for "no connection" help nobody.
+  const response = await fetch(url, { method, credentials: "same-origin", headers, body }).catch(() => { throw new RequestError(t("unreachable"), 0); });
+  const result = await response.json().catch(() => (response.status >= 500 ? { error: t("unreachable") } : {}));
   if (!response.ok) throw new RequestError(result.error ?? `HTTP ${response.status}`, response.status, result.problem);
   return result;
 }

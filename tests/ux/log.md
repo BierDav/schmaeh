@@ -116,6 +116,23 @@ the titles say nothing about reviews or scores.
 Blind comparison of old and new, d2: prefers the new one (sure 5 of 5). The old one does better: the voice of each language and its progress on the app's
 page, fixed tabs, a page of its own for AI runs, several texts editable at once.
 
+### Full review 3, reviewer e1 (state after round 6)
+
+Real use 8.5, Navigation 8.5, Flow 8, Trust 8, Looks 8, Coherence 8.5. Trust: earlier wordings cannot be used again, a discarded draft is gone, and the
+question before taking a run back names neither language nor number. Flow: messages cover the controls of a round on the phone, skipping while typing needs
+Esc. Looks: Today is a long stack of equal blocks.
+Blind comparison of old and new: prefers the new one (sure 5 of 5). The old one does better: tone and progress of every language on the app's page (round 7
+changes that), tabs that are always there, every field open for editing many texts in a row.
+
+### Full review 3, reviewer e2 (state after round 6)
+
+Real use 8.5, Navigation 8.5, Flow 8.5, Trust 7.5, Looks 8.5, Coherence 9. Trust: a rewrite that changes nothing makes texts unread again, "Fetch new texts
+and translate" does not say how much goes live, a disconnected app leaves no trace.
+Blind comparison of old and new: prefers the new one (sure 5 of 5). The old one does better: all languages near the top of the app's page, "Translate
+remaining (1)" says how much, open fields side by side, a page of its own for AI runs.
+
+**Full review 3:** Real use 8.5, Navigation 8.5, Flow 8.25, **Trust 7.75**, Looks 8.25, Coherence 8.75. Average 8.33, cost 89. Not reached: Trust is below 8.
+
 ## Rounds
 
 | Round | Cause | Change | Cost | Result |
@@ -161,3 +178,18 @@ the list of texts worth a look gives the reason instead of repeating that they a
 are, says once what the grey lines are, and the sentence about missing texts says what people see instead of "based on".
 
 Task 6 found its save button through `.voice-form`, which no longer contains it since round 9; it now looks in the whole form. Steps and cost are the same.
+
+Bugs from review 3, fixed without a round. AI and trust: words AI writes again unchanged stay read, a text knows in which voice it was written (so taking a
+voice back leaves nothing "in the old voice"), the page of an app says how many texts AI will write and which language comes next, the question before
+taking a run back names language and number, every earlier wording can be used again, discarded drafts come back with Undo. Apps: a disconnected app stays
+in "Lately", at its address and in the list of repositories, and comes back with one click. Voice: the trial shows what saving would write, words that are
+new in the list first, and marks what would still look odd; two languages cannot stand in for each other. Rounds: ⌥↓ and ⌥↑ work while typing, taking
+something back leads to its text, the end has a face, Enter goes on, and the skipped ones can follow at once. Messages sit in the menu's column on desktop
+and under the header on the phone. Also: "Ihr habt" is no longer taken for formal, a lost connection is said in plain words, the interface's language
+applies to the names of languages, English texts open in a language of one's choice, Account and Connect lost their loose ends.
+
+Skipping quickly through a round asked AI for wordings of every text on the way, and those slow requests held up everything else, even saving. They now start
+only when somebody stays on a text.
+
+The fake AI got more dialect words for voices that ask for thick dialect, so that a trial shows a difference like a real model would. The seed does not use
+such a voice, so every start state is the same.

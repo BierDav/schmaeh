@@ -3,11 +3,18 @@ import { plain, type Text } from "../shared/texts";
 import { auth, keepUnsent, patchText, refreshTexts, refreshWorkspace, type TextList } from "./data";
 import { t } from "./i18n";
 import { callAction, pushToast } from "./live";
+import { go, route, withQuery } from "./router";
 import { projectName } from "./ui";
 
 export const shortly = (text: string) => (text.length > 44 ? `${text.slice(0, 42).trimEnd()}…` : text);
 export const me = () => auth()?.user?.name || auth()?.user?.username || null;
 export const sayError = (cause: unknown) => pushToast(cause instanceof Error ? cause.message : t("unexpectedError"), "error");
+
+/** After something is taken back, the text it was about is the one to look at, not the one that came after it. */
+export function showAgain(project: string, locale: string, key: string) {
+  const [, here, language, view] = route().parts, shown = route().query.get("text");
+  if (here === project && language === locale && (view === "round" || (!view && shown)) && shown !== key) go(withQuery({ text: key }), { replace: view === "round" });
+}
 
 export async function saveText(project: string, list: TextList, text: Text, value: string): Promise<boolean> {
   const locale = list.voice.locale;
@@ -33,8 +40,16 @@ export async function undoText(project: string, locale: string, text: Text): Pro
     await callAction("texts.undo", { project, locale, key: text.key });
     patchText(project, locale, text.key, text);
     refreshTexts(project, locale);
-    pushToast(text.value === null ? t("undoneMissing") : t("undone", { project: projectName(project) }), "success");
+    showAgain(project, locale, text.key);
+    pushToast(text.value === null ? t("missingAgain", { text: shortly(plain(text.kind, text.source)) }) : t("liveAgain", { text: shortly(plain(text.kind, text.value)), project: projectName(project) }), "success");
   } catch (cause) { sayError(cause); }
+}
+
+/** Takes back that a text was found right, and goes back to it. */
+export async function unread(project: string, locale: string, text: Text): Promise<void> {
+  if (!await checkText(project, locale, [text], false)) return;
+  showAgain(project, locale, text.key);
+  pushToast(t("waitsAgain", { text: shortly(plain(text.kind, text.value ?? "")) }), "success");
 }
 
 /** Says that AI's text is right as it is. */

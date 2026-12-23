@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { latestCatalogId, loadCatalog, writeTexts } from "../server/texts";
 import { SQL } from "bun";
 import { createClient } from "../packages/client/src/index";
 import { main as cli } from "../cli/schmaeh";
@@ -190,9 +191,18 @@ try {
   const { source: english } = (await ok("texts", "list", project, "de-AT")).texts.find((item: { key: string }) => item.key === "app.new");
   await ok("languages", "describe", project, "de-AT", "--glossary", JSON.stringify({ [english]: "Frischware" }));
   assert.equal(await doubt(), "glossary");
+  const inOldVoice = async () => (await ok("workspace", "get")).projects.find((item: { project: string }) => item.project === project).languages[0].oldVoice;
+  const old = await inOldVoice();
+  assert.ok(old > 0);
   await ok("languages", "describe", project, "de-AT", "--glossary", '{"File":"Datei"}');
   assert.equal(await doubt(), undefined);
   assert.equal((await ok("texts", "check", project, "de-AT", "--keys", "app.new")).changed, 1);
+  assert.ok((await readText("app.new")).checkedAt);
+  // Taking a voice back means that nothing is in another one, and the same words from AI stay read.
+  assert.equal(await inOldVoice(), 0);
+  const catalogId = (await latestCatalogId(db, project))!;
+  const written = { project, catalogId, catalog: (await loadCatalog(db, project, catalogId))!, locale: "de-AT" };
+  await writeTexts(db, written, { "app.new": { value: "Neu", reviewed: true } }, { origin: "ai", author: null });
   assert.ok((await readText("app.new")).checkedAt);
 
   // The report, putting something off, and a language that is removed and comes back.
@@ -205,6 +215,14 @@ try {
   const back = (await ok("languages", "describe", project, "de-AT")).locale;
   assert.deepEqual([back.name, back.instructions, back.glossary], ["Deutsch", "Du", { File: "Datei" }]);
   assert.equal((await state()).own.languages[0].missing, 2);
+  // A disconnected app comes back as it was.
+  const { own: before } = await state();
+  await ok("projects", "disconnect", project);
+  const without = await state();
+  assert.deepEqual([without.own, without.disconnected.map((item: { project: string }) => item.project)], [undefined, [project]]);
+  await ok("projects", "reconnect", project);
+  const again = await state();
+  assert.deepEqual([again.own.repo, again.own.schedule, again.own.languages[0].missing, again.disconnected], [before.repo, before.schedule, 2, []]);
   await db`UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE subject = ${subject}`;
   assert.match((await run("projects", "list")).err, /401/);
   await db`UPDATE api_tokens SET expires_at = NULL WHERE subject = ${subject}`;

@@ -4,7 +4,7 @@ import { getFederatedAccessToken, latestSession, maintainLogins, type GitProvide
 import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
 import { aiProblem, NO_AI, problemOf, type Problem } from "./problems";
-import { channelOf, contextOf, entrySignature, isValidText, latestCatalogId, markReplaced, publishLocaleBundle, sha, sortAnswers, translationInput, writeTexts, type Voice } from "./texts";
+import { channelOf, contextOf, currentVoice, entrySignature, inOldVoice, isValidText, latestCatalogId, markReplaced, publishLocaleBundle, sha, sortAnswers, translationInput, writeTexts, type Voice } from "./texts";
 import { canonical, compatible, type Catalog } from "../packages/client/src/protocol";
 import { createCatalog, channel as selfChannel, project as selfProject } from "../src/i18n/catalog";
 import selfEnglish from "../src/i18n/en.json";
@@ -12,6 +12,9 @@ import selfEnglish from "../src/i18n/en.json";
 const activeJobControllers = new Map<string, AbortController>();
 /** `project locale` pairs an agent of this server is working on; a second one would do the same work twice. */
 const busyLanguages = new Set<string>();
+/** Languages a run through a whole project has not come to yet, as "project locale". */
+const queuedLanguages = new Set<string>();
+export const isQueued = (project: string, locale: string) => queuedLanguages.has(`${project} ${locale}`);
 
 /** Longer than any AI request takes. An agent that has not moved for this long died with its server. */
 export const STALE_MINUTES = 5;
@@ -125,8 +128,8 @@ async function translateLocale(
     .filter(([, entry]) => entry.kind !== "local")
     .map(([key]) => key);
 
-  const existingRows = await db`SELECT key, origin, updated_at < (SELECT voice_changed_at FROM project_locales WHERE project = ${project} AND locale = ${loc.locale}) AS old
-    FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale}` as { key: string; origin: string | null; old: boolean | null }[];
+  const existingRows = await db`SELECT d.key, d.origin, ${inOldVoice(db)} AS old FROM drafts d LEFT JOIN project_locales l ON l.project = d.project AND l.locale = d.locale
+    WHERE d.project = ${project} AND d.catalog = ${catalogId} AND d.locale = ${loc.locale}` as { key: string; origin: string | null; old: boolean | null }[];
   const existing = new Map(existingRows.map(r => [r.key, r.origin]));
   // After a run that was stopped, only the texts it did not get to still have the old voice.
   const old = new Set(existingRows.filter(r => r.origin === "ai" && r.old).map(r => r.key));
@@ -142,6 +145,7 @@ async function translateLocale(
   emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
 
   const at = { project, catalogId, catalog, locale: loc.locale };
+  const inVoice = await currentVoice(db, project, loc.locale);
   const voice: Voice = { locale: loc.locale, name: loc.name, parentLocale: loc.parent_locale || "", instructions: loc.instructions || "", glossary: loc.glossary ?? {} };
   let reused = 0;
   let drafted = 0;
@@ -153,7 +157,7 @@ async function translateLocale(
     const known = new Set<string>();
     if (!rewrite) {
       const signatures = missing.map(k => entrySignature(catalog, k));
-      const memory = await db`SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by FROM drafts
+      const memory = await db`SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by, voice FROM drafts
         WHERE project = ${project} AND locale = ${loc.locale} AND source_signature = ANY(${signatures}::text[])
         ORDER BY key, updated_at DESC NULLS LAST, catalog` as ({ key: string; value: string } & Record<string, unknown>)[];
       const reusedRows = memory
@@ -201,7 +205,7 @@ async function translateLocale(
           const now = await db`SELECT key, origin FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale} AND key IN ${db(chunkKeys)}` as { key: string; origin: string | null }[];
           for (const { key, origin } of now) if (!rewrite || origin !== "ai") delete good[key];
           const kept = now.filter(row => !rewrite || row.origin !== "ai").length;
-          await writeTexts(db, at, good, { origin: "ai", author: null, jobId });
+          await writeTexts(db, at, good, { origin: "ai", author: null, jobId, voice: inVoice });
           if (!rewrite) {
             for (const [key, value] of Object.entries(rejected)) {
               await db`INSERT INTO rejected_texts (project, catalog, locale, key, value) VALUES (${project}, ${catalogId}, ${loc.locale}, ${key}, ${value})
@@ -403,7 +407,9 @@ export async function runProjectMaintenance(
           glossary: Record<string, string>;
         }[];
 
+      for (const loc of locales) queuedLanguages.add(`${project} ${loc.locale}`);
       for (const loc of locales) {
+        queuedLanguages.delete(`${project} ${loc.locale}`);
         if (loc.locale === catalog.sourceLocale) continue;
         localesProcessed++;
         const { drafted, reused, problem: failure } = await translateSingleLocale(
@@ -442,6 +448,8 @@ export async function runProjectMaintenance(
       WHERE project = ${project}`;
     emitProjectEvent(project, { type: "overview" });
     return { ok: false, summary: message };
+  } finally {
+    for (const item of [...queuedLanguages]) if (item.startsWith(`${project} `)) queuedLanguages.delete(item);
   }
 }
 

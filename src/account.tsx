@@ -118,6 +118,12 @@ function ApiTokens() {
   );
 }
 
+/** Where Git accounts are linked: at whoever signs people in. */
+function AccountLink() {
+  const name = () => t("providerAccount", { provider: auth()?.providerName ?? "Quickme" });
+  return <Show when={auth()?.issuer} fallback={name()}>{issuer => <a href={new URL(issuer()).origin} target="_blank" rel="noreferrer">{name()}</a>}</Show>;
+}
+
 export function AccountPage() {
   const [view, setView] = createSignal<AccountView | undefined>(undefined, writes);
   const [loadError, setLoadError] = createSignal("", writes);
@@ -167,7 +173,8 @@ export function AccountPage() {
                 </Show>
                 <div>
                   <p><strong>{current().user.name || current().user.username || current().user.sub}</strong></p>
-                  <p class="hint">{current().user.email} {t("signedInWith", { provider: provider() })}</p>
+                  <p class="hint">{current().user.email}</p>
+                  <p class="hint">{t("signedInWith", { provider: provider() })}</p>
                 </div>
               </div>
               <p class="sentence">{tx("speaks", { language: <Choice label={t("language")} value={locale()} options={Object.entries(languages())} onChoose={tag => chooseUiLocale(tag, true)} /> })}</p>
@@ -206,7 +213,7 @@ export function AccountPage() {
                 <div class="actions">
                   <button type="submit" class="primary" disabled={saving() || !dirty()}>{t("save")}</button>
                   <Show when={current().ai.hasApiKey}><button type="button" disabled={saving()} onClick={() => void save({ aiApiKey: "" }, t("aiKeyRemoved"))}>{t("aiRemoveKey")}</button></Show>
-                  <Show when={current().ai.baseUrl || current().ai.model || current().ai.hasApiKey}><button type="button" disabled={saving()} onClick={() => void save({ aiBaseUrl: "", aiApiKey: "", aiModel: "" })}>{t("aiUseServer")}</button></Show>
+                  <Show when={current().ai.baseUrl || current().ai.model || current().ai.hasApiKey} fallback={<Show when={editing()}><button type="button" onClick={() => apply(current())}>{t("cancel")}</button></Show>}><button type="button" disabled={saving()} onClick={() => void save({ aiBaseUrl: "", aiApiKey: "", aiModel: "" })}>{t("aiUseServer")}</button></Show>
                 </div>
               </form>
               </Show>
@@ -221,7 +228,7 @@ export function AccountPage() {
                   </li>
                 )}</For>
               </ul>
-              <Show when={!current().user.linkedAccounts?.gitea || !current().user.linkedAccounts?.github}><p class="hint">{t("linkHint", { provider: provider() })}</p></Show>
+              <Show when={!current().user.linkedAccounts?.gitea || !current().user.linkedAccounts?.github}><p class="hint">{tx("linkHint", { account: <AccountLink /> })}</p></Show>
             </section>
 
             <ApiTokens />
