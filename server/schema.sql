@@ -190,6 +190,7 @@ CREATE TABLE IF NOT EXISTS text_changes (
 );
 
 CREATE INDEX IF NOT EXISTS text_changes_text ON text_changes (project, locale, key, id DESC);
+CREATE INDEX IF NOT EXISTS text_changes_job ON text_changes (job_id) WHERE job_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS text_changes_recent ON text_changes (project, id DESC);
 
 -- What AI wrote for a text that could not be used, because it lost a value or broke a plural.

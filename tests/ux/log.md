@@ -94,6 +94,14 @@ does not show failures, the English texts of a new app can't be read.
 **Full review 1:** Real use 8.25, Navigation 8.25, Flow 7.75, Trust 6.75, Looks 8.25, Coherence 8.5. Average 7.96, cost 89. Not reached: Flow and Trust
 are below 8, and a single 6.5.
 
+### Full review 2, reviewer d1 (state after round 3)
+
+Real use 8.5, Navigation 8.5, Flow 8, Trust 8, Looks 8, Coherence 8. Below 9 because: a rewrite of 298 texts offers no Undo afterwards, a voice taken back
+leaves AI's texts in the undone voice without saying so, no key goes back in a round, all items on Today look alike, Voice looks like a settings form, the
+header jumps between Texts and Voice.
+Blind comparison of old and new: prefers the new one (sure 5 of 5). The old one does better: voice instructions and progress of each language on the
+app's page, one-tap switching between languages, a fixed header, a page of its own for AI runs.
+
 ## Rounds
 
 | Round | Cause | Change | Cost | Result |
@@ -116,3 +124,8 @@ once the typed text settles it, and the app's own texts have a page.
 
 From the blind pairs, fixed without a round: a key is only shown while pressing it does something (round 5), and the settings say in plain sight that
 AI could write what is missing and that this goes live at once (round 6).
+
+Bugs from review 2 (d1), fixed without a round: runs of AI can be taken back, also when they wrote texts for the first time, and say how many texts came
+out differently; taking back a voice says which texts still have the other one; every miss of a glossary word is found, also near misses; an added language
+no longer stays as a draft; the message about a run goes away with the run; "last fetched" and "texts changed" are told apart; search ranks by how many
+words match and takes "ue" for "ü"; ← goes back in a round and Esc leaves it; the menu shows how much is missing; Texts and Voice have the same header.

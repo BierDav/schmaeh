@@ -55,9 +55,10 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
   const voiceChanged = () => instructions().trim() !== props.start.instructions || JSON.stringify(glossary()) !== JSON.stringify(props.start.glossary) || parent() !== props.start.parentLocale;
   const changed = () => voiceChanged() || name().trim() !== props.start.name;
 
+  let added = false;
   createEffect(
     () => (changed() ? { tag: picked()?.name === name().trim() ? picked()!.locale : "", name: name(), parentLocale: parent(), instructions: instructions(), glossary: glossary() } : undefined),
-    voice => { keepVoice(props.project, props.locale ?? "", voice); },
+    voice => { if (!added) keepVoice(props.project, props.locale ?? "", voice); },
   );
   function discard() {
     setPicked(undefined);
@@ -103,6 +104,7 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
     const target = { project: props.project, locale: locale() };
     try {
       await callAction("languages.describe", { ...target, ...voice() });
+      added = !props.locale;
       keepVoice(props.project, props.locale ?? "", undefined);
       if (how === "write") await callAction("languages.translate", target);
       if (how === "rewrite") await callAction("languages.rewrite", target);
@@ -215,12 +217,14 @@ export function VoicePage(props: { project: string; locale: string }) {
   createEffect(() => [props.project, props.locale] as const, ([project, locale]) => { if (!textsOf(project, locale)) void loadTexts(project, locale); });
   const list = () => textsOf(props.project, props.locale);
   return (
-    <div class="page wide">
+    <div class="voiced">
       <LanguageHead project={props.project} locale={props.locale} />
+      <div class="page wide">
       <Show when={list()} fallback={<Show when={textsError(props.project, props.locale)} fallback={<Waiting />}><Failed what={textsError(props.project, props.locale)} retry={() => void loadTexts(props.project, props.locale)} /></Show>}>
         {/* A new form when what is saved changes, so that "unchanged" is true again after saving. */}
         <Show when={JSON.stringify(list()!.voice)} keyed>{saved => <VoiceForm project={props.project} locale={props.locale} start={JSON.parse(saved)} />}</Show>
       </Show>
+      </div>
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { actionRequest, type ActionArgs, type ActionName } from "../shared/actio
 
 export type ToastKind = "info" | "success" | "error";
 /** Something that just happened, with the way back when there is one. */
-export type ToastItem = { id: number; kind: ToastKind; text: string; undo?: { label: string; run: () => void } };
+export type ToastItem = { id: number; kind: ToastKind; text: string; undo?: { label: string; run: () => void; during?: () => boolean } };
 
 /** The server's answer to a request it refused. `problem` is a code from server/problems.ts. */
 export class RequestError extends Error {

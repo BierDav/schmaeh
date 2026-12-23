@@ -25,6 +25,9 @@ test("finds a text by what somebody saw", () => {
   expect(matchSeen("icu", items, "17 boxes")).toBeGreaterThan(0.7);
   expect(matchSeen("text", "Dein Korb ist leer", "Korb")).toBeGreaterThan(0.8);
   expect(matchSeen("text", "Dein Korb ist leer", "Einstellungen")).toBeLessThan(0.3);
+  expect(matchSeen("text", "Der Korb ist unbefüllt", "unbefuellt")).toBeGreaterThan(0.8);
+  // Every word they remember beats a shorter text with only one of them.
+  expect(matchSeen("text", "Dein Korb ist leer", "Korb leer")).toBeGreaterThan(matchSeen("text", "Dein Korb", "Korb leer"));
   expect(matchSeen("text", "Costs (a.b)*", "(a.b)*")).toBeGreaterThan(0);
 });
 
@@ -71,6 +74,9 @@ test("says what looks odd about a translation", () => {
   expect(why("a.title", "They are here", "Sie sind da")).toBeUndefined();
   expect(why("a.body", "Your box is packed", "Dein Paket ist gepackt")).toBe("glossary");
   expect(why("a.body", "Your boxes", "Deine Kisten")).toBeUndefined();
+  const glossary = (term: string, target: string, value: string) => concernAbout("a.body", { kind: "text", source: `The ${term} here` } as Entry, value, { ...voice, glossary: { [term]: target } })?.code;
+  expect([glossary("basket", "Korb", "Die Körbe hier"), glossary("order", "bestellen", "Hier bestellt")]).toEqual([undefined, undefined]);
+  expect(glossary("potatoes", "Erdäpfl", "Die Erdäpfel hier")).toBe("glossary");
   expect(why("a.body", "Try again later", "Try again later")).toBe("english");
   expect(why("farm.open", "Open", "Öffnen")).toBe("ambiguous");
   expect(why("a.save", "Save it", "Jetzt alles sofort und dauerhaft speichern")).toBe("long");

@@ -18,7 +18,7 @@ import { SourcePage } from "./pages/source";
 import { TextsPage } from "./pages/texts";
 import { TodayPage } from "./pages/today";
 import { NewLanguagePage, VoicePage } from "./pages/voice";
-import { reportOf, waiting } from "./report";
+import { reportOf, toLook, waiting } from "./report";
 import { go, lastPlace, projectUrl, route, startRouter } from "./router";
 import { sayError } from "./text-actions";
 import { Failed, Icon, Kbd, Menu, Notice, projectName, tn, Waiting } from "./ui";
@@ -66,11 +66,12 @@ function Rail(props: { onGo: () => void }) {
   const here = () => route().parts;
   const needs = () => { const data = workspace(); return data ? reportOf(data).needsYou.length : 0; };
   const stateMark = (project: ProjectState, language: LanguageState) => {
-    const look = waiting(workspace()!, project.project, language);
+    const look = waiting(workspace()!, project.project, language), put = look ? 0 : toLook(language);
     if (language.run) return <span class="busy" role="img" aria-label={t("aiWriting")} />;
     if (language.problem) return <span class="badge" role="img" aria-label={t("markTrouble")}>!</span>;
     if (look) return <span class="badge" title={tn("statusLook", look)}>{look}</span>;
-    return language.missing ? <span class="lacking" role="img" title={tn("statusMissing", language.missing)} aria-label={tn("statusMissing", language.missing)} /> : null;
+    if (put) return <span class="badge quiet" title={tn("statusLook", put)}>{put}</span>;
+    return language.missing ? <span class="lacking" title={tn("statusMissing", language.missing)} aria-label={tn("statusMissing", language.missing)} role="img">{language.missing.toLocaleString()}</span> : null;
   };
   const rows = () => (workspace()?.projects ?? []).reduce((sum, project) => sum + 1 + project.languages.length, 0);
   const expanded = (project: ProjectState) => rows() <= 18 || here()[1] === project.project;
@@ -190,6 +191,11 @@ export function App() {
       onServerChange(event);
       if (event.project === uiProject && event.type !== "job") { void refreshUiLanguages(); void setLocale(locale()); }
     }, () => { refreshWorkspace(); });
+  });
+  // "AI is writing" must not outlast the writing.
+  let ran: number | undefined;
+  createEffect(() => { const toast = toasts()[0]; return toast?.undo?.during ? { id: toast.id, runs: toast.undo.during() } : undefined; }, now => {
+    if (now?.runs) ran = now.id; else if (now && now.id === ran) dismissToast(now.id);
   });
   createEffect(pageTitle, title => { document.title = title; });
   createEffect(() => route().path, () => { setMenuOpen(false); setFinding(false); });

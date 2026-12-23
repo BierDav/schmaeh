@@ -20,7 +20,9 @@ const writes = { ownedWrite: true };
 const [dictionary, setDictionary] = createSignal(english, writes);
 const [locale, setSelectedLocale] = createSignal<string>(sourceLocale, writes);
 const [languages, setLanguages] = createSignal<Record<string, string>>(defaultLanguages, writes);
-export { locale, languages };
+/** The language the texts are really in, which stays English while there are none in the chosen one. */
+const [spoken, setSpoken] = createSignal<string>(sourceLocale, writes);
+export { locale, languages, spoken };
 
 const storage = (() => {
   try { return globalThis.localStorage; } catch { return undefined; }
@@ -53,6 +55,7 @@ export async function setLocale(value: string): Promise<boolean> {
   request?.abort();
   setSelectedLocale(value);
   setDictionary(english);
+  setSpoken(sourceLocale);
   document.documentElement.lang = sourceLocale;
   try { storage?.setItem(preference, value); } catch { /* Storage is optional. */ }
   if (value === sourceLocale) return true;
@@ -65,6 +68,7 @@ export async function setLocale(value: string): Promise<boolean> {
     if (!layers.some(layer => Object.keys(layer.messages).length)) return false;
     setDictionary(overlayDictionary(english, layers));
     document.documentElement.lang = value;
+    setSpoken(value);
     return true;
   } catch { return active.signal.aborted; /* The bundled dictionary covers unavailable translations. */ }
   finally { if (request === active) request = undefined; }
@@ -81,12 +85,12 @@ export async function initLocale() {
 
 /** How to write dates and times: as in this person's country when it speaks the interface language. */
 export function region(): string {
-  const own = globalThis.navigator?.languages?.find(tag => tag.split("-")[0] === locale().split("-")[0]);
-  return own ?? locale();
+  const own = globalThis.navigator?.languages?.find(tag => tag.split("-")[0] === spoken().split("-")[0]);
+  return own ?? spoken();
 }
 
 /** A language's name in the interface language, e.g. "English" for en. */
 export function languageName(tag: string): string {
   if (!tag) return "";
-  try { return new Intl.DisplayNames([locale()], { type: "language" }).of(tag.replace(/-x-.*$/, "")) ?? tag; } catch { return tag; }
+  try { return new Intl.DisplayNames([spoken()], { type: "language" }).of(tag.replace(/-x-.*$/, "")) ?? tag; } catch { return tag; }
 }

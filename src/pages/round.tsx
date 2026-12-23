@@ -72,7 +72,7 @@ export function RoundPage(props: { project: string; locale: string }) {
             </Notice>
           }>
             <Show when={text()?.key} keyed>
-              {_key => <Show when={text()}>{item => <Desk round writing={of() === "missing"} project={props.project} list={list()!} text={item()} onDone={done} />}</Show>}
+              {_key => <Show when={text()}>{item => <Desk round writing={of() === "missing"} project={props.project} list={list()!} text={item()} onDone={done} onBack={back} onLeave={() => go(list_())} />}</Show>}
             </Show>
           </Show>
         </Show>
