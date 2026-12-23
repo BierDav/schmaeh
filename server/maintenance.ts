@@ -7,6 +7,7 @@ import type { Icons } from "./icons";
 import { aiProblem, NO_AI, problemOf, type Problem } from "./problems";
 import { channelOf, contextOf, currentVoice, entrySignature, inOldVoice, isValidText, latestCatalogId, markReplaced, publishLocaleBundle, sha, sortAnswers, translationInput, writeTexts, type Voice } from "./texts";
 import { canonical, compatible, type Catalog } from "../packages/client/src/protocol";
+import type { Concern } from "../shared/texts";
 import { createCatalog, channel as selfChannel, project as selfProject } from "../src/i18n/catalog";
 import selfEnglish from "../src/i18n/en.json";
 import selfGerman from "../scripts/schmaeh-de-AT.json";
@@ -28,6 +29,9 @@ function round<T>(task: Promise<T>): Promise<T> {
   task.then(done, done);
   return task;
 }
+
+/** Apps whose repository is being read. */
+const fetching = new Set<string>();
 
 /** Longer than any AI request takes. An agent that has not moved for this long died with its server. */
 export const STALE_MINUTES = 5;
@@ -116,13 +120,15 @@ async function translateSingleLocale(
   rewrite = false,
   /** Only take over what is known from before, and leave the rest missing. */
   carryOnly = false,
+  /** Whose AI [translate] is, for a server that has to go on with it. */
+  startedBy?: string,
 ): Promise<{ drafted: number; reused: number; problem?: Problem }> {
   if (loc.locale === catalog.sourceLocale) return { drafted: 0, reused: 0 };
   const busyKey = `${project} ${loc.locale}`;
   if (busyLanguages.has(busyKey)) return { drafted: 0, reused: 0 };
   busyLanguages.add(busyKey);
   try {
-    return await (carryOnly ? carryOver(db, project, channel, catalog, catalogId, loc.locale) : translateLocale(db, project, channel, catalog, catalogId, loc, translate, onProgress, rewrite));
+    return await (carryOnly ? carryOver(db, project, channel, catalog, catalogId, loc.locale) : translateLocale(db, project, channel, catalog, catalogId, loc, translate, onProgress, rewrite, startedBy));
   } finally {
     busyLanguages.delete(busyKey);
   }
@@ -166,6 +172,7 @@ async function translateLocale(
   translate: ReturnType<typeof makeTranslator> | undefined,
   onProgress: ((summary: string) => Promise<void>) | undefined,
   rewrite: boolean,
+  startedBy: string | undefined,
 ): Promise<{ drafted: number; reused: number; problem?: Problem }> {
   const translatableKeys = Object.entries(catalog.entries)
     .filter(([, entry]) => entry.kind !== "local")
@@ -182,8 +189,8 @@ async function translateLocale(
   const jobId = crypto.randomUUID();
   const controller = new AbortController();
   activeJobControllers.set(jobId, controller);
-  await db`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys, current_chunk, total_chunks, message, logs, rewrites)
-    VALUES (${jobId}, ${project}, ${loc.locale}, ${loc.name}, 'running', ${missing.length}, 0, 0, 0, 0, ${`Preparing ${missing.length.toLocaleString()} texts…`}, '[]'::jsonb, ${rewrite})`;
+  await db`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys, current_chunk, total_chunks, message, logs, rewrites, started_by)
+    VALUES (${jobId}, ${project}, ${loc.locale}, ${loc.name}, 'running', ${missing.length}, 0, 0, 0, 0, ${`Preparing ${missing.length.toLocaleString()} texts…`}, '[]'::jsonb, ${rewrite}, ${startedBy ?? null})`;
   if (leaving) {
     await leaveToNext(db, [jobId]);
     activeJobControllers.delete(jobId);
@@ -314,11 +321,14 @@ async function translateLocale(
 }
 
 /** Translate all remaining missing keys for a single locale in the background. */
-export async function translateLocaleRemaining(
+export const translateLocaleRemaining = (...args: Parameters<typeof translateRemaining>) => round(translateRemaining(...args));
+
+async function translateRemaining(
   db: SQL,
   project: string,
   targetLocale: string,
-  options: { translate?: ReturnType<typeof makeTranslator>; rewrite?: boolean },
+  /** [startedBy] is the user whose AI [translate] is. */
+  options: { translate?: ReturnType<typeof makeTranslator>; startedBy?: string; rewrite?: boolean },
 ): Promise<{ ok: boolean; summary: string }> {
   const [conn] = await db`SELECT project, default_channel FROM project_connections WHERE project = ${project}`;
   if (!conn) return { ok: false, summary: "Project not found" };
@@ -361,6 +371,8 @@ export async function translateLocaleRemaining(
         await db`UPDATE project_connections SET last_maintenance_summary = ${summary} WHERE project = ${project}`;
       },
       options.rewrite,
+      false,
+      options.startedBy,
     );
     const ok = !problem;
     const summary = problem === "ai_missing" && !drafted ? NO_AI : `Translated ${loc.name} (${loc.locale}): ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused`;
@@ -405,6 +417,8 @@ async function maintainProject(
     default_channel, auto_translate_enabled, created_by
     FROM project_connections WHERE project = ${project}`;
   if (!conn) return { ok: false, summary: "Project connection not found" };
+  if (leaving) return { ok: false, summary: "The server is about to stop" };
+  fetching.add(project);
 
   await db`UPDATE project_connections
     SET last_maintenance_status = 'running', last_maintenance_summary = 'Syncing repository…'
@@ -455,7 +469,8 @@ async function maintainProject(
     let problem: Problem | undefined;
 
     // What did not change is carried over whoever asked for this fetch, so that a new version does not start in English.
-    const translate = !shouldTranslate ? undefined : await options.translatorFor?.(options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined);
+    const startedBy = options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined;
+    const translate = !shouldTranslate ? undefined : await options.translatorFor?.(startedBy);
     const locales = await localesOf(db, project);
 
     if (shouldTranslate) for (const loc of locales) queuedLanguages.add(`${project} ${loc.locale}`);
@@ -476,6 +491,7 @@ async function maintainProject(
         },
         false,
         !shouldTranslate,
+        startedBy,
       );
       totalDrafted += drafted;
       totalReused += reused;
@@ -501,6 +517,7 @@ async function maintainProject(
     emitProjectEvent(project, { type: "overview" });
     return { ok: false, summary: message };
   } finally {
+    fetching.delete(project);
     for (const item of [...queuedLanguages]) if (item.startsWith(`${project} `)) queuedLanguages.delete(item);
   }
 }
@@ -508,13 +525,18 @@ async function maintainProject(
 const leaveToNext = (db: SQL, jobs: string[]) =>
   db`UPDATE translation_jobs SET handed_over = true, updated_at = now() WHERE id IN ${db(jobs)} AND status = 'running'`;
 
-/** Before this server stops, for a new version say: ends its agents and leaves their work to the next server, see [resumeRuns]. */
-export async function handOver(db: SQL) {
+/**
+ * Before this server stops, for a new version say: ends its agents and leaves their work to the next server, see [resumeRuns].
+ * Takes [patience] milliseconds at most. May be called again for what came in meanwhile.
+ */
+export async function handOver(db: SQL, patience: number) {
   leaving = true;
   const jobs = [...activeJobControllers.keys()];
   for (const controller of activeJobControllers.values()) controller.abort();
   if (jobs.length) await leaveToNext(db, jobs);
-  await Promise.race([Promise.allSettled([...rounds]), Bun.sleep(10_000)]);
+  for (const end = Date.now() + patience; rounds.size && Date.now() < end;) await Promise.race([Promise.allSettled([...rounds]), Bun.sleep(end - Date.now())]);
+  // Still waiting for a Git host. An app that looked busy would never be fetched again; like this it is the next one.
+  if (fetching.size) await db`UPDATE project_connections SET last_maintenance_status = NULL, last_maintenance_at = NULL WHERE project IN ${db([...fetching])} AND last_maintenance_status = 'running'`;
 }
 
 /** Goes on with what the server before this one left. An agent only writes what is still missing or still has the old voice. */
@@ -522,18 +544,19 @@ export const resumeRuns = (...args: Parameters<typeof resumeAll>) => round(resum
 
 async function resumeAll(db: SQL, translatorFor?: (subject: string | undefined) => Promise<ReturnType<typeof makeTranslator> | undefined>) {
   if (leaving) return;
-  const left = await db`UPDATE translation_jobs j SET status = 'completed', handed_over = false, message = 'Continued after a restart of the server', finished_at = now()
+  const left = await db`UPDATE translation_jobs SET status = 'completed', handed_over = false, message = 'Continued after a restart of the server', finished_at = now()
     WHERE handed_over AND status = 'running'
-    RETURNING id, project, locale, rewrites, (SELECT created_by FROM project_connections p WHERE p.project = j.project) AS owner` as { id: string; project: string; locale: string; rewrites: boolean; owner: string | null }[];
+    RETURNING id, project, locale, rewrites, started_by` as { id: string; project: string; locale: string; rewrites: boolean; started_by: string | null }[];
   if (!left.length) return;
   // An agent that had not written anything yet is no news.
   await db`DELETE FROM translation_jobs WHERE id IN ${db(left.map(run => run.id))} AND completed_keys = 0`;
   for (const { project, locale } of left) queuedLanguages.add(`${project} ${locale}`);
   await Promise.all([...Map.groupBy(left, run => run.project)].map(async ([project, runs]) => {
-    for (const { locale, rewrites, owner } of runs) {
+    for (const { locale, rewrites, started_by } of runs) {
+      const startedBy = started_by ?? undefined;
       queuedLanguages.delete(`${project} ${locale}`);
       await publishLatest(db, project, locale);
-      await translateLocaleRemaining(db, project, locale, { translate: await translatorFor?.(owner ?? undefined), rewrite: rewrites });
+      await translateLocaleRemaining(db, project, locale, { translate: await translatorFor?.(startedBy), startedBy, rewrite: rewrites });
     }
   }));
 }
@@ -600,21 +623,30 @@ export function startMaintenanceScheduler(
 }
 
 /** Schmäh's own texts in languages its authors write themselves. They fill what is missing before AI does; what people changed in Schmäh stays. */
-const selfWritten: Record<string, Record<string, string>> = { "de-AT": selfGerman };
+const selfWritten: Record<string, Record<string, string>> = { "de-AT": selfGerman }, selfAuthor = "Schmäh";
 
 async function fillSelfWritten(db: SQL, catalog: Catalog, catalogId: string, locale: string) {
   const written = selfWritten[locale];
   if (!written) return;
   await carryOver(db, selfProject, selfChannel, catalog, catalogId, locale);
+  const stored = new Set((await db`SELECT key FROM drafts WHERE project = ${selfProject} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string }[]).map(row => row.key));
+  const texts: Record<string, { value: string; concern: Concern | null }> = Object.fromEntries(Object.entries(catalog.entries)
+    .filter(([key, entry]) => entry.kind !== "local" && !stored.has(key) && isValidText(written[key]) && compatible(entry, written[key]))
+    .map(([key]) => [key, { value: written[key]!, concern: null }]));
+  if (!Object.keys(texts).length) return;
+  // Where the English changed, a sentence that a person had changed in Schmäh makes way. They should hear about that.
+  await markReplaced(db, selfProject, locale, texts, selfAuthor);
   const now = new Date().toISOString();
-  const rows = Object.entries(catalog.entries)
-    .filter(([key, entry]) => entry.kind !== "local" && isValidText(written[key]) && compatible(entry, written[key]))
-    .map(([key]) => ({
-      project: selfProject, catalog: catalogId, locale, key, source_signature: entrySignature(catalog, key), value: written[key]!,
-      reviewed: true, origin: "human", author: "Schmäh", updated_at: now, checked_at: now, checked_by: "Schmäh",
-    }));
-  const filled = rows.length ? await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING RETURNING key` : [];
-  if (filled.length) await publishLocaleBundle(db, selfProject, selfChannel, catalogId, locale);
+  const rows = Object.entries(texts).map(([key, { value, concern }]) => {
+    const news = concern && concern.detail?.before !== value ? concern : null;
+    return {
+      project: selfProject, catalog: catalogId, locale, key, source_signature: entrySignature(catalog, key), value,
+      reviewed: true, origin: "human", author: selfAuthor, updated_at: now, concern: news?.code ?? null, concern_detail: news?.detail ?? null,
+      checked_at: news ? null : now, checked_by: news ? null : selfAuthor,
+    };
+  });
+  await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING`;
+  await publishLocaleBundle(db, selfProject, selfChannel, catalogId, locale);
 }
 
 /**
@@ -640,9 +672,11 @@ export async function syncSelfCatalog(
         ON CONFLICT DO NOTHING`;
     }
 
-    for (const loc of await localesOf(db, selfProject)) {
+    const locales = await localesOf(db, selfProject);
+    // Before AI starts on any language, which can take minutes.
+    for (const loc of locales) await fillSelfWritten(db, catalog, catalogId, loc.locale);
+    for (const loc of locales) {
       if (loc.locale === catalog.sourceLocale) continue;
-      await fillSelfWritten(db, catalog, catalogId, loc.locale);
       // Carry over all compatible translations from previous catalogs immediately
       await translateSingleLocale(db, selfProject, selfChannel, catalog, catalogId, loc, translate);
     }
