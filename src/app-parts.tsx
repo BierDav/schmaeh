@@ -6,21 +6,30 @@ import { projectOf, workspace, type LanguageState, type ProjectState } from "./d
 import { t } from "./i18n";
 import { project as ownProject } from "./i18n/catalog";
 import { actionUrl } from "./live";
+import { plateFor } from "./plate";
 import { toLook, waiting } from "./report";
 import { projectUrl } from "./router";
 import { projectName, tn } from "./ui";
 
-/** Pictures this page has shown before. They are there at once and need no blur again. */
-const seen = new Set<string>();
+/** Pictures this page has shown before, with the plate they need. They are there at once and need no blur again. */
+const seen = new Map<string, string>();
+
+function plateOf(picture: HTMLImageElement): string {
+  const size = 24, canvas = document.createElement("canvas"), pen = canvas.getContext("2d");
+  if (!pen) return "";
+  canvas.width = canvas.height = size;
+  pen.drawImage(picture, 0, 0, size, size);
+  return plateFor(pen.getImageData(0, 0, size, size).data);
+}
 
 /** A picture that starts as its colours and gets sharp when it has loaded. */
 function Picture(props: { src: string; blurhash: string }) {
   const [shown, setShown] = createSignal(seen.has(props.src), { ownedWrite: true });
-  const show = () => { seen.add(props.src); setShown(true); };
+  const show = (picture: HTMLImageElement) => { if (!seen.has(props.src)) seen.set(props.src, plateOf(picture)); setShown(true); };
   return (
     <>
       <Show when={!shown() && blurColors(props.blurhash)}>{rows => <i style={{ "background-image": rows().map(colors => `linear-gradient(90deg, ${colors.join(", ")})`).join(", ") }} />}</Show>
-      <img src={props.src} alt="" decoding="async" draggable={false} data-shown={shown() ? "" : undefined} ref={el => { if (el.complete && el.naturalWidth) show(); }} onLoad={show} />
+      <img src={props.src} alt="" decoding="async" draggable={false} data-shown={shown() ? "" : undefined} data-plate={shown() && seen.get(props.src) || undefined} ref={el => { if (el.complete && el.naturalWidth) show(el); }} onLoad={event => show(event.currentTarget)} />
     </>
   );
 }

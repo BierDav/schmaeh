@@ -3,7 +3,8 @@ import type { LanguageState, ProjectState, Workspace } from "../server/workspace
 import { compatible, type Entry } from "../packages/client/src/protocol";
 import { createCatalog } from "../src/i18n/catalog";
 import { addressOf, concernAbout, joinPlural, matchSeen, needsLook, partsOf, plain, pluralForms, fieldPieces, formPieces, roleOf, splitPlural, unseen, withFormValues, withValues, type Text } from "../shared/texts";
-import { localeFor } from "../src/languages";
+import { localeFor, shownName } from "../src/languages";
+import { plateFor } from "../src/plate";
 import { extentOf, reportOf } from "../src/report";
 import { sceneFor } from "../src/scene";
 import english from "../src/i18n/en.json";
@@ -115,6 +116,21 @@ test("gives languages and dialects a tag", () => {
   expect(localeFor("Styrian", "de-AT")).toBe("de-AT-x-styrian");
   expect(localeFor("Grüß Gott Deutsch", "de-AT-x-wien")).toBe("de-AT-x-gruss-gott-deutsch");
   expect(localeFor("  ", "de-AT")).toBe("");
+});
+
+test("names a language that was never set up", () => {
+  expect([["de-AT", "de-AT"], ["de", "Hochdeutsch"], ["de-AT-x-wien", "de-AT-x-wien"], ["de-AT-x-mundart", "Mundart"], ["de-AT-x-gsiberg", "de-AT-x-gsiberg"]].map(([locale, stored]) => shownName(locale!, stored!)))
+    .toEqual(["Austrian German", "Hochdeutsch", "Viennese", "Mundart", "de-AT-x-gsiberg"]);
+});
+
+test("gives an icon a plate only where it could not be seen", () => {
+  const icon = (...parts: [count: number, ...rgba: number[]][]) => parts.flatMap(([count, ...rgba]) => Array.from({ length: count }, () => rgba).flat());
+  const clear = [0, 0, 0, 0], black = [10, 10, 10, 255], white = [255, 255, 255, 255], red = [196, 18, 47, 255], orange = [250, 160, 50, 255];
+  expect(plateFor(icon([40, ...clear], [60, ...black]))).toBe("light");
+  expect(plateFor(icon([40, ...clear], [40, ...orange], [20, ...black]))).toBe("light");
+  expect(plateFor(icon([40, ...clear], [60, ...white]))).toBe("dark");
+  expect(plateFor(icon([40, ...clear], [50, ...red], [10, ...white]))).toBe("");
+  expect(plateFor(icon([3, ...clear], [97, ...black]))).toBe("");
 });
 
 test("reports each cause once, the worst first, and brings back what has grown", () => {
