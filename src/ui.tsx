@@ -15,6 +15,7 @@ const icons = {
   check: "M3 8.5l3.2 3.2L13 4.8",
   chevron: "M6 3.5L10.5 8 6 12.5",
   back: "M10 3.5L5.5 8l4.5 4.5",
+  up: "M13.5 8h-11M7 3.5L2.5 8 7 12.5",
   down: "M3.5 6L8 10.5 12.5 6",
   more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
   plus: "M8 3v10M3 8h10",
@@ -42,6 +43,15 @@ export function Sign(props: { project: string; link?: boolean; large?: boolean }
     <Show when={props.link} fallback={<span class={["sign", { large: Boolean(props.large) }]}>{projectName(props.project)}</span>}>
       <a class={["sign", { large: Boolean(props.large) }]} href={projectUrl(props.project)}>{projectName(props.project)}</a>
     </Show>
+  );
+}
+
+/** The way up from a page, before its title. It says where it leads, because that is not always where somebody came from. */
+export function BackTo(props: { project?: string }) {
+  return (
+    <a class="button back-to" href={props.project ? projectUrl(props.project) : "/"} aria-label={props.project ? t("backToProject", { project: projectName(props.project) }) : t("toToday")}>
+      <Icon name="up" />{props.project ? projectName(props.project) : t("today")}
+    </a>
   );
 }
 

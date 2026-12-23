@@ -626,5 +626,21 @@
   "tokensCopied": "Copied.",
   "tokensRevoke": "Revoke",
   "tokensRevokeTitle": "Revoke “{{ name }}”?",
-  "tokensRevokeText": "Whatever uses it stops working at once."
+  "tokensRevokeText": "Whatever uses it stops working at once.",
+  "apps": "Apps",
+  "allApps": "All apps",
+  "findApp": "Find an app",
+  "findLanguage": "Find a language",
+  "backToProject": "Back to {{ project }}",
+  "languagesInOne": "1 language",
+  "languagesInOther": "{{ count }} languages",
+  "gapsTitleOne": "1 text is missing in {{ languages }}",
+  "gapsTitleOther": "{{ count }} texts are missing in {{ languages }}",
+  "andMoreOne": "and 1 more",
+  "andMoreOther": "and {{ count }} more",
+  "seeLanguages": "See the languages",
+  "finishedLanguagesOne": "Nothing is missing in 1 language",
+  "finishedLanguagesOther": "Nothing is missing in {{ count }} languages",
+  "notReadYetOne": "1 not read yet",
+  "notReadYetOther": "{{ count }} not read yet"
 }

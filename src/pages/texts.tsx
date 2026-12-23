@@ -202,7 +202,7 @@ export function TextsPage(props: { project: string; locale: string }) {
             <span class="sentinel" ref={el => { sentinel = el; }} />
           </section>
           <section class="detail" aria-label={t("chosenText")}>
-            <Show when={asked()}><p class="back"><a href={withQuery({ text: undefined })}><Icon name="back" />{t("backToList")}</a><span><Sign project={props.project} link /> {language()?.name ?? props.locale}</span></p></Show>
+            <Show when={asked()}><p class="back"><a class="button back-to" href={withQuery({ text: undefined })}><Icon name="up" />{t("backToList")}</a><span><Sign project={props.project} link /> {language()?.name ?? props.locale}</span></p></Show>
             <Show when={selected()?.key} keyed fallback={<Show when={asked()} fallback={<p class="hint">{t("chooseText")}</p>}><Notice title={t("textGone")}>{t("textGoneText")}</Notice></Show>}>
               {_key => <Show when={selected()}>{text => <Desk onward={filter() !== "all"} project={props.project} list={list()!} text={text()} onDone={done} onOpen={key => { open(key); reveal(key); }} />}</Show>}
             </Show>

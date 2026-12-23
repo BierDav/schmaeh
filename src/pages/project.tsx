@@ -7,7 +7,7 @@ import { problemText } from "../problems";
 import { reportOf, toLook, untouched } from "../report";
 import { lastPlace, newLanguageUrl, roundUrl, settingsUrl, sourceUrl, textsUrl, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
-import { Failed, Icon, Notice, Progress, projectName, Sign, tn, Waiting, when } from "../ui";
+import { BackTo, Failed, Icon, Notice, Progress, projectName, Sign, tn, Waiting, when } from "../ui";
 import { bringBack } from "./place";
 import { fetchTexts, Items, Lately, reconnect, translate } from "./today";
 
@@ -51,7 +51,7 @@ function Runs(props: { project: string }) {
 }
 
 /** One language: how it sounds, how far it is, and the one or two things to do about it. */
-function LanguageRow(props: { project: ProjectState; language: LanguageState }) {
+function LanguageRow(props: { project: ProjectState; language: LanguageState; /** One of so many that a solid button in each would only be noise. */ many: boolean }) {
   const [busy, setBusy] = createSignal(false, writes);
   const place = () => ({ project: props.project, language: props.language });
   const at = () => [props.project.project, props.language.locale] as const;
@@ -102,7 +102,7 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState }) 
           <Show when={toLook(props.language)}>{amount => <a class="button primary" href={roundUrl(...at(), "look")}>{tn("lookHere", amount())}</a>}</Show>
           <Show when={why()?.help === "account"}><a class="button primary" href="/account#ai">{t("openAiSettings")}</a></Show>
           <Show when={untouched(props.language) && !queued()}>
-            <button type="button" class={toLook(props.language) || why()?.help === "account" ? "" : "primary"} disabled={busy()} onClick={start}>{why() ? t("tryAgain") : tn("letAiWrite", untouched(props.language))}</button>
+            <button type="button" class={props.many || toLook(props.language) || why()?.help === "account" ? "" : "primary"} disabled={busy()} onClick={start}>{why() ? t("tryAgain") : tn("letAiWrite", untouched(props.language))}</button>
             <a class="button plain" href={roundUrl(...at(), "missing")}>{t("writeYourself")}</a>
           </Show>
           <Show when={!toLook(props.language) && !untouched(props.language)}><a class="button" href={textsUrl(...at())}>{t("openTexts")}</a></Show>
@@ -112,17 +112,34 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState }) 
   );
 }
 
+/** With more languages than this, the ones with something to do come first and the finished ones are only names. */
+const MANY = 8;
+const open = (language: LanguageState) => Boolean(language.run || language.queued || language.problem || language.missing || toLook(language));
+
 function Languages(props: { project: ProjectState }) {
+  const many = () => props.project.languages.length > MANY;
+  const listed = createMemo(() => (many() ? props.project.languages.filter(open) : props.project.languages));
+  const finished = createMemo(() => (many() ? props.project.languages.filter(language => !open(language)) : []));
   return (
     <section class="languages">
       <header>
         <h2>{t("languages")}</h2>
         <Show when={props.project.texts !== null}><a class={["button", { primary: !props.project.languages.length }]} href={newLanguageUrl(props.project.project)}><Icon name="plus" size={13} />{t("addLanguage")}</a></Show>
       </header>
-      <ul class="tongues">
-        <For each={props.project.languages} keyed={language => language.locale} fallback={<li class="hint">{props.project.texts === null ? t("languagesLater") : t("languagesNone")}</li>}>
-          {language => <LanguageRow project={props.project} language={language()} />}
+      <ul class="tongues" data-many={many() ? "" : undefined}>
+        <For each={listed()} keyed={language => language.locale} fallback={<Show when={!many()}><li class="hint">{props.project.texts === null ? t("languagesLater") : t("languagesNone")}</li></Show>}>
+          {language => <LanguageRow project={props.project} language={language()} many={many()} />}
         </For>
+        <Show when={finished().length}>
+          <li class="finished">
+            <h3>{tn("finishedLanguages", finished().length)}</h3>
+            <ul>
+              <For each={finished()} keyed={language => language.locale}>{language => (
+                <li><a href={lastPlace(props.project.project, language().locale)}><span>{language().name}</span><Show when={language().unseen}>{amount => <small>{tn("notReadYet", amount())}</small>}</Show></a></li>
+              )}</For>
+            </ul>
+          </li>
+        </Show>
         <Show when={props.project.texts !== null}>
           <li class="aside"><span><strong>{languageName(props.project.sourceLocale)}</strong> {t("sourceRow")}</span><a href={sourceUrl(props.project.project)}>{t("openTexts")}</a></li>
         </Show>
@@ -160,7 +177,7 @@ export function ProjectPage(props: { project: string }) {
           <div class="page project">
             <div class="report">
               <header class="head">
-                <h1><Sign project={props.project} large /></h1>
+                <div class="place-name"><BackTo /><h1><Sign project={props.project} large /></h1></div>
                 <p class="facts">
                   <Show when={item().texts !== null} fallback={t("factsNever", { repo: `${item().owner}/${item().repo}` })}>
                     {tn("facts", item().texts!, { when: when(item().fetchedAt) })}

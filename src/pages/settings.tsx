@@ -5,7 +5,7 @@ import { t, tx } from "../i18n";
 import { callAction, pushToast } from "../live";
 import { go } from "../router";
 import { sayError } from "../text-actions";
-import { Choice, Dialog, Failed, projectName, Sign, tn, Waiting, when } from "../ui";
+import { BackTo, Choice, Dialog, Failed, projectName, tn, Waiting, when } from "../ui";
 import { reconnect } from "./today";
 
 const writes = { ownedWrite: true };
@@ -76,7 +76,7 @@ export function SettingsPage(props: { project: string }) {
 
   return (
     <div class="page narrow">
-      <header class="place"><div class="place-name"><Sign project={props.project} link /><h1>{t("settings")}</h1></div></header>
+      <header class="place"><div class="place-name"><BackTo project={props.project} /><h1>{t("settings")}</h1></div></header>
       <Show when={conn()} fallback={<Show when={error()} fallback={<Waiting />}><Failed what={error()} retry={() => void load()} /></Show>}>
         {current => (
           <>

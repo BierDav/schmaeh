@@ -7,7 +7,7 @@ import { suggestions, type Suggestion } from "../languages";
 import { callAction, pushToast, RequestError } from "../live";
 import { problemText } from "../problems";
 import { go, projectUrl } from "../router";
-import { Icon, projectName, Sign, tn, Waiting } from "../ui";
+import { BackTo, Icon, projectName, Sign, tn, Waiting } from "../ui";
 import { reconnect } from "./today";
 
 const writes = { ownedWrite: true };
@@ -192,7 +192,7 @@ export function ConnectPage(props: { first?: boolean }) {
   return (
     <div class="page connect">
       <header class="head">
-        <h1>{props.first ? t("connectFirstTitle") : t("connectTitle")}</h1>
+        <Show when={!props.first} fallback={<h1>{t("connectFirstTitle")}</h1>}><div class="place-name"><BackTo /><h1>{t("connectTitle")}</h1></div></Show>
         <p class="lead">{props.first ? t("connectFirstText") : t("connectText")}</p>
       </header>
 

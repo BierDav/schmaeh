@@ -7,7 +7,7 @@ import { callAction, pushToast } from "../live";
 import { waiting } from "../report";
 import { go, lastPlace, projectUrl, route, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
-import { Dialog, Icon, Menu, Notice, projectName, Sign } from "../ui";
+import { BackTo, Dialog, Icon, Menu, Notice, projectName } from "../ui";
 
 export async function bringBack(project: string, locale: string, name: string) {
   try {
@@ -53,7 +53,7 @@ export function LanguageHead(props: { project: string; locale: string; children?
   return (
     <header class="place">
       <div class="place-name">
-        <Sign project={props.project} link />
+        <BackTo project={props.project} />
         <h1>{name()}</h1>
       </div>
       <nav class="tabs" aria-label={name()}>

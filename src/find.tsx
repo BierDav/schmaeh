@@ -48,6 +48,8 @@ export function Find(props: { onLeave?: () => void }) {
       ]),
       ...(project.texts !== null ? [{ id: `${project.project} new`, to: newLanguageUrl(project.project), place: { project: project.project, name: t("addLanguage") } }] : []),
     ]).filter(item => words.split(" ").every(word => `${item.place.project} ${item.place.name}`.toLowerCase().includes(word)));
+    // An app comes before the many languages of another one.
+    every.sort((a, b) => Number(Boolean(a.place.name)) - Number(Boolean(b.place.name)));
     return [...every.slice(0, 6), ...pages.filter(page => `${t(page.key)} ${page.words}`.toLowerCase().includes(words)).map(page => ({ id: page.to, to: page.to, place: { project: "", name: t(page.key) } }))];
   });
   const hits = createMemo((): Hit[] => [...places(), ...(texts() ?? []).map(text => ({ id: `${text.project} ${text.locale} ${text.key}`, to: textsUrl(text.project, text.locale, { text: text.key }), text }))]);

@@ -6,7 +6,7 @@ import { projectOf } from "../data";
 import { languageName, t, tx } from "../i18n";
 import { callAction } from "../live";
 import { newLanguageUrl, route, go, textsUrl, withQuery } from "../router";
-import { Choice, Failed, Icon, Notice, projectName, Said, Sign, Waiting } from "../ui";
+import { BackTo, Choice, Failed, Icon, Notice, projectName, Said, Waiting } from "../ui";
 import { fetchTexts } from "./today";
 import { partTitle } from "../words";
 
@@ -42,7 +42,7 @@ export function SourcePage(props: { project: string }) {
   const first = () => project()?.languages.find(item => item.locale === into()) ?? project()?.languages[0];
   return (
     <div class="page source">
-      <header class="place"><div class="place-name"><Sign project={props.project} link /><h1>{languageName(project()?.sourceLocale ?? "en")}</h1></div></header>
+      <header class="place"><div class="place-name"><BackTo project={props.project} /><h1>{languageName(project()?.sourceLocale ?? "en")}</h1></div></header>
       <p class="lead">{t("sourceLead", { project: projectName(props.project) })}</p>
       <Show when={first()}>{language => <p class="source-into">{tx("sourceInto", { language: <Choice label={t("sourceIntoLabel")} value={language().locale} options={project()!.languages.map((item): [string, string] => [item.locale, item.name])} onChoose={setInto} /> })}</p>}</Show>
       <Show when={project()?.texts !== null} fallback={
