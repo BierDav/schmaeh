@@ -148,6 +148,12 @@ test("the German of this UI fits the English", async () => {
   expect(Object.keys(entries).filter(key => !german[key] || !compatible(entries[key]!, german[key]!))).toEqual([]);
 });
 
+test("a value keeps its sample, also next to the same word", () => {
+  const sample = plain("template", "{{ product }} kostet jetzt mehr.").split(" ")[0]!;
+  expect(sample).not.toBe("product");
+  expect(plain("template", `{{ product }} kostet jetzt mehr. ${sample} ist super.`)).toBe(`${sample} kostet jetzt mehr. ${sample} ist super.`);
+});
+
 test("en.json has every text the UI uses and no other", async () => {
   let code = "";
   for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync("src")) code += await Bun.file(`src/${file}`).text();

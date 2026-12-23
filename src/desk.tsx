@@ -292,14 +292,14 @@ export function Desk(props: {
             <Show
               when={props.round && !dirty() && saved()}
               fallback={
-                <Show when={props.round || dirty() || !waits(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>}>
+                <Show when={props.round || dirty() || !waits(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" typing={`${mod} ↵`} /></button>}>
                   <button type="submit" class={dirty() || !saved() ? "primary" : ""} disabled={busy() || !value() || Boolean(trouble()) || (!dirty() && Boolean(saved()))}>
                     {props.round || props.onward ? t("saveNext") : t("saveLive")}<Kbd keys="↵" typing={`${mod} ↵`} />
                   </button>
                 </Show>
               }
             >
-              <button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>
+              <button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" typing={`${mod} ↵`} /></button>
               <button type="button" onClick={() => field?.focus()}>{t("changeIt")}<Kbd keys="E" /></button>
             </Show>
             <Show when={!props.round && waits(props.text) && !dirty()}>

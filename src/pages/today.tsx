@@ -1,9 +1,10 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { plain, type Text } from "../../shared/texts";
 import { actionUrl, callAction, pushToast } from "../live";
 import { auth, languageOf, loadWorkspace, refreshWorkspace, unsentTexts, unsentVoices, workspace, workspaceError, type Happening, type ProjectState } from "../data";
 import { reasonFor } from "../desk";
 import { t } from "../i18n";
+import { shownName } from "../languages";
 import { problemText } from "../problems";
 import { reportOf, type Item, type Place } from "../report";
 import { go, newLanguageUrl, projectUrl, roundUrl, settingsUrl, textsUrl, voiceUrl } from "../router";
@@ -49,9 +50,31 @@ export async function reconnect(project: string) {
   } catch (cause) { sayError(cause); }
 }
 
+/** Fetches somebody asked for, with what was known before. They go on in the background, and even "nothing new" is an answer. */
+const [asked, setAsked] = createSignal<Record<string, { at: string | null; news?: string; failed?: string | null }>>({}, writes);
+const newsOf = (project: string) => workspace()?.lately.find(item => item.what === "fetched" && item.project === project)?.id;
+
+export function answerFetches() {
+  createEffect(() => {
+    const open = asked();
+    return (workspace()?.projects ?? []).filter(({ project, fetching, fetchedAt, problem }) => open[project] && !fetching && (fetchedAt !== open[project].at || (problem && problem.at !== open[project].failed)));
+  }, done => {
+    for (const { project, texts, fetchedAt, problem, owner, repo } of done) {
+      const before = asked()[project];
+      if (!before) continue;
+      setAsked(all => Object.fromEntries(Object.entries(all).filter(([name]) => name !== project)));
+      if (fetchedAt === before.at) pushToast(problemText(problem!.code, { repo: `${owner}/${repo}` }).what, "error");
+      else pushToast(newsOf(project) === before.news ? tn("nothingNew", texts ?? 0) : tn("appChanged", texts ?? 0), "success");
+    }
+  });
+}
+
 export async function fetchTexts(project: ProjectState) {
   try {
-    if (project.languages.length) await callAction("maintenance.fetch", { project: project.project });
+    if (project.languages.length) {
+      setAsked(all => ({ ...all, [project.project]: { at: project.fetchedAt, news: newsOf(project.project), failed: project.problem?.at } }));
+      await callAction("maintenance.fetch", { project: project.project });
+    }
     else {
       const { entries }: { entries: number } = await callAction("projects.sync", { project: project.project });
       pushToast(tn("fetched", entries, { project: projectName(project.project) }), "success");
@@ -319,7 +342,7 @@ export function TodayPage() {
                       <li><a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind="text" value={plain(kindOf(item.value), item.value)} lang={item.locale} quote /><span>{projectName(item.project)}, {languageOf(item.project, item.locale)?.name ?? item.locale}</span></a></li>
                     )}</For>
                     <For each={unsentVoices().slice(0, 3)}>{item => (
-                      <li><a href={item.locale ? voiceUrl(item.project, item.locale) : newLanguageUrl(item.project)}><b>{item.locale ? t("voiceOf", { name: item.name }) : item.name ? t("newLanguageNamed", { name: item.name }) : t("newLanguageTitle")}</b><span>{projectName(item.project)}</span></a></li>
+                      <li><a href={item.locale ? voiceUrl(item.project, item.locale) : newLanguageUrl(item.project)}><b>{item.locale ? t("voiceOf", { name: shownName(item.locale, item.name) }) : item.name ? t("newLanguageNamed", { name: item.name }) : t("newLanguageTitle")}</b><span>{projectName(item.project)}</span></a></li>
                     )}</For>
                   </ul>
                 </section>

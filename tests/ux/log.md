@@ -233,3 +233,11 @@ empty field; Today's examples are the first texts of the round and stay the same
 of a voice says what is odd about texts that stay, too; on the phone, messages in a round sit above the buttons and no longer cover the text, and never the open menu; "Not read" is a dot that the filters explain;
 the two meanings of a word and the usual parts of an app are in the language of the interface.
 
+## Full review 5 (after round 12)
+
+Reviewer g1: Real use 8.5, Navigation 8.5, Flow 9, Trust 8.5, Looks 8.5, Coherence 9. Shown both apps blind, g1 prefers the new one (sure 5 of 5).
+
+Bugs from g1, fixed without a round: a value next to the same word showed the developer's name for it ("product"); a fetch that finds nothing new says so, and a commit that left the texts alone is no longer
+reported as a change; the list behind a red "!" says what failed and has "Try again"; messages on the phone are at the bottom everywhere; an unsaved voice has the language's name in the language of the interface; buttons have no
+gaps where a key was; the settings say in one plain sentence each when a new version gets its translations and when AI's texts go live. Not found again: a search field that once stood 28 px further right.
+

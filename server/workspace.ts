@@ -138,7 +138,10 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
         FROM translation_jobs WHERE project = p.project AND status <> 'running' ORDER BY started_at DESC LIMIT ${LATELY}) j`,
     db`SELECT c.project, c.catalog, c.git_commit, c.imported_at,
         NOT EXISTS (SELECT 1 FROM catalog_commits o WHERE o.project = c.project AND o.imported_at < c.imported_at) AS first FROM project_connections p
-      CROSS JOIN LATERAL (SELECT project, catalog, git_commit, imported_at FROM catalog_commits WHERE project = p.project ORDER BY imported_at DESC LIMIT 2) c`,
+      CROSS JOIN LATERAL (SELECT project, catalog, git_commit, imported_at FROM (
+          SELECT *, lag(catalog) OVER (ORDER BY imported_at) AS before FROM catalog_commits WHERE project = p.project) all_commits
+        -- A commit that left the texts alone is no news.
+        WHERE before IS DISTINCT FROM catalog ORDER BY imported_at DESC LIMIT 2) c`,
     db`SELECT c.*, c.id::text AS id, COALESCE(l.name, c.locale) AS language FROM project_connections p
       CROSS JOIN LATERAL (SELECT * FROM language_changes WHERE project = p.project ORDER BY id DESC LIMIT ${LATELY}) c
       LEFT JOIN project_locales l ON l.project = c.project AND l.locale = c.locale`,
