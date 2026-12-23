@@ -304,9 +304,9 @@ details[open] > summary > .icon { rotate: 180deg; }
 .detail > .hint, .detail > .notice { margin: 2.5rem; }
 .back { display: none; }
 
-.desk { display: grid; max-width: 52rem; }
+.desk { display: grid; }
 .desk-stage { display: grid; justify-items: center; gap: .9rem; padding: 2rem 1.5rem 1.25rem; background: var(--ground); }
-.desk-work { display: grid; gap: 1.35rem; padding: 1.75rem clamp(1rem, 3vw, 2.5rem) 3rem; }
+.desk-work { display: grid; gap: 1.35rem; width: 100%; max-width: 50rem; margin: 0 auto; padding: 1.75rem clamp(1rem, 3vw, 2.5rem) 3rem; }
 .desk form { display: grid; gap: .7rem; }
 .why { display: grid; gap: .45rem; justify-items: start; padding-left: .95rem; border-left: 3px solid var(--red); }
 .why p { font-weight: 500; }
@@ -527,7 +527,7 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .row-state { display: none; }
   .detail { overflow: visible; }
   .back { display: flex; justify-content: space-between; align-items: center; gap: 1rem; max-width: none; padding: 0 1rem; font-weight: 500; }
-  .back a:first-child { display: inline-flex; align-items: center; gap: .3rem; min-height: 2.75rem; text-decoration: none; color: var(--slate); }
+  .back > a { display: inline-flex; align-items: center; gap: .3rem; min-height: 2.75rem; text-decoration: none; color: var(--slate); }
   .desk-stage { padding: 1.35rem 1rem 1rem; }
   .scene { padding: 1.1rem 1.15rem; }
   .desk-work { gap: 1.1rem; padding: 1.25rem 1rem 6rem; }
