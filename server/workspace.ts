@@ -49,9 +49,12 @@ export type ProjectState = {
   removed: { locale: string; name: string }[];
 };
 
+export type LanguageChange = "added" | "voice" | "removed" | "back";
+export type VoiceBefore = { name: string; parentLocale: string; instructions: string; glossary: Record<string, string> };
 export type Happening =
   | { what: "text"; id: string; project: string; locale: string; language: string; key: string; value: string; origin: Origin; author: string | null; at: string }
   | { what: "run"; id: string; project: string; locale: string; language: string; written: number; carried: number; failed: number; status: string; rewrites: boolean; problem: Problem | null; undoable: boolean; at: string }
+  | { what: "language"; how: LanguageChange; id: string; project: string; locale: string; language: string; author: string | null; before: VoiceBefore | null; at: string }
   | { what: "fetched"; id: string; project: string; texts: number; at: string };
 
 export type Workspace = {
@@ -86,7 +89,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     SELECT DISTINCT ON (c.project) c.project, c.catalog, c.imported_at FROM catalog_commits c JOIN project_connections p USING (project)
     ORDER BY c.project, c.imported_at DESC
   )`;
-  const [connections, catalogs, languages, stats, examples, rejected, jobs, aside, changes, runs, fetches] = await Promise.all([
+  const [connections, catalogs, languages, stats, examples, rejected, jobs, aside, changes, runs, fetches, voices] = await Promise.all([
     db`SELECT project, provider, host, owner, repo, branch, auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
       last_maintenance_at, last_maintenance_status, last_maintenance_summary, problem, synced_at FROM project_connections ORDER BY project`,
     db`WITH ${latest} SELECT * FROM latest`,
@@ -122,6 +125,9 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
         FROM translation_jobs WHERE project = p.project AND status <> 'running' ORDER BY started_at DESC LIMIT ${LATELY}) j`,
     db`SELECT c.project, c.catalog, c.git_commit, c.imported_at FROM project_connections p
       CROSS JOIN LATERAL (SELECT project, catalog, git_commit, imported_at FROM catalog_commits WHERE project = p.project ORDER BY imported_at DESC LIMIT 2) c`,
+    db`SELECT c.*, c.id::text AS id, COALESCE(l.name, c.locale) AS language FROM project_connections p
+      CROSS JOIN LATERAL (SELECT * FROM language_changes WHERE project = p.project ORDER BY id DESC LIMIT ${LATELY}) c
+      LEFT JOIN project_locales l ON l.project = c.project AND l.locale = c.locale`,
   ]) as Row[][];
 
   const catalogOf = new Map(catalogs!.map(row => [row.project as string, row]));
@@ -174,10 +180,15 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
   const lately: Happening[] = [
     ...changes!.map((row): Happening => ({ what: "text", id: row.id, project: row.project, locale: row.locale, language: row.language, key: row.key, value: row.value, origin: row.origin, author: row.author, at: row.changed_at })),
     ...runs!.map((row): Happening => ({ what: "run", id: row.id, project: row.project, locale: row.locale, language: row.language, written: Math.max(0, row.completed_keys - row.reused_keys), carried: row.reused_keys, failed: row.failed_keys, status: row.status, rewrites: row.rewrites, problem: row.problem, undoable: row.undoable, at: row.finished_at ?? row.started_at })),
+    ...voices!.map((row): Happening => ({ what: "language", how: row.what, id: row.id, project: row.project, locale: row.locale, language: row.language, author: row.author, before: row.before, at: row.changed_at })),
     ...await Promise.all(fetches!.map(async (row): Promise<Happening> => ({ what: "fetched", id: row.git_commit, project: row.project, texts: (await countTexts(db, row.project, row.catalog)).texts, at: row.imported_at }))),
   ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
 
   return { projects, setAside: Object.fromEntries(aside!.map(row => [row.item, row.amount])), lately };
+}
+
+export async function noteLanguage(db: SQL, project: string, locale: string, what: LanguageChange, author: string | null, before?: VoiceBefore) {
+  await db`INSERT INTO language_changes (project, locale, what, author, before) VALUES (${project}, ${locale}, ${what}, ${author}, ${before ? JSON.stringify(before) : null}::text::jsonb)`;
 }
 
 export async function putAside(db: SQL, subject: string, item: string, amount: number | null) {

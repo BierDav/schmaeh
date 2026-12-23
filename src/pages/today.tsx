@@ -10,6 +10,7 @@ import { newLanguageUrl, roundUrl, settingsUrl, textsUrl, voiceUrl } from "../ro
 import { sayError } from "../text-actions";
 import { Dialog, Failed, Icon, Progress, projectName, Said, Sign, tn, Waiting, when } from "../ui";
 import { ConnectPage } from "./connect";
+import { bringBack } from "./place";
 
 const writes = { ownedWrite: true };
 const kindOf = (value: string): Text["kind"] => (/\{\w+, (plural|select)/.test(value) ? "icu" : /\{\{/.test(value) ? "template" : "text");
@@ -201,6 +202,11 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
             refreshWorkspace();
           } catch (cause) { sayError(cause); }
         })() });
+      } else if (item.what === "language" && item.how === "removed") {
+        await bringBack(item.project, item.locale, item.language);
+      } else if (item.what === "language" && item.before) {
+        await callAction("languages.describe", { project: item.project, locale: item.locale, ...item.before });
+        pushToast(t("voiceBack", { name: item.language }), "success");
       }
       refreshWorkspace();
     } catch (cause) { sayError(cause); }
@@ -208,7 +214,14 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
   // Older changes can be taken back at the text itself, which shows what it said before.
   const recent = (item: Happening) => Date.now() - new Date(item.at).getTime() < 86_400_000;
   const latestOf = (item: Happening) => item.what === "text" && props.items.find(other => other.what === "text" && other.project === item.project && other.locale === item.locale && other.key === item.key) === item;
+  const undoable = (item: Happening) => {
+    if (item.what === "run") return item.undoable;
+    if (item.what === "text") return latestOf(item);
+    if (item.what !== "language" || (item.how !== "voice" && item.how !== "removed")) return false;
+    return props.items.find(other => other.what === "language" && other.project === item.project && other.locale === item.locale) === item;
+  };
   const said = (item: Happening) => {
+    if (item.what === "language") return t(({ added: "languageAdded", voice: "voiceChanged", removed: "removedLately", back: "backLately" } as const)[item.how], { name: item.language });
     if (item.what === "fetched") return tn("fetchedLately", item.texts);
     if (item.what === "text") return <a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind={kindOf(item.value)} value={item.value} lang={item.locale} quote /></a>;
     if (item.status === "error") return tn("ranFailed", item.failed);
@@ -217,8 +230,8 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
     return `${tn(item.rewrites ? "ranRewrote" : "ranWrote", item.written)}${item.failed ? `, ${tn("ranMissed", item.failed)}` : ""}`;
   };
   const where = (item: Happening) => {
-    const place = [props.sign ? projectName(item.project) : "", item.what === "fetched" ? "" : item.language].filter(Boolean).join(", ");
-    return [item.what === "text" ? item.author : "", place, when(item.at)].filter(Boolean).join(", ");
+    const place = [props.sign ? projectName(item.project) : "", item.what === "fetched" || item.what === "language" ? "" : item.language].filter(Boolean).join(", ");
+    return [item.what === "text" || item.what === "language" ? item.author : "", place, when(item.at)].filter(Boolean).join(", ");
   };
   return (
     <>
@@ -228,7 +241,7 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
           <p>{said(item)}</p>
           <p class="hint">
             {where(item)}
-            <Show when={recent(item) && (item.what === "run" ? item.undoable : latestOf(item))}> <button type="button" class="link" onClick={() => { if (item.what === "run") setAsking(item); else void takeBack(item); }}>{t("undo")}</button></Show>
+            <Show when={recent(item) && undoable(item)}> <button type="button" class="link" onClick={() => { if (item.what === "run") setAsking(item); else void takeBack(item); }}>{t("undo")}</button></Show>
           </p>
         </li>
       )}</For>
@@ -265,7 +278,7 @@ export function TodayPage() {
                   <h2>{t("unfinishedTitle")}</h2>
                   <ul>
                     <For each={unsentTexts().slice(0, 3)}>{item => (
-                      <li><a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind="text" value={plain(kindOf(item.value), item.value)} lang={item.locale} quote /><span>{projectName(item.project)}</span></a></li>
+                      <li><a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind="text" value={plain(kindOf(item.value), item.value)} lang={item.locale} quote /><span>{projectName(item.project)}, {languageOf(item.project, item.locale)?.name ?? item.locale}</span></a></li>
                     )}</For>
                     <For each={unsentVoices().slice(0, 3)}>{item => (
                       <li><a href={item.locale ? voiceUrl(item.project, item.locale) : newLanguageUrl(item.project)}><b>{item.locale ? t("voiceOf", { name: item.name }) : item.name ? t("newLanguageNamed", { name: item.name }) : t("newLanguageTitle")}</b><span>{projectName(item.project)}</span></a></li>

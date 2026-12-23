@@ -88,7 +88,8 @@ const readUnsent = (): Record<string, Unsent> => { try { return JSON.parse(local
 const [unsent, setUnsent] = createSignal<Record<string, Unsent>>(readUnsent(), writes);
 const unsentId = (project: string, locale: string, key: string) => `${project} ${locale} ${key}`;
 export const unsentText = (project: string, locale: string, key: string): string | undefined => unsent()[unsentId(project, locale, key)]?.value;
-export const unsentTexts = () => Object.values(unsent()).sort((a, b) => b.at - a.at);
+/** What somebody was writing. An emptied field has nothing left to go back to. */
+export const unsentTexts = () => Object.values(unsent()).filter(item => item.value.trim()).sort((a, b) => b.at - a.at);
 
 /** A voice as somebody was describing it; `locale` is empty while the language does not exist yet. */
 export type UnsentVoice = { project: string; locale: string; tag: string; name: string; parentLocale: string; instructions: string; glossary: Record<string, string>; at: number };

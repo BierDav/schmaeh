@@ -20,7 +20,7 @@ import {
   channelOf, checkTexts, contextOf, entrySignature, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, previewVoice, publishLocaleBundle,
   searchTexts, sha, sortAnswers, suggest, textHistory, translationInput, undo, writeTexts, type Voice, type Writer,
 } from "./texts";
-import { putAside, readWorkspace } from "./workspace";
+import { noteLanguage, putAside, readWorkspace } from "./workspace";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { placeOf } from "../shared/texts";
 import { timingSafeEqual } from "node:crypto";
@@ -644,7 +644,8 @@ export function createApi(
         const describeOnly = Boolean(localeMatch[3]);
         if (request.method === "DELETE" && !describeOnly) {
           // Its name, instructions and glossary stay, so `languages.set` brings it back as it was.
-          await db`UPDATE project_locales SET removed_at = now() WHERE project = ${project} AND locale = ${canonicalLocale} AND removed_at IS NULL`;
+          const removed = await db`UPDATE project_locales SET removed_at = now() WHERE project = ${project} AND locale = ${canonicalLocale} AND removed_at IS NULL RETURNING locale`;
+          if (removed.length) await noteLanguage(db, project, canonicalLocale, "removed", writerOf(access).author);
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           return data({ deleted: canonicalLocale });
         }
@@ -652,7 +653,7 @@ export function createApi(
         if (request.method === "PUT") {
           const value = await body(request);
           if (!record(value)) return fail("Expected language configuration");
-          const [current] = await db`SELECT name, parent_locale, instructions, glossary FROM project_locales
+          const [current] = await db`SELECT name, parent_locale, instructions, glossary, removed_at FROM project_locales
             WHERE project = ${project} AND locale = ${canonicalLocale}`;
           const name = typeof value.name === "string" && value.name.trim() ? value.name.trim().slice(0, 120) : current?.name ?? canonicalLocale;
           const parentRaw = typeof value.parentLocale === "string" ? value.parentLocale.trim() : current?.parent_locale ?? "";
@@ -677,6 +678,9 @@ export function createApi(
                 IS DISTINCT FROM (excluded.instructions, excluded.glossary, excluded.parent_locale) THEN now() ELSE project_locales.voice_changed_at END,
               updated_at = now()
             RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
+          const before = current && { name: current.name, parentLocale: current.parent_locale ?? "", instructions: current.instructions ?? "", glossary: current.glossary ?? {} };
+          const what = !current ? "added" : current.removed_at ? "back" : Bun.deepEquals(before, { name, parentLocale, instructions, glossary }) ? "" : "voice";
+          if (what) await noteLanguage(db, project, canonicalLocale, what, writerOf(access).author, what === "voice" ? before : undefined);
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           // Automatically kick off on-the-fly translation for newly added languages when AI is configured.
           const translate = describeOnly ? undefined : await translatorFor(access.user?.sub);

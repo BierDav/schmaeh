@@ -227,3 +227,16 @@ CREATE TABLE IF NOT EXISTS set_aside (
   set_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (subject, item)
 );
+
+-- What happened to a language as a whole, so that it is visible and a voice can be taken back.
+CREATE TABLE IF NOT EXISTS language_changes (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  project text NOT NULL,
+  locale text NOT NULL,
+  what text NOT NULL,
+  -- The voice before the change: name, parentLocale, instructions, glossary.
+  before jsonb,
+  author text,
+  changed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS language_changes_recent ON language_changes (project, id DESC);

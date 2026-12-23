@@ -1,6 +1,6 @@
 /** One text: where it sits, what it says, why to look at it, and everything that can be done with it. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { needsLook, plain, pluralCounts, templateSamples, unseen, withValues, type Concern, type Text } from "../shared/texts";
+import { concernAbout, needsLook, plain, pluralCounts, templateSamples, unseen, withValues, type Concern, type Text } from "../shared/texts";
 import type { Change } from "../server/texts";
 import { keepUnsent, languageOf, unsentText, type TextList } from "./data";
 import { TextField, troubleWith } from "./field";
@@ -8,7 +8,7 @@ import { languageName, t } from "./i18n";
 import { callAction, RequestError } from "./live";
 import { problemText } from "./problems";
 import { Sketch } from "./sketch";
-import { checkText, saveText } from "./text-actions";
+import { checkText, saveText, undoText } from "./text-actions";
 import { Icon, Kbd, mod, Said, when } from "./ui";
 
 const writes = { ownedWrite: true };
@@ -48,6 +48,8 @@ export function Desk(props: {
   text: Text;
   /** One after the other: decisions move on by themselves, and single keys decide. */
   round?: boolean;
+  /** Whether saving leads to the next text: in rounds, and in a list of what is left to do. */
+  onward?: boolean;
   /** This round is for typing texts, so the field has the focus from the start. */
   writing?: boolean;
   onDone: (how: Outcome, advance: boolean) => void;
@@ -71,6 +73,15 @@ export function Desk(props: {
   const parentName = () => { const parent = props.list.voice.parentLocale; return languageOf(props.project, parent)?.name ?? languageName(parent); };
   const counts = createMemo(() => pluralCounts(props.text.source));
   const values = createMemo(() => (props.text.kind === "template" ? [...templateSamples(props.text.source)] : []));
+  /** Typing can settle what was odd, so the reason is looked for again in what is typed. */
+  const concern = createMemo((): Concern | null => {
+    const { concern } = props.text, { source, kind } = props.text;
+    if (!concern || !dirty() || !value() || concern.code === "replaced") return concern;
+    const { voice } = props.list;
+    return concernAbout(id(), kind === "icu" ? { kind, source, args: props.text.args ?? [] } : { kind, source }, value(), voice);
+  });
+  /** The first translation of a text can be taken back only as a whole. */
+  const wasMissing = () => { const last = history()?.find(item => !item.undone); return Boolean(last && !last.before && last.value === props.text.value); };
   const shown = () => (trouble() && props.text.kind === "icu" ? saved() || props.text.source : value());
 
   const edit = (next: string) => keepUnsent(props.project, locale(), id(), next === saved() ? undefined : next);
@@ -141,7 +152,7 @@ export function Desk(props: {
         event.preventDefault();
         if (dirty() || !saved()) {
           // With nothing typed there is nothing to save, so the same keys go on.
-          if (props.round && !value()) { typing = true; props.onDone("skipped", true); } else void save(true);
+          if (props.round && !value()) { typing = true; props.onDone("skipped", true); } else void save(Boolean(props.round || props.onward));
         } else keep();
         return;
       }
@@ -154,7 +165,7 @@ export function Desk(props: {
       if (event.key === "Enter" && (!target?.closest("button, a, summary") || target.matches(".row[aria-current]"))) {
         if (!dirty() && !(props.round ? saved() : unseen(props.text))) return;
         event.preventDefault();
-        if (dirty()) void save(true); else keep();
+        if (dirty()) void save(Boolean(props.round || props.onward)); else keep();
       } else if (props.round && (key === "s" || event.key === "ArrowRight")) { event.preventDefault(); props.onDone("skipped", true); }
     };
     document.addEventListener("keydown", onKey);
@@ -183,10 +194,10 @@ export function Desk(props: {
       </div>
 
       <div class="desk-work">
-        <Show when={needsLook(props.text)}>
+        <Show when={needsLook(props.text) && (concern() || !props.text.concern)}>
           <div class="why">
             <Show
-              when={props.text.concern}
+              when={concern()}
               fallback={
                 <>
                   <p>{t("whyRejected")}</p>
@@ -215,7 +226,7 @@ export function Desk(props: {
           </Show>
         </dl>
 
-        <form onSubmit={event => { event.preventDefault(); void save(Boolean(props.round)); }}>
+        <form onSubmit={event => { event.preventDefault(); void save(Boolean(props.round || props.onward)); }}>
           <TextField
             ref={el => { field = el; }} text={props.text} value={value()} lang={locale()} invalid={Boolean(trouble())} describedby="desk-help"
             placeholder={t("writeIn", { language: props.list.voice.name })} onInput={edit} onKeyDown={fieldKeys}
@@ -223,11 +234,15 @@ export function Desk(props: {
           <div id="desk-help" class="desk-help">
             <Show
               when={trouble()}
-              fallback={
+              fallback={dirty() && !value() ? (
+                <p>{t("emptyText")}{" "}
+                  <Show when={wasMissing()}><button type="button" class="link" onClick={() => { edit(saved()); void undoText(props.project, locale(), { ...props.text, value: null }); }}>{t("makeMissing")}</button></Show>
+                </p>
+              ) : (
                 <Show when={values().length} fallback={<Show when={props.text.source.includes("#") && counts().length}><p>{t("pluralHint")}</p></Show>}>
                   <p class="values">{t("valuesHint")} <For each={values()}>{([name, sample]) => <button type="button" title={name} onClick={() => insert(name, sample)}>{sample}</button>}</For></p>
                 </Show>
-              }
+              )}
             >
               {problem => (
                 <p class="trouble" role="alert">
@@ -244,7 +259,7 @@ export function Desk(props: {
               fallback={
                 <Show when={props.round || dirty() || !unseen(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>}>
                   <button type="submit" class={dirty() || !saved() ? "primary" : ""} disabled={busy() || !value() || Boolean(trouble()) || (!dirty() && Boolean(saved()))}>
-                    {props.round ? t("saveNext") : t("saveLive")}<Kbd keys={props.writing && !value() ? "" : `${mod} ↵`} />
+                    {props.round || props.onward ? t("saveNext") : t("saveLive")}<Kbd keys={props.writing && !value() ? "" : `${mod} ↵`} />
                   </button>
                 </Show>
               }
@@ -313,6 +328,9 @@ export function Desk(props: {
                     <span>{change.origin === "ai" ? t("versionAi", { when: when(change.at) }) : t("versionBy", { name: change.author ?? t("someone"), when: when(change.at) })}{change.undone ? ` ${t("versionUndone")}` : ""}</span>
                     <Show when={!change.undone && change.before && change === history()?.find(item => !item.undone)}>
                       <button type="button" class="link" onClick={() => edit(change.before!)}>{t("versionBefore", { text: plain(props.text.kind, change.before!) })}</button>
+                    </Show>
+                    <Show when={!change.undone && !change.before && change.value === props.text.value && change === history()?.find(item => !item.undone)}>
+                      <button type="button" class="link" onClick={() => void undoText(props.project, locale(), { ...props.text, value: null })}>{t("makeMissing")}</button>
                     </Show>
                   </li>
                 )}</For>

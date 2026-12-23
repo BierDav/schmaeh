@@ -6,10 +6,8 @@ export type SceneItem = { text: Text; role: Role };
 export type Scene = { kind: SceneKind; items: SceneItem[] };
 
 const order: Role[] = ["subject", "title", "label", "placeholder", "body", "item", "hint", "error", "nav", "action", "secondary"];
-const most = 6;
-
 /** Keeps [current] in view when there are more neighbours than fit. */
-function around(items: SceneItem[], current: Text): SceneItem[] {
+function around(items: SceneItem[], current: Text, most = 6): SceneItem[] {
   if (items.length <= most) return items;
   const at = items.findIndex(item => item.text.key === current.key);
   const start = Math.min(Math.max(0, at - 2), items.length - most);
@@ -23,14 +21,14 @@ export function sceneFor(texts: readonly Text[], current: Text): Scene {
   const words = keyWords(current.key);
   const same = texts.filter(text => placeOf(text.key) === place);
 
-  if (words.some(word => /^(push|notification|notifications)$/.test(word)) && same.length) return { kind: "push", items: sorted(same).slice(0, 3) };
-  if (same.some(text => roleOf(text.key, text.source) === "subject")) return { kind: "mail", items: sorted(same).slice(0, 4) };
+  if (words.some(word => /^(push|notification|notifications)$/.test(word)) && same.length) return { kind: "push", items: around(sorted(same), current, 3) };
+  if (same.some(text => roleOf(text.key, text.source) === "subject")) return { kind: "mail", items: around(sorted(same), current, 4) };
   const role = roleOf(current.key, current.source);
   if (role === "nav") return { kind: "nav", items: around(same.map(withRole), current) };
 
   const items = sorted(same);
   const has = (...roles: Role[]) => items.some(item => roles.includes(item.role));
-  if (items.length >= 2 && items.length <= most + 2 && has("title") && has("body", "action", "secondary", "hint")) return { kind: "dialog", items: items.slice(0, most) };
+  if (items.length >= 2 && items.length <= 8 && has("title") && has("body", "action", "secondary", "hint")) return { kind: "dialog", items: around(items, current) };
   if (has("label", "placeholder") && items.length >= 2) return { kind: "form", items: around(items, current) };
   if (items.length >= 2) return { kind: "list", items: around(same.map(withRole), current) };
 

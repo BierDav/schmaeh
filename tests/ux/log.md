@@ -85,6 +85,15 @@ stopped rewrite says nothing about what is live and can't be continued, unsaved 
 between screens. Flow: ⌘↵ does nothing after picking a suggestion in a round, focus stays in the field when judging. 17 bugs
 listed, all reproduced or explained below.
 
+### Full review 1, reviewer c1
+
+Real use 8, Navigation 8, Flow 7.5, Trust 7, Looks 8, Coherence 8.5. Same trust and keyboard reasons as c2, plus: "Mark all as read" also cleared
+the texts worth a look, the sketch could leave out the very text it is about, voices and removed languages are missing from "Lately", the menu
+does not show failures, the English texts of a new app can't be read.
+
+**Full review 1:** Real use 8.25, Navigation 8.25, Flow 7.75, Trust 6.75, Looks 8.25, Coherence 8.5. Average 7.96, cost 89. Not reached: Flow and Trust
+are below 8, and a single 6.5.
+
 ## Rounds
 
 | Round | Cause | Change | Cost | Result |
@@ -97,4 +106,7 @@ The fake AI made its slips in every batch of more than 6 texts, so also in the p
 in batches from one part of the app, which is what a run sends. What the seed writes, and so every start state, is the same as for the baseline.
 
 Bugs from review 1 fixed on the way, without a round of their own: messages covered the main buttons (now at the top), "Not now" had no
-way back and still counted in the menu, an address with an unknown language stayed empty, "days" got a weekday as its sample.
+way back and still counted in the menu, an address with an unknown language stayed empty, "days" got a weekday as its sample. From c1, fixed the same way:
+"Mark as read" leaves the texts worth a look alone, the sketch always has its text, "Lately" lists voices and removed languages with a way back, the menu
+marks failures and missing texts, saving in the full list stays on the text, the first translation of a text can be taken out again, a warning goes away
+once the typed text settles it, and the app's own texts have a page.

@@ -1,10 +1,11 @@
 /** What can be done with a text. Every change says what went live and offers the way back. */
-import type { Text } from "../shared/texts";
+import { plain, type Text } from "../shared/texts";
 import { auth, keepUnsent, patchText, refreshTexts, refreshWorkspace, type TextList } from "./data";
 import { t } from "./i18n";
 import { callAction, pushToast } from "./live";
 import { projectName } from "./ui";
 
+const shortly = (text: string) => (text.length > 44 ? `${text.slice(0, 42).trimEnd()}…` : text);
 export const me = () => auth()?.user?.name || auth()?.user?.username || null;
 export const sayError = (cause: unknown) => pushToast(cause instanceof Error ? cause.message : t("unexpectedError"), "error");
 
@@ -21,7 +22,7 @@ export async function saveText(project: string, list: TextList, text: Text, valu
   keepUnsent(project, locale, text.key, undefined);
   const now = new Date().toISOString();
   patchText(project, locale, text.key, { value, live: true, origin: "human", author: me(), updatedAt: now, checkedAt: now, checkedBy: me(), concern: null, rejected: null });
-  pushToast(t("nowLive", { project: projectName(project) }), "success", { label: t("undo"), run: () => void undoText(project, locale, text) });
+  pushToast(t("textLive", { text: shortly(plain(text.kind, value)), project: projectName(project) }), "success", { label: t("undo"), run: () => void undoText(project, locale, text) });
   return true;
 }
 
