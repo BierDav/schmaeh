@@ -59,6 +59,15 @@ export function Kbd(props: { keys: string }) {
   return <Show when={props.keys}><span class={["keys", { single: !props.keys.includes(" ") }]} aria-hidden="true"><For each={props.keys.split(" ")}>{key => <kbd>{key}</kbd>}</For></span></Show>;
 }
 
+/** A choice in the middle of a sentence. */
+export function Choice(props: { label: string; value: string; options: [value: string, text: string][]; disabled?: boolean; onChoose: (value: string) => void }) {
+  return (
+    <select class="choice" aria-label={props.label} value={props.value} disabled={props.disabled} onChange={event => props.onChoose(event.currentTarget.value)}>
+      <For each={props.options}>{([value, text]) => <option value={value} selected={value === props.value}>{text}</option>}</For>
+    </select>
+  );
+}
+
 export function Progress(props: { done: number; total: number; label: string }) {
   const share = () => (props.total ? Math.min(100, Math.round((props.done / props.total) * 100)) : 0);
   return (

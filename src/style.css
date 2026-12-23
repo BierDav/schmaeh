@@ -461,6 +461,13 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 /* Settings and account */
 .setting { display: grid; gap: .8rem; padding: 1.75rem 0; border-top: 1px solid var(--line); scroll-margin-top: 5rem; }
 .head + .setting, .place + .setting { border-top: 0; padding-top: 0; }
+/* What is set, said in a sentence. The words that can be chosen look like it. */
+.sentence { max-width: 40rem; font-size: 1.5rem; line-height: 1.8; font-weight: 500; letter-spacing: -.01em; }
+.choice {
+  width: auto; min-height: 0; max-width: 100%; margin: 0; padding: .05em 1.5em .05em .45em; border: 0; border-radius: 6px; field-sizing: content; cursor: pointer;
+  background-color: var(--enamel-wash); background-position: right .5em center; color: var(--enamel-ink); font: inherit; line-height: 1.4; letter-spacing: inherit;
+}
+.choice:hover:not(:disabled) { background-color: color-mix(in srgb, var(--enamel-ink) 20%, var(--paper)); }
 .setting form { display: grid; gap: 1rem; margin-top: .4rem; }
 .keys-list { font: .875rem/1.7 var(--mono); overflow-wrap: anywhere; }
 .person { display: flex; align-items: center; gap: 1rem; margin-bottom: .4rem; }
