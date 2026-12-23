@@ -54,7 +54,9 @@ export function reportOf(workspace: Workspace, only?: string): Report {
     if (code) failed.set(code, [...failed.get(code) ?? [], place]);
   }
   for (const [code, hit] of failed) {
-    items.push({ kind: "ai", id: `ai:${code}:${hit.map(item => item.language.problem!.jobId).sort().join(",")}`, amount: hit.reduce((sum, item) => sum + item.language.missing, 0), trouble: hit[0]!.language.problem!, places: hit });
+    // Named after the last run that failed, so that another failure is news and one language less is not.
+    const last = hit.map(item => item.language.problem!).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0]!;
+    items.push({ kind: "ai", id: `ai:${code}:${last.jobId}`, amount: hit.reduce((sum, item) => sum + item.language.missing, 0), trouble: hit[0]!.language.problem!, places: hit });
   }
   for (const project of projects) {
     if (project.problem) items.push({ kind: "git", id: `git:${project.project}:${project.problem.at}`, amount: 1, trouble: project.problem, project });

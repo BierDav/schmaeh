@@ -213,7 +213,7 @@ export const actions = {
 
   "drafts.list": { help: "List a language's stored translations", method: "GET", path: "/api/projects/{project}/catalogs/{catalog}/drafts/{locale}" },
   "drafts.save": {
-    help: "Save 1 to 500 translations and publish everything stored for the language", method: "PUT", path: "/api/projects/{project}/catalogs/{catalog}/drafts/{locale}",
+    help: "Save 1 to 2,000 translations and publish everything stored for the language", method: "PUT", path: "/api/projects/{project}/catalogs/{catalog}/drafts/{locale}",
     params: {
       messages: { type: "json", required: true, help: 'Translations as {"key": "text"}' },
       reviewed: { type: "boolean", help: "Whether they are approved (default: true)" },

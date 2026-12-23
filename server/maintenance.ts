@@ -116,11 +116,15 @@ async function translateSingleLocale(
   }
 }
 
-/** Takes over what a text said before, for texts that did not change, with everything known about it. Does not publish. */
+/**
+ * Takes over what a text said before, for texts that did not change, with everything known about it. Does not publish.
+ * Texts from before edits had a time, and copies of the same edit, are as old as each other; the version of the app that came last has the right one.
+ */
 async function takeOver(db: SQL, project: string, catalog: Catalog, catalogId: string, locale: string, missing: string[]): Promise<string[]> {
   const memory = await db`SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by, voice FROM drafts
     WHERE project = ${project} AND locale = ${locale} AND source_signature = ANY(${missing.map(key => entrySignature(catalog, key))}::text[])
-    ORDER BY key, updated_at DESC NULLS LAST, catalog` as ({ key: string; value: string } & Record<string, unknown>)[];
+    ORDER BY key, updated_at DESC NULLS LAST,
+      (SELECT max(imported_at) FROM catalog_commits c WHERE c.project = drafts.project AND c.catalog = drafts.catalog) DESC NULLS LAST, catalog` as ({ key: string; value: string } & Record<string, unknown>)[];
   const rows = memory
     .filter(({ key, value }) => isValidText(value) && compatible(catalog.entries[key]!, value))
     .map(row => ({ ...row, project, catalog: catalogId, locale, source_signature: entrySignature(catalog, row.key), reviewed: true }));
@@ -177,6 +181,7 @@ async function translateLocale(
   let reused = 0;
   let drafted = 0;
   let failed = 0;
+  let refused = 0;
   let problem: Problem | undefined;
 
   try {
@@ -233,6 +238,7 @@ async function translateLocale(
           drafted += saved + kept;
           const chunkFailed = chunkKeys.length - saved - kept;
           failed += chunkFailed;
+          refused += Object.keys(rejected).length;
           await appendJobLog(db, project, jobId, {
             level: chunkFailed ? "warn" : "info",
             msg: `Part ${i + 1} of ${chunks.length} (${ns}): wrote ${saved} of ${chunkKeys.length} texts${chunkFailed ? `; ${chunkFailed} left out a value or broke a form and were not used` : ""}.`,
@@ -261,6 +267,8 @@ async function translateLocale(
       emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
       return { drafted, reused };
     }
+    // Answers that were no use are listed one by one; no answer at all is the fault of the service.
+    if (failed > refused && drafted + reused === 0) problem ??= "ai_failed";
     // An agent that translated nothing has not completed anything.
     const status = failed && problem && drafted + reused === 0 ? "error" : "completed";
     const doneMsg = status === "error"
@@ -350,6 +358,16 @@ export async function translateLocaleRemaining(
   }
 }
 
+/** The languages of an app, also those that only have texts and were never set up. */
+async function localesOf(db: SQL, project: string): Promise<LocaleRow[]> {
+  const known = await db`SELECT locale, name, parent_locale, instructions, glossary, removed_at FROM project_locales WHERE project = ${project} ORDER BY locale` as (LocaleRow & { removed_at: Date | null })[];
+  const written = await db`SELECT DISTINCT locale FROM drafts WHERE project = ${project} ORDER BY locale` as { locale: string }[];
+  return [
+    ...known.filter(row => !row.removed_at),
+    ...written.filter(row => !known.some(item => item.locale === row.locale)).map(({ locale }) => ({ locale, name: locale, parent_locale: "", instructions: "", glossary: {} })),
+  ];
+}
+
 export async function runProjectMaintenance(
   db: SQL,
   project: string,
@@ -417,8 +435,7 @@ export async function runProjectMaintenance(
 
     // What did not change is carried over whoever asked for this fetch, so that a new version does not start in English.
     const translate = !shouldTranslate ? undefined : await options.translatorFor?.(options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined);
-    const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
-      FROM project_locales WHERE project = ${project} AND removed_at IS NULL ORDER BY locale ASC` as LocaleRow[];
+    const locales = await localesOf(db, project);
 
     if (shouldTranslate) for (const loc of locales) queuedLanguages.add(`${project} ${loc.locale}`);
     for (const loc of locales) {
@@ -544,25 +561,7 @@ export async function syncSelfCatalog(
         ON CONFLICT DO NOTHING`;
     }
 
-    const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
-      FROM project_locales WHERE project = ${selfProject} AND removed_at IS NULL ORDER BY locale ASC` as {
-        locale: string;
-        name: string;
-        parent_locale: string;
-        instructions: string;
-        glossary: Record<string, string>;
-      }[];
-
-    const draftLocales = await db`SELECT DISTINCT locale FROM drafts WHERE project = ${selfProject}
-      AND locale NOT IN (SELECT locale FROM project_locales WHERE project = ${selfProject} AND removed_at IS NOT NULL)` as { locale: string }[];
-    const allLocales = new Map(locales.map(l => [l.locale, l]));
-    for (const row of draftLocales) {
-      if (!allLocales.has(row.locale)) {
-        allLocales.set(row.locale, { locale: row.locale, name: row.locale, parent_locale: "", instructions: "", glossary: {} });
-      }
-    }
-
-    for (const loc of allLocales.values()) {
+    for (const loc of await localesOf(db, selfProject)) {
       if (loc.locale === catalog.sourceLocale) continue;
       // Carry over all compatible translations from previous catalogs immediately
       await translateSingleLocale(db, selfProject, selfChannel, catalog, catalogId, loc, translate);
