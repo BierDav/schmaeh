@@ -128,4 +128,5 @@ AI could write what is missing and that this goes live at once (round 6).
 Bugs from review 2 (d1), fixed without a round: runs of AI can be taken back, also when they wrote texts for the first time, and say how many texts came
 out differently; taking back a voice says which texts still have the other one; every miss of a glossary word is found, also near misses; an added language
 no longer stays as a draft; the message about a run goes away with the run; "last fetched" and "texts changed" are told apart; search ranks by how many
-words match and takes "ue" for "ü"; ← goes back in a round and Esc leaves it; the menu shows how much is missing; Texts and Voice have the same header.
+words match and takes "ue" for "ü"; ← goes back in a round and Esc leaves it; the menu shows how much is missing; Texts and Voice have the same header. A changed voice also
+looks at AI's texts again, so that the reasons for a second look always come from the voice as it is now.
