@@ -51,13 +51,13 @@ export async function reconnect(project: string) {
 
 export async function fetchTexts(project: ProjectState) {
   try {
-    if (project.languages.length) await callAction("maintenance.run", { project: project.project });
+    if (project.languages.length) await callAction("maintenance.fetch", { project: project.project });
     else {
       const { entries }: { entries: number } = await callAction("projects.sync", { project: project.project });
       pushToast(tn("fetched", entries, { project: projectName(project.project) }), "success");
     }
     setTimeout(refreshWorkspace, 300);
-  } catch (cause) { refreshWorkspace(); sayError(cause); }
+  } catch (cause) { refreshWorkspace(); sayError(cause, `${project.owner}/${project.repo}`); }
 }
 
 const putAside = async (item: Item, amount?: number) => {
@@ -256,7 +256,7 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
         if (item.status === "cancelled") return item.written ? tn("ranStopped", item.written) : t("ranStoppedEarly");
         if (!item.written) return tn("ranCarried", item.carried);
         const came = !item.rewrites || item.changed === item.written ? "" : item.changed ? `, ${tn("ranDiffers", item.changed)}` : `, ${t("ranSame")}`;
-        return `${tn(item.rewrites ? "ranRewrote" : "ranWrote", item.written)}${came}${item.failed ? `, ${tn("ranMissed", item.failed)}` : ""}`;
+        return `${tn(item.rewrites ? "ranRewrote" : "ranWrote", item.written)}${came}${item.failed ? `, ${tn("ranMissed", item.failed)}` : ""}${item.takenBack ? ` ${t("versionUndone")}` : ""}`;
       }
     }
   };

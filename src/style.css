@@ -25,6 +25,7 @@
   --pine: #1e6b47;
   --value: #e3e9f6;
   --focus: #2b5fd9;
+  --here: var(--paper);     /* where you are, in the menu */
   --veil: rgba(16, 21, 31, .45);
   --lift: 0 1px 2px rgba(24, 32, 47, .08), 0 8px 24px rgba(24, 32, 47, .09);
 
@@ -62,6 +63,7 @@
     --pine: #74cb9c;
     --value: #283557;
     --focus: #8aacff;
+    --here: #242d3f;
     --veil: rgba(4, 6, 10, .62);
     --lift: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px rgba(0, 0, 0, .38);
     color-scheme: dark;
@@ -168,14 +170,15 @@ details[open] > summary > .icon { rotate: 180deg; }
 .brand { display: inline-flex; align-items: center; gap: .55rem; padding: .1rem .5rem; font: 600 1.375rem/1 var(--serif); letter-spacing: -.02em; text-decoration: none; }
 .rail-link { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2.25rem; padding: .3rem .625rem; border-radius: 6px; text-decoration: none; }
 .rail-link:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.rail-link[aria-current] { background: var(--paper); font-weight: 600; }
+.rail-link[aria-current] { background: var(--here); font-weight: 600; }
 .rail-projects { display: grid; gap: 1.1rem; }
 .rail-projects > li > .sign { margin: 0 .5rem .3rem; }
 .rail-projects > li > .badge { vertical-align: middle; }
 .badge.quiet { background: color-mix(in srgb, var(--slate) 22%, transparent); color: inherit; }
 /* How much is missing is worth knowing, but nobody is waiting for it. */
 .lacking { padding: 0 .4rem; color: var(--slate); font-size: .875rem; font-weight: 400; font-variant-numeric: tabular-nums; }
-.rail-projects .sign[aria-current] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.rail-projects > li:has(> .sign[aria-current]) { position: relative; isolation: isolate; }
+.rail-projects > li:has(> .sign[aria-current])::before { content: ""; position: absolute; z-index: -1; inset: -.45rem 0 auto; height: 2.3rem; border-radius: 6px; background: var(--here); }
 .connect-link { justify-content: flex-start; color: var(--slate); }
 .busy { width: .85rem; height: .85rem; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--enamel-ink); animation: turn 1s linear infinite; }
 @keyframes turn { to { rotate: 1turn; } }
@@ -353,6 +356,8 @@ details[open] > summary > .icon { rotate: 180deg; }
 .desk form { display: grid; gap: .7rem; }
 .why { display: grid; gap: .45rem; justify-items: start; padding: .7rem calc(.95rem + 1px); border-radius: 6px; background: var(--gelb-wash); }
 .why p { font-weight: 500; color: var(--gelb-ink); }
+[data-settled].why { background: var(--ground); }
+[data-settled].why p { color: var(--pine); }
 .why blockquote { font: 1.0625rem/1.4 var(--serif); }
 .sources { display: grid; gap: .5rem; }
 /* The English starts where the translation starts, so that the two can be compared line by line. */
@@ -585,7 +590,7 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .top[data-finding] > :not(.finder, .find-close) { display: none; }
   .top[data-finding] .finder { display: block; max-width: none; }
   .find-key { display: none; }
-  .found { max-height: calc(100dvh - 5rem); }
+  .found { position: fixed; inset: 3.5rem 0 0; max-height: none; border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
   .page { padding: 1.5rem 1rem 5rem; }
   .project .head .actions > * { padding-inline: .8rem; }
   .headline { font-size: 1.75rem; }
@@ -593,6 +598,8 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .item { position: relative; }
   .item .later { position: absolute; top: -.3rem; right: -.6rem; min-height: 2.25rem; padding: .2rem .6rem; font-size: .9375rem; }
   .items > li:not(:first-child) .later { top: 1.45rem; }
+  .item:not(:has(> .where, > .wheres)) .later { top: .55rem; }
+  .item:not(:has(> .where, > .wheres)) > h3 { padding-right: 4.75rem; }
   .item > .where, .item > .wheres { padding-right: 4.75rem; }
   .place { position: relative; }
   .place-name { padding-right: 3rem; }
@@ -617,7 +624,8 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .columns { display: block; }
   .list { overflow: visible; border-right: 0; }
   .list-head { top: 3.5rem; padding-inline: 1rem; }
-  .list-head .chips { flex-wrap: nowrap; overflow-x: auto; margin-inline: -1rem; padding: 1px 1rem; scrollbar-width: none; }
+  .list-head .chips { flex-wrap: nowrap; gap: .25rem; overflow-x: auto; margin-inline: -1rem; padding: 1px 1rem; scrollbar-width: none; }
+  .list-head .chip { padding-inline: .42rem; }
   .chip { flex: none; }
   .part h2 { padding-inline: 1rem; }
   .row { padding: .7rem 1rem; }

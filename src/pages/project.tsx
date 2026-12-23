@@ -140,8 +140,8 @@ export function ProjectPage(props: { project: string }) {
   const [fetching, setFetching] = createSignal(false, writes);
   /** Whatever belongs to one language is said there; only what concerns the whole app comes first. */
   const whole = createMemo(() => report()?.needsYou.filter(item => item.kind === "git" || item.kind === "empty") ?? []);
-  /** The button that fetches also starts AI, so say how much of that is waiting already. */
-  const willWrite = () => project()!.languages.reduce((sum, language) => sum + (language.run || language.queued ? 0 : untouched(language)), 0);
+  /** Where AI writes what is missing, the button that fetches also starts it, so say how much of that is waiting already. */
+  const willWrite = () => (project()!.schedule.translates ? 1 : 0) * project()!.languages.reduce((sum, language) => sum + (language.run || language.queued ? 0 : untouched(language)), 0);
   const repoUrl = () => `${project()!.host.replace(/\/+$/, "")}/${project()!.owner}/${project()!.repo}`;
   return (
     <Show when={workspace()} fallback={<Show when={workspaceError()} fallback={<div class="page"><Waiting /></div>}><div class="page"><Failed what={workspaceError()} retry={() => void loadWorkspace()} /></div></Show>}>
@@ -169,7 +169,7 @@ export function ProjectPage(props: { project: string }) {
                 </p>
                 <div class="actions">
                   <Show when={item().texts !== null}>
-                    <button type="button" disabled={fetching() || item().fetching} onClick={() => { setFetching(true); void fetchTexts(item()).finally(() => setFetching(false)); }}>{fetching() || item().fetching ? t("fetching") : item().languages.length ? t("fetchNewAndTranslate") : t("fetchNew")}</button>
+                    <button type="button" disabled={fetching() || item().fetching} onClick={() => { setFetching(true); void fetchTexts(item()).finally(() => setFetching(false)); }}>{fetching() || item().fetching ? t("fetching") : item().languages.length && item().schedule.translates ? t("fetchNewAndTranslate") : t("fetchNew")}</button>
                   </Show>
                   <a class="button" href={settingsUrl(props.project)}><Icon name="settings" />{t("settings")}</a>
                 </div>

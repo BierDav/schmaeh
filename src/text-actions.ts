@@ -2,13 +2,18 @@
 import { plain, type Text } from "../shared/texts";
 import { auth, keepUnsent, patchText, refreshTexts, refreshWorkspace, type TextList } from "./data";
 import { t } from "./i18n";
-import { callAction, pushToast } from "./live";
+import { callAction, pushToast, RequestError } from "./live";
+import { problemText } from "./problems";
 import { go, route, withQuery } from "./router";
 import { projectName } from "./ui";
 
 export const shortly = (text: string) => (text.length > 44 ? `${text.slice(0, 42).trimEnd()}…` : text);
 export const me = () => auth()?.user?.name || auth()?.user?.username || null;
-export const sayError = (cause: unknown) => pushToast(cause instanceof Error ? cause.message : t("unexpectedError"), "error");
+/** Known failures are said in the words of the pages; the rest as the server says it. */
+export const sayError = (cause: unknown, repo?: string) => {
+  const known = cause instanceof RequestError && cause.problem && cause.problem !== "unknown" ? problemText(cause.problem, { repo }) : undefined;
+  pushToast(known ? `${known.what} ${known.todo}` : cause instanceof Error ? cause.message : t("unexpectedError"), "error");
+};
 
 /** After something is taken back, the text it was about is the one to look at, not the one that came after it. */
 export function showAgain(project: string, locale: string, key: string) {

@@ -8,7 +8,7 @@ import { t, tx } from "../i18n";
 import { localeFor, shownName, suggestions, type Suggestion } from "../languages";
 import { callAction, pushToast, RequestError } from "../live";
 import { problemText } from "../problems";
-import { go, textsUrl } from "../router";
+import { go, roundUrl, textsUrl } from "../router";
 import { sayError } from "../text-actions";
 import { Choice, Failed, Icon, projectName, Said, Sign, tn, Waiting } from "../ui";
 import { LanguageHead } from "./place";
@@ -145,9 +145,12 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
       keepVoice(props.project, props.locale ?? "", undefined);
       if (how === "write") await callAction("languages.translate", target);
       if (how === "rewrite") await callAction("languages.rewrite", target);
+      const doubts = language()?.odd ?? 0;
       await loadWorkspace();
       setTimeout(refreshWorkspace, 400);
       void loadTexts(target.project, target.locale);
+      const clashing = how === "only" && sounds ? Math.max(0, (languageOf(target.project, target.locale)?.odd ?? 0) - doubts) : 0;
+      if (clashing) { pushToast(`${t("voiceSaved")} ${tn("nowOdd", clashing)}`, "success", { label: tn("lookAction", clashing), during: () => true, run: () => go(roundUrl(target.project, target.locale, "look")) }); return; }
       pushToast(how === "only" ? t(sounds ? "voiceSaved" : "settingsSaved") : how === "rewrite" ? tn("rewriteStarted", amount) : tn("aiStarted", props.locale ? language()?.missing ?? 0 : project()?.texts ?? 0), "success", how === "only" ? undefined : stopping([target]));
       if (!props.locale || how !== "only") go(textsUrl(target.project, target.locale));
     } catch (cause) { sayError(cause); } finally { setSaving(false); }

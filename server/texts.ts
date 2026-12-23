@@ -244,7 +244,7 @@ export async function checkTexts(db: SQL, project: string, locale: string, keys:
     ? await db`UPDATE drafts SET checked_at = now(), checked_by = ${author}
         WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${db(keys)} AND checked_at IS NULL RETURNING key`
     : await db`UPDATE drafts SET checked_at = NULL, checked_by = NULL
-        WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${db(keys)} AND origin = 'ai' RETURNING key`;
+        WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${db(keys)} AND (origin = 'ai' OR concern IS NOT NULL) RETURNING key`;
   return rows.length;
 }
 
@@ -316,23 +316,29 @@ export async function markReplaced(db: SQL, project: string, locale: string, tex
   }
 }
 
-/** Looks at AI's texts again after the voice changed: what kept to the old words may break the new ones, and the other way round. */
-export async function recheckTexts(db: SQL, project: string, locale: string) {
+/**
+ * Looks at the texts again after the voice changed: what kept to the old words may break the new ones, and the other way round.
+ * A person's text is only asked about when it fitted [before] and no longer does.
+ */
+export async function recheckTexts(db: SQL, project: string, locale: string, before?: Pick<Voice, "instructions" | "glossary">) {
   const catalogId = await latestCatalogId(db, project);
   const catalog = catalogId && await loadCatalog(db, project, catalogId);
   if (!catalog) return;
   const voice = await loadVoice(db, project, locale);
-  const rows = await db`SELECT key, value, concern, concern_detail FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}
-    AND origin = 'ai' AND checked_at IS NULL AND concern IS DISTINCT FROM 'replaced'` as { key: string; value: string; concern: string | null; concern_detail: unknown }[];
+  const rows = await db`SELECT key, value, origin = 'ai' AS ai, checked_at IS NULL AS open, concern, concern_detail FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}
+    AND (origin <> 'ai' OR checked_at IS NULL) AND concern IS DISTINCT FROM 'replaced'` as { key: string; value: string; ai: boolean; open: boolean; concern: string | null; concern_detail: unknown }[];
   const changed = rows.flatMap(row => {
     const entry = catalog.entries[row.key];
-    const now = entry ? concernAbout(row.key, entry, row.value, voice) : null;
+    const found = entry ? concernAbout(row.key, entry, row.value, voice) : null;
+    const asked = row.ai || (row.open && row.concern !== null);
+    const now = asked || (found && before && !concernAbout(row.key, entry!, row.value, { ...voice, ...before })) ? found : null;
+    if (!asked && !now) return [];
     const same = (now?.code ?? null) === row.concern && Bun.deepEquals(now?.detail ?? null, json(row.concern_detail));
     return same ? [] : [{ key: row.key, concern: now?.code ?? null, detail: now?.detail ?? null }];
   });
   if (!changed.length) return;
-  await db`UPDATE drafts d SET concern = n.concern, concern_detail = n.detail FROM jsonb_to_recordset(${JSON.stringify(changed)}::text::jsonb) AS n(key text, concern text, detail jsonb)
-    WHERE d.project = ${project} AND d.catalog = ${catalogId} AND d.locale = ${locale} AND d.key = n.key AND d.origin = 'ai' AND d.checked_at IS NULL`;
+  await db`UPDATE drafts d SET concern = n.concern, concern_detail = n.detail, checked_at = NULL, checked_by = NULL FROM jsonb_to_recordset(${JSON.stringify(changed)}::text::jsonb) AS n(key text, concern text, detail jsonb)
+    WHERE d.project = ${project} AND d.catalog = ${catalogId} AND d.locale = ${locale} AND d.key = n.key AND (d.origin <> 'ai' OR d.checked_at IS NULL)`;
 }
 
 /** Other ways to say one text. Nothing is saved. */

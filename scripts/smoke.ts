@@ -204,6 +204,15 @@ try {
   const written = { project, catalogId, catalog: (await loadCatalog(db, project, catalogId))!, locale: "de-AT" };
   await writeTexts(db, written, { "app.new": { value: "Neu", reviewed: true } }, { origin: "ai", author: null });
   assert.ok((await readText("app.new")).checkedAt);
+  // A person's text is only asked about when it fitted the voice before and no longer does.
+  await ok("drafts", "save", project, "latest", "de-AT", "--messages", '{"app.new":"Neu"}');
+  await ok("languages", "describe", project, "de-AT", "--glossary", JSON.stringify({ [english]: "Frischware" }));
+  assert.deepEqual([await doubt(), (await readText("app.new")).origin, (await readText("app.new")).checkedAt], ["glossary", "cli", null]);
+  assert.equal((await ok("texts", "check", project, "de-AT", "--keys", "app.new")).changed, 1);
+  await ok("languages", "describe", project, "de-AT", "--glossary", JSON.stringify({ [english]: "Frischware" }), "--instructions", "Du, kurz");
+  assert.ok((await readText("app.new")).checkedAt);
+  await ok("languages", "describe", project, "de-AT", "--glossary", '{"File":"Datei"}', "--instructions", "Du");
+  assert.ok((await readText("app.new")).checkedAt);
 
   // The report, putting something off, and a language that is removed and comes back.
   const state = async () => { const all = await ok("workspace", "get"); return { ...all, own: all.projects.find((item: { project: string }) => item.project === project) }; };
@@ -223,6 +232,24 @@ try {
   await ok("projects", "reconnect", project);
   const again = await state();
   assert.deepEqual([again.own.repo, again.own.schedule, again.own.languages[0].missing, again.disconnected], [before.repo, before.schedule, 2, []]);
+  // An app that never had texts leaves no trace, but disconnecting it can still be taken back.
+  await ok("projects", "connect", `${project}-empty`, "--provider", "github", "--host", "https://github.com", "--owner", "o", "--repo", "empty");
+  await ok("projects", "disconnect", `${project}-empty`);
+  assert.deepEqual((await state()).disconnected, []);
+  await ok("projects", "reconnect", `${project}-empty`);
+  await db`DELETE FROM project_connections WHERE project = ${`${project}-empty`}`;
+  // Where the settings leave missing texts to people, fetching brings back what earlier versions had, keeps it live and asks AI for nothing.
+  const current = (await loadCatalog(db, project, catalogId))!, outside = globalThis.fetch, asked = calls;
+  const files = { ...current, entries: { ...current.entries, "app.fresh": { kind: "text", source: "Fresh" } } };
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    if (!String(input).startsWith("https://api.github.com/")) return outside(input, init);
+    return Response.json(String(input).includes("/branches/") ? { commit: { sha: "f".repeat(40) } } : { content: JSON.stringify(files) });
+  }) as typeof fetch;
+  try {
+    await ok("maintenance", "fetch", project);
+    for (let i = 0; i < 50 && ((await state()).own.texts !== before.texts + 1 || (await state()).own.languages[0].missing !== 1); i++) await Bun.sleep(40);
+  } finally { globalThis.fetch = outside; }
+  assert.deepEqual([(await state()).own.languages[0].missing, (await readText("app.new")).value, (await readText("app.fresh")).value, (await live())["app.new"], calls], [1, "Neu", null, "Neu", asked]);
   await db`UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE subject = ${subject}`;
   assert.match((await run("projects", "list")).err, /401/);
   await db`UPDATE api_tokens SET expires_at = NULL WHERE subject = ${subject}`;

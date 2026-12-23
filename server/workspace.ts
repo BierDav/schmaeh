@@ -58,7 +58,7 @@ export type LanguageChange = "added" | "voice" | "name" | "removed" | "back";
 export type VoiceBefore = { name: string; parentLocale: string; instructions: string; glossary: Record<string, string> };
 export type Happening =
   | { what: "text"; id: string; project: string; locale: string; language: string; key: string; value: string; origin: Origin; author: string | null; at: string }
-  | { what: "run"; id: string; project: string; locale: string; language: string; written: number; carried: number; failed: number; status: string; rewrites: boolean; changed: number; problem: Problem | null; undoable: boolean; at: string }
+  | { what: "run"; id: string; project: string; locale: string; language: string; written: number; carried: number; failed: number; status: string; rewrites: boolean; changed: number; problem: Problem | null; undoable: boolean; /** Everything it wrote was taken back. */ takenBack: boolean; at: string }
   | { what: "language"; how: LanguageChange; id: string; project: string; locale: string; language: string; author: string | null; before: VoiceBefore | null; at: string }
   | { what: "gone"; id: string; project: string; author: string | null; at: string }
   | { what: "fetched"; id: string; project: string; texts: number; first: boolean; at: string };
@@ -108,14 +108,14 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
         count(*) FILTER (WHERE ${inOldVoice(db)})::int AS old_voice,
         count(*) FILTER (WHERE d.origin = 'ai')::int AS by_ai, count(*) FILTER (WHERE d.origin IN ('human', 'cli'))::int AS by_people,
         count(*) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL)::int AS unseen,
-        count(*) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL AND d.concern IS NOT NULL)::int AS odd
+        count(*) FILTER (WHERE d.checked_at IS NULL AND d.concern IS NOT NULL)::int AS odd
       FROM drafts d JOIN latest USING (project, catalog) LEFT JOIN project_locales l ON l.project = d.project AND l.locale = d.locale
       GROUP BY d.project, d.locale`,
     db`WITH ${latest} SELECT * FROM (
         SELECT d.project, d.locale, d.key, d.value, d.concern, d.concern_detail,
           row_number() OVER (PARTITION BY d.project, d.locale ORDER BY d.concern = 'ambiguous', length(d.value)) AS nth
         FROM drafts d JOIN latest USING (project, catalog)
-        WHERE d.origin = 'ai' AND d.checked_at IS NULL AND d.concern IS NOT NULL
+        WHERE d.checked_at IS NULL AND d.concern IS NOT NULL
       ) odd WHERE nth <= 3 ORDER BY nth`,
     db`WITH ${latest} SELECT r.project, r.locale, count(*)::int AS amount FROM rejected_texts r JOIN latest USING (project, catalog)
       WHERE NOT EXISTS (SELECT 1 FROM drafts d WHERE d.project = r.project AND d.catalog = r.catalog AND d.locale = r.locale AND d.key = r.key)
@@ -129,9 +129,11 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
       CROSS JOIN LATERAL (SELECT id, project, locale, key, value, origin, author, changed_at FROM text_changes
         WHERE project = p.project AND undone_at IS NULL AND origin <> 'ai' ORDER BY id DESC LIMIT ${LATELY}) c
       LEFT JOIN project_locales l ON l.project = c.project AND l.locale = c.locale`,
-    db`SELECT j.*, COALESCE(NULLIF(j.locale_name, ''), j.locale) AS language,
+    db`WITH ${latest} SELECT j.*, COALESCE(NULLIF(j.locale_name, ''), j.locale) AS language,
         (SELECT count(*)::int FROM text_changes c WHERE c.job_id = j.id) AS changed,
-        EXISTS (SELECT 1 FROM text_changes c WHERE c.job_id = j.id AND c.undone_at IS NULL) AS undoable
+        EXISTS (SELECT 1 FROM text_changes c JOIN latest USING (project, catalog) JOIN drafts d USING (project, catalog, locale, key)
+          WHERE c.job_id = j.id AND c.undone_at IS NULL AND d.value = c.value AND d.checked_at IS NULL) AS undoable,
+        EXISTS (SELECT 1 FROM text_changes c WHERE c.job_id = j.id AND c.undone_at IS NOT NULL) AS taken_back
       FROM project_connections p CROSS JOIN LATERAL (SELECT id, project, locale, locale_name, status, completed_keys, reused_keys, failed_keys, rewrites, problem, started_at, finished_at
         FROM translation_jobs WHERE project = p.project AND status <> 'running' ORDER BY started_at DESC LIMIT ${LATELY}) j`,
     db`SELECT c.project, c.catalog, c.git_commit, c.imported_at,
@@ -140,7 +142,9 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     db`SELECT c.*, c.id::text AS id, COALESCE(l.name, c.locale) AS language FROM project_connections p
       CROSS JOIN LATERAL (SELECT * FROM language_changes WHERE project = p.project ORDER BY id DESC LIMIT ${LATELY}) c
       LEFT JOIN project_locales l ON l.project = c.project AND l.locale = c.locale`,
-    db`SELECT project, connection->>'provider' AS provider, connection->>'owner' AS owner, connection->>'repo' AS repo, author, disconnected_at FROM disconnected_projects ORDER BY disconnected_at DESC`,
+    db`SELECT project, connection->>'provider' AS provider, connection->>'owner' AS owner, connection->>'repo' AS repo, author, disconnected_at FROM disconnected_projects d
+      -- An app without texts, such as one that could not be connected, has nothing to come back to.
+      WHERE EXISTS (SELECT 1 FROM catalogs c WHERE c.project = d.project) ORDER BY disconnected_at DESC`,
   ]) as Row[][];
 
   const catalogOf = new Map(catalogs!.map(row => [row.project as string, row]));
@@ -193,7 +197,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
 
   const lately: Happening[] = [
     ...changes!.map((row): Happening => ({ what: "text", id: row.id, project: row.project, locale: row.locale, language: row.language, key: row.key, value: row.value, origin: row.origin, author: row.author, at: row.changed_at })),
-    ...runs!.map((row): Happening => ({ what: "run", id: row.id, project: row.project, locale: row.locale, language: row.language, written: Math.max(0, row.completed_keys - row.reused_keys), carried: row.reused_keys, failed: row.failed_keys, status: row.status, rewrites: row.rewrites, changed: row.changed, problem: row.problem, undoable: row.undoable, at: row.finished_at ?? row.started_at })),
+    ...runs!.map((row): Happening => ({ what: "run", id: row.id, project: row.project, locale: row.locale, language: row.language, written: Math.max(0, row.completed_keys - row.reused_keys), carried: row.reused_keys, failed: row.failed_keys, status: row.status, rewrites: row.rewrites, changed: row.changed, problem: row.problem, undoable: row.undoable, takenBack: row.taken_back && !row.undoable, at: row.finished_at ?? row.started_at })),
     ...voices!.map((row): Happening => ({ what: "language", how: row.what, id: row.id, project: row.project, locale: row.locale, language: row.language, author: row.author, before: row.before, at: row.changed_at })),
     ...await Promise.all(fetches!.map(async (row): Promise<Happening> => ({ what: "fetched", id: row.git_commit, project: row.project, texts: (await countTexts(db, row.project, row.catalog)).texts, first: row.first, at: row.imported_at }))),
     ...gone!.map((row): Happening => ({ what: "gone", id: row.project, project: row.project, author: row.author, at: row.disconnected_at })),

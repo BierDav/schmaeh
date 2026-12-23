@@ -66,9 +66,11 @@ export function ConnectPage(props: { first?: boolean }) {
     return (repos() ?? []).filter(repo => !words || `${repo.fullName} ${repo.description}`.toLowerCase().includes(words))
       .sort((a, b) => Number(Boolean(connected(a))) - Number(Boolean(connected(b))));
   });
+  /** The name of a disconnected app is taken too: its texts are still there. */
+  const taken = (name: string) => Boolean(projectOf(name) || workspace()?.disconnected.some(item => item.project === name));
   const free = (wish: string) => {
-    if (!projectOf(wish)) return wish;
-    for (let i = 2; ; i++) if (!projectOf(`${wish}-${i}`)) return `${wish}-${i}`;
+    if (!taken(wish)) return wish;
+    for (let i = 2; ; i++) if (!taken(`${wish}-${i}`)) return `${wish}-${i}`;
   };
   function choose(repo: Found | undefined) {
     setChosen(repo);
@@ -89,7 +91,7 @@ export function ConnectPage(props: { first?: boolean }) {
     const repo = chosen();
     if (!repo || doing()) return;
     const project = slugOf(name());
-    if (projectOf(project)) { setFailed(t("nameTaken", { name: projectName(project) })); return; }
+    if (taken(project)) { setFailed(t("nameTaken", { name: projectName(project) })); return; }
     setFailed("");
     setDoing(t("doingFetch"));
     try {
