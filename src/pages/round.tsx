@@ -1,9 +1,10 @@
 /** A handful of texts, one at a time, one question each. */
-import { createEffect, createMemo, createSignal, Show } from "solid-js";
-import { languageOf, loadTexts, textsError, textsOf } from "../data";
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
+import { languageOf, loadTexts, textsError, textsOf, unsentTexts } from "../data";
 import { Desk, type Outcome } from "../desk";
 import { t } from "../i18n";
 import { showKeys } from "../keys";
+import { pushToast } from "../live";
 import mark from "../assets/mark.svg";
 import { go, roundUrl, route, textsUrl, type RoundOf } from "../router";
 import { Failed, Icon, Kbd, Notice, Sign, tn, Waiting } from "../ui";
@@ -57,6 +58,10 @@ export function RoundPage(props: { project: string; locale: string }) {
   };
   // Taking something back leads to its text, also when the round was over.
   createEffect(() => route().query.get("text"), () => { setOver(false); });
+  // Leaving must not look like losing. Today shows the text itself.
+  onCleanup(() => untrack(() => {
+    if (route().parts.length && unsentTexts().some(item => item.project === props.project && item.locale === props.locale && queue().includes(item.key))) pushToast(t("draftKept"));
+  }));
   const list_ = () => textsUrl(props.project, props.locale, of() === "all" ? {} : { show: of() });
 
   return (

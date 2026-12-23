@@ -346,6 +346,7 @@
   "alsoReadOne": "That includes 1 text somebody has read.",
   "alsoReadOther": "That includes {{ count }} texts somebody has read.",
   "waitsAgain": "“{{ text }}” counts as not read again.",
+  "draftKept": "What you typed is not saved yet. You find it on Today, under “You were writing”.",
   "endRound": "Done for now",
   "previousText": "Previous text",
   "roundDone": "Done",

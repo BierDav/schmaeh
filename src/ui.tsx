@@ -46,13 +46,16 @@ export function Sign(props: { project: string; link?: boolean; large?: boolean }
 }
 
 /** A text as people read it, with believable values where the app fills some in. */
+/** Quotation marks belong to the sentence around a text, so they follow the interface. */
+const quotes = () => (spoken().startsWith("de") ? ["„", "“"] : ["“", "”"]);
+
 export function Said(props: { kind: Text["kind"]; value: string; lang?: string; count?: number; quote?: boolean }) {
   const pieces = createMemo(() => readable(props.kind, props.value, props.count));
   return (
     <span class="said" lang={props.lang}>
-      {props.quote ? "„" : ""}
+      {props.quote ? quotes()[0] : ""}
       <For each={pieces()}>{piece => (piece.name ? <span class="value">{piece.text}</span> : <>{piece.text}</>)}</For>
-      {props.quote ? "“" : ""}
+      {props.quote ? quotes()[1] : ""}
     </span>
   );
 }
