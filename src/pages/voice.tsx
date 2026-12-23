@@ -226,7 +226,7 @@ function VoiceForm(props: { project: string; locale?: string; start: { name: str
                 {same => (
                   <>
                     <h3 class="try-same">{result().samples.some(differs) ? tn("trySame", same()) : t("tryAllSame")}</h3>
-                    <ol class="tries stays"><For each={result().samples.filter(item => !differs(item))}>{sample => <li><p><Said kind={sample.kind} value={sample.then!} lang={locale()} /></p></li>}</For></ol>
+                    <ol class="tries stays"><For each={result().samples.filter(item => !differs(item))}>{sample => <li><p><Said kind={sample.kind} value={sample.then!} lang={locale()} /></p><Show when={sample.concern}>{concern => <p class="row-why">{reasonFor(concern())}</p>}</Show></li>}</For></ol>
                   </>
                 )}
               </Show>

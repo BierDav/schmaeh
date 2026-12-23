@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { matchSeen, needsLook, partName, partsOf, unseen, type Text } from "../../shared/texts";
+import { matchSeen, needsLook, partsOf, unseen, type Text } from "../../shared/texts";
 import { languageOf, loadTexts, projectOf, textsError, textsOf, unsentText } from "../data";
 import { Desk, reasonFor, type Outcome } from "../desk";
 import { t } from "../i18n";
@@ -8,7 +8,8 @@ import { go, roundUrl, route, withQuery, type RoundOf } from "../router";
 import { checkText } from "../text-actions";
 import { Failed, Icon, Notice, Progress, Said, Sign, tn, Waiting, when } from "../ui";
 import { LanguageHead } from "./place";
-import { fetchTexts, translate } from "./today";
+import { fetchTexts, stopRun, translate } from "./today";
+import { partTitle } from "../words";
 
 const writes = { ownedWrite: true };
 type Filter = "all" | "look" | "unread" | "missing";
@@ -119,7 +120,7 @@ export function TextsPage(props: { project: string; locale: string }) {
   createEffect(() => (list() ? asked() : undefined), key => { if (key) reveal(key); });
 
   const chip = (which: Filter, label: string) => (
-    <button type="button" class="chip" aria-pressed={filter() === which ? "true" : "false"} onClick={() => show(which)}>{label} <span>{count(which).toLocaleString()}</span></button>
+    <button type="button" class="chip" aria-pressed={filter() === which ? "true" : "false"} onClick={() => show(which)}><Show when={which !== "all"}><i class="mark" data-state={which} aria-hidden="true" /></Show>{label} <span>{count(which).toLocaleString()}</span></button>
   );
   const row = (text: Text) => {
     const half = () => unsentText(props.project, props.locale, text.key);
@@ -149,7 +150,7 @@ export function TextsPage(props: { project: string; locale: string }) {
         <Notice title={t("fetchTitle")} action={<button type="button" class="primary" onClick={() => void fetchTexts(project()!)}>{t("fetchAction")}</button>}>{t("fetchText")}</Notice>
       }>
       <Show when={list()} fallback={<Show when={textsError(props.project, props.locale)} fallback={<div class="columns"><Waiting lines={9} /></div>}><Failed what={textsError(props.project, props.locale)} retry={() => void loadTexts(props.project, props.locale)} /></Show>}>
-        <Show when={language()?.run}>{run => <div class="working"><p><strong>{t("aiWriting")}</strong> {t("aiWritingDone", { done: run().done, total: run().total })}</p><Progress done={run().done} total={run().total} label={t("aiWriting")} /></div>}</Show>
+        <Show when={language()?.run}>{run => <div class="working"><p><strong>{t("aiWriting")}</strong> {t("aiWritingDone", { done: run().done, total: run().total })}</p><Progress done={run().done} total={run().total} label={t("aiWriting")} /><button type="button" class="link" onClick={() => void stopRun(props.project, run().id)}>{t("stop")}</button></div>}</Show>
         <div class="columns">
           <section class="list" aria-label={t("texts")} ref={el => { scroller = el; }}>
             <div class="list-head">
@@ -178,7 +179,7 @@ export function TextsPage(props: { project: string; locale: string }) {
               <Notice title={query() ? t("nothingFound", { query: query() }) : filter() === "all" ? t("noTexts") : t("nothingLeft")} action={<button type="button" onClick={() => go(withQuery({ show: undefined, q: undefined, text: undefined }), { replace: true })}>{t("showAll")}</button>} />
             }>{group => (
               <section class="part">
-                <h2>{group().part ? partName(group().part) : t("otherTexts")}</h2>
+                <h2>{group().part ? partTitle(group().part) : t("otherTexts")}</h2>
                 <ul><For each={group().texts} keyed={text => text.key}>{text => <>{(() => { const current = createMemo(() => text()); return <Show when={current()} keyed>{item => row(item)}</Show>; })()}</>}</For></ul>
               </section>
             )}</For>

@@ -41,7 +41,8 @@ export function RoundPage(props: { project: string; locale: string }) {
 
   function done(how: Outcome) {
     const key = queue()[at()]!;
-    setDecided(all => ({ ...all, [key]: how }));
+    // Passing a text again that was dealt with before does not undo that.
+    setDecided(all => ({ ...all, [key]: how === "skipped" ? all[key] ?? how : how }));
     const next = queue()[at() + 1];
     if (next) go(roundUrl(props.project, props.locale, of(), next), { replace: true });
     else setOver(true);

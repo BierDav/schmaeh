@@ -217,3 +217,19 @@ That was so before the redesign. Carrying over would change when translations go
 
 From the pair of round 11, fixed without a round: more air between the lines of the short sketch, the short sketch also on the phone, no empty line under the field on small screens, the tick of a settled warning on
 the same line. From the pair of round 12: "Write them yourself" steps back behind "Let AI write them", and a failure says what people see in the meantime.
+
+Review 4, second reviewer (f2, on the same state as f1, after round 9): Real use 8.5, Navigation 8.5, Flow 8, Trust 7.5, Looks 8, Coherence 8.5. Shown both apps blind, f2 prefers the new one (sure 5 of 5).
+
+| Full review | Real use | Navigation | Flow | Trust | Looks | Coherence | All |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline | 3.75 | 3 | 4.5 | 2.5 | 6 | 4.75 | 4.08 |
+| 3 (after round 6) | 8.5 | 8.5 | 8.25 | 7.75 | 8.25 | 8.75 | 8.33 |
+| 4 (after round 9) | 8.25 | 8.5 | 8.25 | 7.5 | 8 | 8.5 | 8.17 |
+
+Goal not reached: Trust. Both name the same cause, the failed connection that was remembered as a disconnected app, which round 9's bug fixes had brought in. This is the first full review without an improvement.
+
+Bugs from f2, fixed without a round: search takes "unbefullt" and "Erdapfel" for the words with umlauts; a round counts what was dealt with, also after going back; the keys that save do nothing on an
+empty field; Today's examples are the first texts of the round and stay the same; "Stop" stands where a language says that AI is writing; Escape closes a menu wherever the focus is; the trial
+of a voice says what is odd about texts that stay, too; on the phone, messages in a round sit above the buttons and no longer cover the text, and never the open menu; "Not read" is a dot that the filters explain;
+the two meanings of a word and the usual parts of an app are in the language of the interface.
+

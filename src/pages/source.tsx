@@ -1,13 +1,14 @@
 /** What the app itself says, for whoever wants to read it before there is a translation. */
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { Catalog } from "../../packages/client/src/protocol";
-import { matchSeen, partName, partsOf, type Text } from "../../shared/texts";
+import { matchSeen, partsOf, type Text } from "../../shared/texts";
 import { projectOf } from "../data";
 import { languageName, t, tx } from "../i18n";
 import { callAction } from "../live";
 import { newLanguageUrl, route, go, textsUrl, withQuery } from "../router";
 import { Choice, Failed, Icon, Notice, projectName, Said, Sign, Waiting } from "../ui";
 import { fetchTexts } from "./today";
+import { partTitle } from "../words";
 
 const writes = { ownedWrite: true };
 type Line = { key: string; kind: Text["kind"]; source: string };
@@ -51,7 +52,7 @@ export function SourcePage(props: { project: string }) {
           <label class="find"><Icon name="search" /><input type="search" value={query()} placeholder={t("findHere")} aria-label={t("findHere")} onInput={event => go(withQuery({ q: event.currentTarget.value || undefined }), { replace: true })} /></label>
           <For each={groups()} fallback={<Notice title={query() ? t("nothingFound", { query: query() }) : t("noTexts")} />}>{([part, texts]) => (
             <section class="source-part">
-              <h2>{part ? partName(part) : t("otherTexts")}</h2>
+              <h2>{part ? partTitle(part) : t("otherTexts")}</h2>
               <ul>
                 <For each={texts}>{line => (
                   <li><Show when={first()} fallback={<Said kind={line.kind} value={line.source} lang={project()?.sourceLocale} />}>

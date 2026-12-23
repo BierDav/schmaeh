@@ -120,20 +120,20 @@ export function Failed(props: { what: string; retry: () => void }) {
 export function Menu(props: { label: string; button: JSX.Element; class?: string; children: JSX.Element }) {
   let box!: HTMLDetailsElement;
   const close = (event: Event) => { if (box.open && !box.contains(event.target as Node)) box.open = false; };
+  // Listens before everything else, wherever the focus is: Escape closes the menu and does nothing more.
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !box.open) return;
+    event.stopPropagation();
+    box.open = false;
+    box.querySelector("summary")?.focus();
+  };
   onSettled(() => {
     document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
+    document.addEventListener("keydown", escape, true);
+    return () => { document.removeEventListener("click", close); document.removeEventListener("keydown", escape, true); };
   });
   return (
-    <details
-      class={["menu", props.class]} ref={el => { box = el; }}
-      onKeyDown={event => {
-        if (event.key !== "Escape" || !box.open) return;
-        event.stopPropagation();
-        box.open = false;
-        box.querySelector("summary")?.focus();
-      }}
-    >
+    <details class={["menu", props.class]} ref={el => { box = el; }}>
       <summary aria-label={props.label}>{props.button}</summary>
       <div class="menu-body" onClick={event => { if ((event.target as Element).closest("a, button:not([data-stay])")) box.open = false; }}>{props.children}</div>
     </details>

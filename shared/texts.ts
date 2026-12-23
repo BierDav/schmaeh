@@ -170,8 +170,13 @@ export function pluralCounts(source: string): number[] {
   return [...(/=0\s*\{/.test(source) ? [0] : []), 1, 3];
 }
 
-/** Only letters and numbers, and "ü" like "ue", because not everybody has it on the keyboard. */
-const letters = (text: string) => text.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Only letters and numbers, and "ü" like "ue" and "u", because not everybody has it on the keyboard. */
+const letters = (text: string) => text.toLowerCase().replace(/ä|ae/g, "a").replace(/ö|oe/g, "o").replace(/ü|ue/g, "u").replace(/ß/g, "ss").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** A pattern for PostgreSQL that finds a word however its umlauts are typed. */
+export const loosely = (word: string) => escape(word.toLowerCase()).replace(/ä|ae|ö|oe|ü|ue|ß|ss|[aou]/g, part => (
+  /^[äa]/.test(part) ? "(ä|ae|a)" : /^[öo]/.test(part) ? "(ö|oe|o)" : /^[üu]/.test(part) ? "(ü|ue|u)" : "(ß|ss)"
+));
 
 /**
  * How well a stored text matches what somebody saw in an app, 0 to 1. What they saw has real values in it, so a
@@ -202,17 +207,12 @@ export function matchSeen(kind: Text["kind"], value: string, seen: string): numb
   return best;
 }
 
-/** English interface words that are two different words in most other languages, with what each can mean. */
-const twoMeanings: Record<string, [string, string]> = {
-  book: ["reserve", "a book to read"], call: ["ring somebody", "a phone call"], check: ["look at it", "tick it"], clear: ["empty it", "easy to see"], close: ["shut it", "near"],
-  contact: ["get in touch", "a person you know"], copy: ["make a copy", "a copy"], date: ["a day", "an evening with somebody"], display: ["show it", "a screen"], drop: ["let go of it", "a drop of water"],
-  exit: ["leave", "the way out"], file: ["a document", "hand it in"], follow: ["get news from somebody", "come after"], free: ["costs nothing", "not taken"], left: ["still there", "not right"],
-  light: ["bright", "not heavy"], like: ["enjoy", "similar to"], match: ["fit together", "a game"], open: ["not closed", "open it"], order: ["buy", "a sequence"], play: ["start it", "a game"],
-  post: ["publish", "a letter"], record: ["make a recording", "an entry"], report: ["tell about a problem", "a summary"], return: ["go back", "give back"], right: ["correct", "not left"],
-  save: ["keep it", "spend less"], set: ["choose it", "a group of things"], share: ["pass it on", "a part"], sort: ["put in order", "a kind"], sound: ["what you hear", "seem"],
-  terms: ["conditions", "words"], track: ["follow where it is", "a song or a path"], type: ["a kind", "write on a keyboard"], view: ["look at it", "what you see"], vote: ["choose", "a voice in a poll"],
-};
-export const meaningsOf = (word: string): [string, string] | undefined => twoMeanings[word.trim().toLowerCase()];
+/** English interface words that are two different words in most other languages. src/words.ts says what each can mean. */
+export const twoMeanings = [
+  "book", "call", "check", "clear", "close", "contact", "copy", "date", "display", "drop", "exit", "file", "follow", "free", "left", "light", "like",
+  "match", "open", "order", "play", "post", "record", "report", "return", "right", "save", "set", "share", "sort", "sound", "terms", "track", "type",
+  "view", "vote",
+] as const;
 
 /** Whether a text uses a word, in whatever form grammar asks for: "Kiste" in "Kisten", "Korb" in "Körbe", "bestellen" in "bestellt". */
 function usesWord(value: string, word: string): boolean {
@@ -254,7 +254,7 @@ export function concernAbout(key: string, entry: Entry, value: string, voice: { 
     if (!usesWord(value, target)) return { code: "glossary", detail: { term, target } };
   }
   const word = source.trim().toLowerCase();
-  if (Object.hasOwn(twoMeanings, word)) return { code: "ambiguous", detail: { word: source.trim() } };
+  if ((twoMeanings as readonly string[]).includes(word)) return { code: "ambiguous", detail: { word: source.trim() } };
   const [before, after] = [plain(entry.kind, source).length, plain(entry.kind, value).length];
   const tight = ["action", "secondary", "nav", "label"].includes(roleOf(key, source));
   if (tight && before <= 24 && after > before * 2 && after - before > 10) return { code: "long", detail: {} };
