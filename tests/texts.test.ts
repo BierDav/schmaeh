@@ -119,7 +119,8 @@ test("gives languages and dialects a tag", () => {
 });
 
 test("names a language that was never set up", () => {
-  expect([["de-AT", "de-AT"], ["de", "Hochdeutsch"], ["de-AT-x-wien", "Viennese"]].map(([locale, stored]) => shownName(locale!, stored!))).toEqual(["Austrian German", "Hochdeutsch", "Viennese"]);
+  expect([["de-AT", "de-AT"], ["de", "Hochdeutsch"], ["de-AT-x-wien", "de-AT-x-wien"], ["de-AT-x-mundart", "Mundart"], ["de-AT-x-gsiberg", "de-AT-x-gsiberg"]].map(([locale, stored]) => shownName(locale!, stored!)))
+    .toEqual(["Austrian German", "Hochdeutsch", "Viennese", "Mundart", "de-AT-x-gsiberg"]);
 });
 
 test("gives an icon a plate only where it could not be seen", () => {
