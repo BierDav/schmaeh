@@ -158,3 +158,67 @@ CREATE INDEX IF NOT EXISTS api_tokens_subject ON api_tokens (subject, created_at
 -- When the server last renewed a login (see maintainLogins in server/auth.ts).
 ALTER TABLE sessions
   ADD COLUMN IF NOT EXISTS maintained_at timestamptz NOT NULL DEFAULT now();
+
+-- Who or what wrote a text and when, what looks odd about it (server/texts.ts), and which person has looked
+-- at it. origin is 'ai', 'human' or 'cli' (a person's API token); NULL for texts from before this was recorded.
+ALTER TABLE drafts
+  ADD COLUMN IF NOT EXISTS origin text,
+  ADD COLUMN IF NOT EXISTS author text,
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz,
+  ADD COLUMN IF NOT EXISTS concern text,
+  ADD COLUMN IF NOT EXISTS concern_detail jsonb,
+  ADD COLUMN IF NOT EXISTS checked_at timestamptz,
+  ADD COLUMN IF NOT EXISTS checked_by text;
+
+CREATE INDEX IF NOT EXISTS drafts_unseen ON drafts (project, catalog, locale) WHERE origin = 'ai' AND checked_at IS NULL;
+
+-- Every change to a text that already existed or that a person wrote. "before" is the whole earlier row, so a
+-- change can be taken back; NULL when there was no text.
+CREATE TABLE IF NOT EXISTS text_changes (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  project text NOT NULL,
+  catalog text NOT NULL,
+  locale text NOT NULL,
+  key text NOT NULL,
+  value text NOT NULL,
+  before jsonb,
+  origin text NOT NULL,
+  author text,
+  job_id text,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  undone_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS text_changes_text ON text_changes (project, locale, key, id DESC);
+CREATE INDEX IF NOT EXISTS text_changes_recent ON text_changes (project, id DESC);
+
+-- What AI wrote for a text that could not be used, because it lost a value or broke a plural.
+CREATE TABLE IF NOT EXISTS rejected_texts (
+  project text NOT NULL,
+  catalog text NOT NULL,
+  locale text NOT NULL,
+  key text NOT NULL,
+  value text NOT NULL,
+  rejected_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project, catalog, locale, key)
+);
+
+-- A removed language keeps its instructions and glossary, so it can be brought back.
+ALTER TABLE project_locales ADD COLUMN IF NOT EXISTS removed_at timestamptz;
+
+-- Why an agent or a sync failed, as a code the UI can explain (server/problems.ts).
+ALTER TABLE translation_jobs
+  ADD COLUMN IF NOT EXISTS problem text,
+  ADD COLUMN IF NOT EXISTS reused_keys integer NOT NULL DEFAULT 0;
+ALTER TABLE project_connections
+  ADD COLUMN IF NOT EXISTS problem text,
+  ADD COLUMN IF NOT EXISTS synced_at timestamptz;
+
+-- What a person put off in the report. It comes back when there is more of it than there was.
+CREATE TABLE IF NOT EXISTS set_aside (
+  subject text NOT NULL,
+  item text NOT NULL,
+  amount integer NOT NULL DEFAULT 0,
+  set_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (subject, item)
+);

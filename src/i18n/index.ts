@@ -12,8 +12,7 @@ const defaultLanguages: Record<string, string> = {
   en: "English",
   "de-AT": "Deutsch (Österreich)",
 };
-type Key = keyof typeof english;
-export type Message = [key: Key, args?: Record<string, string | number>];
+export type Key = keyof typeof english;
 
 const preference = "schmaeh.uiLocale";
 const writes = { ownedWrite: true };
@@ -23,9 +22,9 @@ const [languages, setLanguages] = createSignal<Record<string, string>>(defaultLa
 export { locale, languages };
 
 const storage = (() => {
-  try { return window.localStorage; } catch { return undefined; }
+  try { return globalThis.localStorage; } catch { return undefined; }
 })();
-const client = createClient({ baseUrl: window.location.origin, project, channel, catalog: buildCatalog, storage });
+const client = createClient({ baseUrl: globalThis.location?.origin ?? "http://localhost", project, channel, catalog: buildCatalog, storage });
 let request: AbortController | undefined;
 
 export function t(key: Key, args: Record<string, string | number> = {}) {
@@ -74,4 +73,16 @@ export async function initLocale() {
     if (saved) return setLocale(saved);
   } catch { /* Storage is optional. */ }
   return setLocale(navigator.language.toLowerCase().split("-")[0] === "de" ? "de-AT" : sourceLocale);
+}
+
+/** How to write dates and times: as in this person's country when it speaks the interface language. */
+export function region(): string {
+  const own = globalThis.navigator?.languages?.find(tag => tag.split("-")[0] === locale().split("-")[0]);
+  return own ?? locale();
+}
+
+/** A language's name in the interface language, e.g. "English" for en. */
+export function languageName(tag: string): string {
+  if (!tag) return "";
+  try { return new Intl.DisplayNames([locale()], { type: "language" }).of(tag.replace(/-x-.*$/, "")) ?? tag; } catch { return tag; }
 }

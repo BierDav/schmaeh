@@ -2,7 +2,7 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { launchBrowser } from "./browser";
+import { launchBrowser, quiet, watch } from "./browser";
 import { startFakes } from "./fakes";
 import { seed } from "./seed";
 import { admin, cookieFor, migrate, repoRoot, startApp, startPostgres } from "./stack";
@@ -37,14 +37,14 @@ await Promise.all(values.modes.split(",").map(async mode => {
   context.setDefaultTimeout(6000);
   const [name, value] = cookieFor("resi").split("=");
   await context.addCookies([{ name, value, url: app.url }]);
-  for (const [screen, go] of Object.entries(screens)) {
-    if (values.only && !values.only.split(",").includes(screen)) continue;
+  await Promise.all(Object.entries(screens).map(async ([screen, go]) => {
+    if (values.only && !values.only.split(",").includes(screen)) return;
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));
     page.on("console", (message: any) => { if (message.type() === "error") errors.push(message.text()); });
     try {
-      const goto = async (path: string) => { await page.goto(app.url + path); await page.waitForLoadState("networkidle").catch(() => {}); };
+      const goto = async (path: string) => { watch(page); await page.goto(app.url + path); await quiet(page); };
       await go(page, goto);
       await page.waitForTimeout(350);
     } catch (cause) { errors.push(`could not get there: ${cause instanceof Error ? cause.message.split("\n")[0] : cause}`); }
@@ -53,7 +53,7 @@ await Promise.all(values.modes.split(",").map(async mode => {
     if (wide > 0) errors.push(`scrolls sideways by ${wide}px`);
     if (errors.length) console.log(`${screen} ${mode}: ${[...new Set(errors)].join(" | ")}`);
     await page.close();
-  }
+  }));
   await context.close();
 }));
 await browser.close();

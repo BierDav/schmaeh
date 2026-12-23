@@ -12,6 +12,26 @@ export async function launchBrowser() {
   return await chromium.launch();
 }
 
+/**
+ * Waits until the page has had no request under way for a moment. The app's event stream stays open for good, so
+ * Playwright's own "networkidle" would only ever time out.
+ */
+const watched = new WeakMap<Page, { open: Set<unknown>; last: number }>();
+export function watch(page: Page) {
+  if (watched.has(page)) return;
+  const state = { open: new Set<unknown>(), last: Date.now() };
+  watched.set(page, state);
+  const stream = (request: any) => request.resourceType() === "eventsource" || request.url().endsWith("/events");
+  page.on("request", (request: any) => { if (!stream(request)) { state.open.add(request); state.last = Date.now(); } });
+  for (const end of ["requestfinished", "requestfailed"]) page.on(end, (request: any) => { state.open.delete(request); state.last = Date.now(); });
+}
+export async function quiet(page: Page, calm = 120, limit = 5000) {
+  watch(page);
+  const state = watched.get(page)!;
+  const start = Date.now();
+  while (Date.now() - start < limit && (state.open.size || Date.now() - Math.max(state.last, start) < calm)) await page.waitForTimeout(20);
+}
+
 export const mod = process.platform === "darwin" ? "Meta" : "Control";
 
 export class User {
@@ -20,7 +40,7 @@ export class User {
   cost = 0;
   private screen = "";
 
-  constructor(readonly page: Page, private readonly screenOf: (page: Page) => Promise<string>) {}
+  constructor(readonly page: Page, private readonly screenOf: (page: Page) => Promise<string>) { watch(page); }
 
   /** The first screen is free. */
   async arrive() {
@@ -35,8 +55,7 @@ export class User {
   }
 
   private async settle() {
-    await this.page.waitForLoadState("networkidle").catch(() => {});
-    await this.page.waitForTimeout(60);
+    await quiet(this.page);
   }
 
   async look() {

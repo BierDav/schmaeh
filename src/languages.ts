@@ -1,0 +1,30 @@
+/** Languages people can pick, and how a dialect without an official name gets its technical one. */
+import { t, languageName, type Key } from "./i18n";
+
+export type Suggestion = { locale: string; name: string; parentLocale: string; instructions: string };
+
+const common = ["de-AT", "de", "fr", "it", "es", "hu", "cs", "sk", "sl", "hr", "pl", "nl", "pt", "tr", "uk", "ro", "sv", "da", "ja", "de-CH", "en-GB", "bg", "el", "fi", "nb", "sr", "ar", "ko", "zh"];
+
+const dialects: { locale: string; name: Key; voice: Key }[] = [
+  { locale: "de-AT-x-wien", name: "dialectViennese", voice: "voiceViennese" },
+  { locale: "de-AT-x-mundart", name: "dialectAustrian", voice: "voiceAustrianDialect" },
+];
+
+export function suggestions(taken: string[]): Suggestion[] {
+  const plain = common.slice(0, 5).map((locale): Suggestion => ({ locale, name: languageName(locale), parentLocale: "", instructions: locale === "de-AT" ? t("voiceAustrian") : "" }));
+  const spoken = dialects.map((item): Suggestion => ({ locale: item.locale, name: t(item.name), parentLocale: taken.includes("de-AT") ? "de-AT" : "", instructions: t(item.voice) }));
+  return [plain[0]!, ...spoken, ...plain.slice(1)].filter(item => !taken.includes(item.locale));
+}
+
+/** "French" is fr; "Styrian" is nobody's official language, so it becomes a dialect of what it is based on. */
+export function localeFor(name: string, parentLocale: string): string {
+  const wanted = name.trim().toLowerCase();
+  if (!wanted) return "";
+  for (const tag of common) {
+    const own = (() => { try { return new Intl.DisplayNames([tag], { type: "language" }).of(tag)?.toLowerCase(); } catch { return undefined; } })();
+    if (languageName(tag).toLowerCase() === wanted || own === wanted) return tag;
+  }
+  const words = wanted.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").split(/[^a-z0-9]+/).filter(Boolean).map(word => word.slice(0, 8));
+  const base = parentLocale.replace(/-x-.*$/, "") || "de-AT";
+  return words.length ? `${base}-x-${words.slice(0, 3).join("-")}` : "";
+}

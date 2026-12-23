@@ -39,3 +39,41 @@ All suspected problems from the brief that the tasks touch are confirmed. Found 
   although nothing is wrong. Nothing says so.
 - "100 % translated" next to "1 missing".
 - An agent that was running when the server restarted stays "running" for good, and blocks the schedule.
+
+## Structure
+
+Three were sketched, walked through and argued against, see structures.md. **Chosen: C, the report**, with the sketch from B and a way to set
+things aside. Estimated cost about 83.
+
+### Baseline review, reviewer a2
+
+Real use 4, Navigation 3, Flow 4.5, Trust 3, Looks 6, Coherence 5 (average 4.25). Main reasons: nothing says what is live, no
+undo or history, a run that failed on every text is shown as completed, "Save language" starts an AI run over 368 texts, every
+screen has the same address, no start page for all projects, search ignores translated text, texts typed but not saved are lost,
+switching the project shows an empty list. Not to be lost: ⌘↵ saves and moves on, the check for values, instructions and glossary
+per dialect, live progress with cancel, AI runs that leave texts by people alone, one-click sync, the logo and the calm palette.
+
+### Baseline review, reviewer a1
+
+Real use 3.5, Navigation 3, Flow 4.5, Trust 2, Looks 6, Coherence 4.5. Same reasons as a2, plus: a cancelled run still publishes and
+says so only in its log, the start screen opened on an empty project, the Agents tab lists the runs of the project before.
+
+**Baseline review score:** Real use 3.75, Navigation 3, Flow 4.5, Trust 2.5, Looks 6, Coherence 4.75. Average 4.08.
+
+### Baseline measured again
+
+The sample said "Dein Korb ist unbefüllt" where task 3 looks for "Dein Warenkorb ist unbefüllt": the fake AI applied the glossary
+to its own slips. Fixed, and measured again: total 394, every task as before (task 3 was impossible either way). The harness now
+waits for requests other than the event stream; that changes how long a run takes, not what it counts. Tasks, scoring and goal
+are frozen from here on: **cost 394, review 4.08, goal ≤ 197 and an average of at least 8 in every category**.
+
+## The new structure, first version
+
+Structure C, "The report", built from scratch: Today, texts by what they say, rounds of one text at a time, voices with a preview,
+and an address for every place. While scripting the tasks it turned out that somebody who does not know `{{ count }}` could not
+type a value; now they type what they see ("12,50 €") and Schmäh puts the placeholder there.
+
+| Task | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Old | 23 | 19 | 50 | 55 | 50 | 20 | 22 | 43 | 50 | 62 | 394 |
+| New | 5 | 0 | 5 | 25 | 8 | 12 | 1 | 13 | 7 | 13 | 89 |

@@ -1,5 +1,6 @@
 import type { GitProvider } from "./auth";
 import { extractTypeScriptCatalog } from "./extract";
+import { ProblemError } from "./problems";
 import { placeholders, record, safePart, wellFormed, type Catalog } from "../packages/client/src/protocol";
 
 export type GitRepo = {
@@ -20,6 +21,16 @@ function validHost(host: string): URL | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Asks a Git host for its list of repositories and says why it can't be had. */
+async function readList(fetcher: typeof fetch, url: string, headers: Record<string, string>, name: string): Promise<Record<string, unknown>[]> {
+  const response = await fetcher(url, { headers }).catch(() => { throw new ProblemError("git_down", `Could not reach ${new URL(url).host}`); });
+  if (!response.ok) {
+    const problem = response.status === 401 || response.status === 403 ? "git_login" : response.status >= 500 ? "git_down" : "git_missing";
+    throw new ProblemError(problem, `${name} API error (${response.status})`);
+  }
+  return await response.json() as Record<string, unknown>[];
 }
 
 export async function listRepositories(options: {
@@ -48,9 +59,7 @@ export async function listRepositories(options: {
     };
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    const res = await fetcher(endpoint, { headers });
-    if (!res.ok) throw new Error(`GitHub API error (${res.status})`);
-    const items = (await res.json()) as Array<Record<string, unknown>>;
+    const items = await readList(fetcher, endpoint, headers, "GitHub");
     return items.map(item => {
       const ownerObj = item.owner as Record<string, unknown> | undefined;
       const owner = typeof ownerObj?.login === "string" ? ownerObj.login : String(item.full_name ?? "").split("/")[0] ?? "";
@@ -77,9 +86,7 @@ export async function listRepositories(options: {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetcher(endpoint, { headers });
-  if (!res.ok) throw new Error(`Gitea API error (${res.status})`);
-  const items = (await res.json()) as Array<Record<string, unknown>>;
+  const items = await readList(fetcher, endpoint, headers, "Gitea");
   return items.map(item => {
     const ownerObj = item.owner as Record<string, unknown> | undefined;
     const owner = typeof ownerObj?.login === "string"
@@ -184,7 +191,10 @@ export async function fetchRepoCatalog(options: {
   // Fetch branch HEAD commit SHA
   let commit = "0".repeat(40);
   const branchUrl = `${apiBase}/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/branches/${encodeURIComponent(options.branch)}`;
-  const branchRes = await fetcher(branchUrl, { headers });
+  const branchRes = await fetcher(branchUrl, { headers }).catch(() => {
+    throw new ProblemError("git_down", `Could not reach ${parsedHost.host}`);
+  });
+  if (branchRes.status >= 500) throw new ProblemError("git_down", `${parsedHost.host} answered HTTP ${branchRes.status}`);
   if (branchRes.ok) {
     const branchData = (await branchRes.json()) as { commit?: { sha?: string; id?: string } };
     const sha = branchData.commit?.sha ?? branchData.commit?.id;
@@ -206,5 +216,6 @@ export async function fetchRepoCatalog(options: {
   }
 
   const hint = token ? "" : ". Schmäh has no working Git login for it: if the repository is private, sign in to Schmäh again or pass a Git token";
-  throw new Error(`No catalog found in ${options.owner}/${options.repo} (${candidates.join(", ")})${hint}`);
+  const problem = branchRes.ok ? "git_file" : token ? "git_missing" : "git_login";
+  throw new ProblemError(problem, `No catalog found in ${options.owner}/${options.repo} (${candidates.join(", ")})${hint}`);
 }
