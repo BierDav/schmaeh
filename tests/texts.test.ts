@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { LanguageState, ProjectState, Workspace } from "../server/workspace";
-import type { Entry } from "../packages/client/src/protocol";
+import { compatible, type Entry } from "../packages/client/src/protocol";
+import { createCatalog } from "../src/i18n/catalog";
 import { concernAbout, joinPlural, matchSeen, needsLook, partsOf, plain, pluralForms, fieldPieces, formPieces, roleOf, splitPlural, unseen, withFormValues, withValues, type Text } from "../shared/texts";
 import { localeFor } from "../src/languages";
 import { reportOf } from "../src/report";
@@ -125,6 +126,13 @@ test("reports each cause once, the worst first, and brings back what has grown",
   const aside = (amount: number) => reportOf({ ...workspace, setAside: { "missing:a:fr": amount } }).setAside.length;
   expect([aside(5), aside(4)]).toEqual([1, 0]);
   expect(reportOf(workspace, "b").needsYou.map(item => item.kind)).toEqual(["ai", "look"]);
+});
+
+test("the German of this UI fits the English", async () => {
+  const german: Record<string, string> = await Bun.file("scripts/schmaeh-de-AT.json").json();
+  const { entries } = createCatalog(english);
+  expect(Object.keys(german)).toEqual(Object.keys(entries));
+  expect(Object.keys(entries).filter(key => !german[key] || !compatible(entries[key]!, german[key]!))).toEqual([]);
 });
 
 test("en.json has every text the UI uses and no other", async () => {
