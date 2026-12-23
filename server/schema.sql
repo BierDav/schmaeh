@@ -121,6 +121,10 @@ CREATE INDEX IF NOT EXISTS translation_jobs_project_started
 ALTER TABLE translation_jobs
   ADD COLUMN IF NOT EXISTS logs jsonb NOT NULL DEFAULT '[]'::jsonb;
 
+-- Set when a server stops while the agent runs, so that the next server goes on with it.
+ALTER TABLE translation_jobs
+  ADD COLUMN IF NOT EXISTS handed_over boolean NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS app_settings (
   key text PRIMARY KEY,
   value text NOT NULL,

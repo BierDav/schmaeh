@@ -9,6 +9,7 @@ import { channelOf, contextOf, currentVoice, entrySignature, inOldVoice, isValid
 import { canonical, compatible, type Catalog } from "../packages/client/src/protocol";
 import { createCatalog, channel as selfChannel, project as selfProject } from "../src/i18n/catalog";
 import selfEnglish from "../src/i18n/en.json";
+import selfGerman from "../scripts/schmaeh-de-AT.json";
 
 const activeJobControllers = new Map<string, AbortController>();
 /** `project locale` pairs an agent of this server is working on; a second one would do the same work twice. */
@@ -16,6 +17,17 @@ const busyLanguages = new Set<string>();
 /** Languages a run through a whole project has not come to yet, as "project locale". */
 const queuedLanguages = new Set<string>();
 export const isQueued = (project: string, locale: string) => queuedLanguages.has(`${project} ${locale}`);
+
+/** This server is about to stop. It starts no more work; what there is waits for the next server. */
+let leaving = false;
+/** Work through several languages. It has to come to its end before this server stops, or the later ones would be forgotten. */
+const rounds = new Set<Promise<unknown>>();
+function round<T>(task: Promise<T>): Promise<T> {
+  rounds.add(task);
+  const done = () => { rounds.delete(task); };
+  task.then(done, done);
+  return task;
+}
 
 /** Longer than any AI request takes. An agent that has not moved for this long died with its server. */
 export const STALE_MINUTES = 5;
@@ -172,6 +184,11 @@ async function translateLocale(
   activeJobControllers.set(jobId, controller);
   await db`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys, current_chunk, total_chunks, message, logs, rewrites)
     VALUES (${jobId}, ${project}, ${loc.locale}, ${loc.name}, 'running', ${missing.length}, 0, 0, 0, 0, ${`Preparing ${missing.length.toLocaleString()} texts…`}, '[]'::jsonb, ${rewrite})`;
+  if (leaving) {
+    await leaveToNext(db, [jobId]);
+    activeJobControllers.delete(jobId);
+    return { drafted: 0, reused: 0 };
+  }
   await appendJobLog(db, project, jobId, { level: "info", msg: `Started on ${loc.name}: ${missing.length.toLocaleString()} ${rewrite ? "texts to rewrite" : "missing texts"}.` });
   emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
 
@@ -208,6 +225,8 @@ async function translateLocale(
 
     if (reused) await appendJobLog(db, project, jobId, { level: "info", msg: `Carried over ${reused.toLocaleString()} texts that did not change.` });
     if (novel.length && translate) {
+      const stopped = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("Stopped")), { once: true }));
+      stopped.catch(() => {});
       for (let i = 0; i < chunks.length; i++) {
         if (controller.signal.aborted) break;
         const chunkKeys = chunks[i]!;
@@ -219,7 +238,7 @@ async function translateLocale(
         if (onProgress) await onProgress(`${loc.name} (${loc.locale}): ${msg}`);
 
         try {
-          const output = await translate(catalog.sourceLocale, loc.locale, chunkKeys.map(key => translationInput(key, catalog.entries[key]!)), contextOf(voice));
+          const output = await Promise.race([stopped, translate(catalog.sourceLocale, loc.locale, chunkKeys.map(key => translationInput(key, catalog.entries[key]!)), contextOf(voice))]);
           if (controller.signal.aborted) break;
           const { good, rejected } = sortAnswers(catalog, chunkKeys, output, voice);
           if (!rewrite) await markReplaced(db, project, loc.locale, good);
@@ -368,7 +387,9 @@ async function localesOf(db: SQL, project: string): Promise<LocaleRow[]> {
   ];
 }
 
-export async function runProjectMaintenance(
+export const runProjectMaintenance = (...args: Parameters<typeof maintainProject>) => round(maintainProject(...args));
+
+async function maintainProject(
   db: SQL,
   project: string,
   options: {
@@ -484,15 +505,50 @@ export async function runProjectMaintenance(
   }
 }
 
-/** Agents die with their server. Without this they would look busy forever and block the schedule. */
+const leaveToNext = (db: SQL, jobs: string[]) =>
+  db`UPDATE translation_jobs SET handed_over = true, updated_at = now() WHERE id IN ${db(jobs)} AND status = 'running'`;
+
+/** Before this server stops, for a new version say: ends its agents and leaves their work to the next server, see [resumeRuns]. */
+export async function handOver(db: SQL) {
+  leaving = true;
+  const jobs = [...activeJobControllers.keys()];
+  for (const controller of activeJobControllers.values()) controller.abort();
+  if (jobs.length) await leaveToNext(db, jobs);
+  await Promise.race([Promise.allSettled([...rounds]), Bun.sleep(10_000)]);
+}
+
+/** Goes on with what the server before this one left. An agent only writes what is still missing or still has the old voice. */
+export const resumeRuns = (...args: Parameters<typeof resumeAll>) => round(resumeAll(...args));
+
+async function resumeAll(db: SQL, translatorFor?: (subject: string | undefined) => Promise<ReturnType<typeof makeTranslator> | undefined>) {
+  if (leaving) return;
+  const left = await db`UPDATE translation_jobs j SET status = 'completed', handed_over = false, message = 'Continued after a restart of the server', finished_at = now()
+    WHERE handed_over AND status = 'running'
+    RETURNING id, project, locale, rewrites, (SELECT created_by FROM project_connections p WHERE p.project = j.project) AS owner` as { id: string; project: string; locale: string; rewrites: boolean; owner: string | null }[];
+  if (!left.length) return;
+  // An agent that had not written anything yet is no news.
+  await db`DELETE FROM translation_jobs WHERE id IN ${db(left.map(run => run.id))} AND completed_keys = 0`;
+  for (const { project, locale } of left) queuedLanguages.add(`${project} ${locale}`);
+  await Promise.all([...Map.groupBy(left, run => run.project)].map(async ([project, runs]) => {
+    for (const { locale, rewrites, owner } of runs) {
+      queuedLanguages.delete(`${project} ${locale}`);
+      await publishLatest(db, project, locale);
+      await translateLocaleRemaining(db, project, locale, { translate: await translatorFor?.(owner ?? undefined), rewrite: rewrites });
+    }
+  }));
+}
+
+/** Puts live what an agent had written before its server stopped. */
+async function publishLatest(db: SQL, project: string, locale: string) {
+  const catalogId = await latestCatalogId(db, project);
+  if (catalogId) await publishLocaleBundle(db, project, await channelOf(db, project), catalogId, locale);
+}
+
+/** Agents die with a server that crashes. Without this they would look busy forever and block the schedule. */
 export async function endStaleRuns(db: SQL) {
   const ended = await db`UPDATE translation_jobs SET status = 'error', problem = 'interrupted', message = 'Interrupted by a server restart', finished_at = updated_at
     WHERE status = 'running' AND updated_at < now() - make_interval(mins => ${STALE_MINUTES}) RETURNING project, locale` as { project: string; locale: string }[];
-  // What an agent had written before it died was saved but not live yet.
-  for (const { project, locale } of ended) {
-    const catalogId = await latestCatalogId(db, project);
-    if (catalogId) await publishLocaleBundle(db, project, await channelOf(db, project), catalogId, locale);
-  }
+  for (const { project, locale } of ended) await publishLatest(db, project, locale);
   await db`UPDATE project_connections p SET last_maintenance_status = 'error', last_maintenance_summary = 'Interrupted by a server restart'
     WHERE last_maintenance_status = 'running' AND NOT EXISTS (SELECT 1 FROM translation_jobs j WHERE j.project = p.project AND j.status = 'running')
       AND EXISTS (SELECT 1 FROM translation_jobs j WHERE j.project = p.project AND j.problem = 'interrupted')`;
@@ -509,7 +565,11 @@ export function startMaintenanceScheduler(
 ) {
   if (!db) return;
   let busy = false;
+  const resume = () => void resumeRuns(db, options.translatorFor).catch(err =>
+    console.error("Could not go on with agents of the server before:", err instanceof Error ? err.message : err));
   const tick = async () => {
+    if (leaving) return;
+    resume();
     if (busy) return;
     busy = true;
     try {
@@ -536,6 +596,25 @@ export function startMaintenanceScheduler(
   };
   const timer = setInterval(() => { void tick(); }, 60_000);
   timer.unref();
+  resume();
+}
+
+/** Schmäh's own texts in languages its authors write themselves. They fill what is missing before AI does; what people changed in Schmäh stays. */
+const selfWritten: Record<string, Record<string, string>> = { "de-AT": selfGerman };
+
+async function fillSelfWritten(db: SQL, catalog: Catalog, catalogId: string, locale: string) {
+  const written = selfWritten[locale];
+  if (!written) return;
+  await carryOver(db, selfProject, selfChannel, catalog, catalogId, locale);
+  const now = new Date().toISOString();
+  const rows = Object.entries(catalog.entries)
+    .filter(([key, entry]) => entry.kind !== "local" && isValidText(written[key]) && compatible(entry, written[key]))
+    .map(([key]) => ({
+      project: selfProject, catalog: catalogId, locale, key, source_signature: entrySignature(catalog, key), value: written[key]!,
+      reviewed: true, origin: "human", author: "Schmäh", updated_at: now, checked_at: now, checked_by: "Schmäh",
+    }));
+  const filled = rows.length ? await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING RETURNING key` : [];
+  if (filled.length) await publishLocaleBundle(db, selfProject, selfChannel, catalogId, locale);
 }
 
 /**
@@ -563,6 +642,7 @@ export async function syncSelfCatalog(
 
     for (const loc of await localesOf(db, selfProject)) {
       if (loc.locale === catalog.sourceLocale) continue;
+      await fillSelfWritten(db, catalog, catalogId, loc.locale);
       // Carry over all compatible translations from previous catalogs immediately
       await translateSingleLocale(db, selfProject, selfChannel, catalog, catalogId, loc, translate);
     }
