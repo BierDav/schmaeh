@@ -6,7 +6,7 @@ import { addressOf, concernAbout, joinPlural, matchSeen, needsLook, partsOf, pla
 import { localeFor, shownName } from "../src/languages";
 import { plateFor } from "../src/plate";
 import { extentOf, reportOf } from "../src/report";
-import { sceneFor } from "../src/scene";
+import { sceneFor, trialScenes } from "../shared/scene";
 import english from "../src/i18n/en.json";
 
 const items = "{count, plural, =0 {No boxes} one {# box} other {# boxes}}";
@@ -108,6 +108,22 @@ test("groups texts into parts of the app and guesses their role", () => {
   const scene = sceneFor(texts, texts[2]!);
   expect([scene.kind, scene.items.map(item => item.role)]).toEqual(["dialog", ["title", "body", "action"]]);
   expect(sceneFor(texts, texts[3]!).kind).toBe("alone");
+  // Alone in its place, but not in its part of the app.
+  const farm = [text("farm.hours.open", "Open"), text("farm.map", "Map"), text("farm.name", "Farm")];
+  expect(sceneFor(farm, farm[0]!).items.length).toBe(3);
+});
+
+test("tries a voice on whole screens, each text once and no more than asked for", () => {
+  const texts = ["order.cancel.title", "order.cancel.body", "order.cancel.confirm", "order.cancel.keep", "signin.email.label", "signin.email.placeholder", "farm.a", "farm.b", "farm.c", "farm.d", "farm.e", "farm.f", "farm.g", "nav.home", "nav.shop"]
+    .map(key => ({ key, kind: "text" as const, source: "Some words" }));
+  const keys = texts.map(text => text.key), said = (screens: ReturnType<typeof trialScenes>) => screens.flatMap(screen => screen.items.map(item => item.text.key));
+  const screens = trialScenes(texts, [...keys].reverse(), 12);
+  expect(screens[0]!.kind).toBe("form");
+  expect(new Set(screens.map(screen => screen.kind)).size).toBe(screens.length);
+  expect([said(screens).length <= 12, new Set(said(screens)).size]).toEqual([true, said(screens).length]);
+  // The text somebody asks for comes first, also in the middle of a long list.
+  const asked = trialScenes(texts, keys, 12, "farm.g");
+  expect([asked[0]!.focus, asked[0]!.items.some(item => item.text.key === "farm.g"), said(asked).length <= 12]).toEqual(["farm.g", true, true]);
 });
 
 test("gives languages and dialects a tag", () => {

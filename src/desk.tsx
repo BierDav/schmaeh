@@ -217,15 +217,16 @@ export function Desk(props: {
         <Sketch
           texts={props.list.texts} text={props.text} value={shown()} count={count()} lang={locale()} sourceLang={props.list.sourceLocale}
           onOpen={props.onOpen}
-        />
-        <Show when={counts().length}>
-          <div class="counts" role="radiogroup" aria-label={t("tryNumber")}>
-            <span>{t("tryNumber")}</span>
-            <For each={counts()}>{number => (
-              <button type="button" role="radio" aria-checked={count() === number ? "true" : "false"} onClick={() => setCount(number)}>{number}</button>
-            )}</For>
-          </div>
-        </Show>
+        >
+          <Show when={counts().length}>
+            <div class="counts" role="radiogroup" aria-label={t("tryNumber")}>
+              <span>{t("tryNumber")}</span>
+              <For each={counts()}>{number => (
+                <button type="button" role="radio" aria-checked={count() === number ? "true" : "false"} onClick={() => setCount(number)}>{number}</button>
+              )}</For>
+            </div>
+          </Show>
+        </Sketch>
       </div>
 
       <div class="desk-work">

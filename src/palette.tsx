@@ -61,7 +61,7 @@ const ownPages = (project: ProjectState): Row[] => [
 ];
 const pages = (): Row[] => ([
   ["/", t("today"), "today", "home start report"], ["/apps", t("allApps"), "menu", "apps projects list"],
-  ["/connect", t("connectShort"), "plus", "repository add github gitea"], ["/account", t("account"), "person", "token api ai model language profile"],
+  ["/settings", t("settings"), "settings", "presets languages voices"], ["/connect", t("connectShort"), "plus", "repository add github gitea"], ["/account", t("account"), "person", "token api ai model language profile"],
 ] as const).map(([to, name, icon, words]): Row => ({ id: to, name, words, to, order: 2, lead: () => <Icon name={icon} /> }));
 const keysRow = (): Row => ({ id: "keys", name: t("keysTitle"), words: "shortcuts keyboard help", run: showKeys, order: 2, lead: () => <Icon name="keys" />, mark: () => <Kbd keys="?" /> });
 

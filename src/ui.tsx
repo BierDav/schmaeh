@@ -26,6 +26,7 @@ const icons = {
   today: "M2.5 3.5h11v9h-11zM2.5 6.5h11M5.5 9.5h5",
   person: "M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8ZM2.75 13.5c.6-2.3 2.6-3.5 5.25-3.5s4.65 1.2 5.25 3.5",
   keys: "M1.75 4.5h12.5v7.5H1.75zM4.5 7h.01M7 7h.01M9.5 7h.01M11.75 7h.01M5 9.5h6",
+  phone: "M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1ZM7 12.5h2",
   switch: "M5 6.25L8 3.25l3 3M5 9.75l3 3 3-3",
 } as const;
 
@@ -44,12 +45,12 @@ export const projectName = (project: string) => project === ownProject ? "Schmä
 /** Quotation marks belong to the sentence around a text, so they follow the interface. */
 const quotes = () => (spoken().startsWith("de") ? ["„", "“"] : ["“", "”"]);
 
-export function Said(props: { kind: Text["kind"]; value: string; lang?: string; count?: number; quote?: boolean }) {
-  const pieces = createMemo(() => readable(props.kind, props.value, props.count));
+export function Said(props: { kind: Text["kind"]; value: string; lang?: string; count?: number; quote?: boolean; values?: ReadonlyMap<string, string> }) {
+  const pieces = createMemo(() => readable(props.kind, props.value, props.count, props.lang || "en"));
   return (
     <span class="said" lang={props.lang}>
       {props.quote ? quotes()[0] : ""}
-      <For each={pieces()}>{piece => (piece.name ? <span class="value">{piece.text}</span> : <>{piece.text}</>)}</For>
+      <For each={pieces()}>{piece => (piece.name ? <span class="value">{props.values?.get(piece.name) || piece.text}</span> : <>{piece.text}</>)}</For>
       {props.quote ? quotes()[1] : ""}
     </span>
   );
@@ -135,15 +136,18 @@ export function Menu(props: { label: string; button: JSX.Element; class?: string
   );
 }
 
-/** Asks before something that people outside would notice. Without [confirm] it only tells something. */
-export function Dialog(props: { open: boolean; title: string; confirm?: string; danger?: boolean; busy?: boolean; onConfirm?: () => void; onClose: () => void; children: JSX.Element }) {
+/**
+ * Asks before something that people outside would notice. Without [confirm] it only tells something. A [locked] one has something
+ * typed in it, so a click beside it does not close it. [onCancel] is for the button, when that means more than closing.
+ */
+export function Dialog(props: { open: boolean; title: string; confirm?: string; danger?: boolean; busy?: boolean; wide?: boolean; locked?: boolean; onConfirm?: () => void; onCancel?: () => void; onClose: () => void; children: JSX.Element }) {
   return (
     <Show when={props.open}>
       <dialog
-        class="dialog" aria-label={props.title}
+        class={["dialog", { wide: props.wide }]} aria-label={props.title}
         ref={el => queueMicrotask(() => { if (el.isConnected && !el.open) el.showModal(); })}
         onCancel={event => { event.preventDefault(); props.onClose(); }}
-        onClick={event => { if (event.target === event.currentTarget) props.onClose(); }}
+        onClick={event => { if (event.target === event.currentTarget && !props.locked) props.onClose(); }}
       >
         <form method="dialog" onSubmit={event => { event.preventDefault(); if (props.confirm) props.onConfirm?.(); else props.onClose(); }}>
           <h2>{props.title}</h2>
@@ -151,7 +155,7 @@ export function Dialog(props: { open: boolean; title: string; confirm?: string; 
           <div class="actions">
             <Show when={props.confirm} fallback={<button type="submit">{t("close")}</button>}>
               <button type="submit" class={props.danger ? "danger" : "primary"} disabled={props.busy}>{props.confirm}</button>
-              <button type="button" onClick={() => props.onClose()}>{t("cancel")}</button>
+              <button type="button" onClick={() => (props.onCancel ?? props.onClose)()}>{t("cancel")}</button>
             </Show>
           </div>
         </form>

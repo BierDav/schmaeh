@@ -6,6 +6,7 @@ import type { SQL } from "bun";
 import type { LocaleContext, TranslationInput } from "./ai";
 import type { Translator } from "./settings";
 import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Entry, type Messages } from "../packages/client/src/protocol";
+import { trialScenes, type Scene, type SceneText } from "../shared/scene";
 import { concernAbout, loosely, matchSeen, partsOf, placeOf, sampleKeys, type Concern, type Origin, type Text } from "../shared/texts";
 
 export const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
@@ -349,21 +350,30 @@ export async function suggest(translate: Translator, catalog: Catalog, key: stri
   return [...new Set(answers.filter((answer): answer is string => isValidText(answer) && compatible(entry, answer)))].slice(0, 4);
 }
 
-export type Sample = { key: string; kind: Text["kind"]; source: string; now: string | null; then: string | null; /** Whether the language has this text already. */ written: boolean; /** What would still look odd in [then]. */ concern: Concern | null };
+export type Sample = SceneText & { kept: boolean; now: string | null; then: string | null; /** Whether the language has this text already. */ written: boolean; /** What would still look odd in [then]. */ concern: Concern | null };
 
 const PREVIEW = { asked: 12, changed: 6, shown: 5 };
 /** [same] counts the texts that would stay as they are, of which some are among the samples. */
-export type Preview = { own: boolean; same: number; samples: Sample[] };
+export type Preview = {
+  own: boolean;
+  same: number;
+  samples: Sample[];
+  screens: (Scene<Sample> & { focus: string })[];
+  sourceLocale: string;
+};
 
 /** Real texts as they are and as a changed voice would say them, those that change first. Nothing is saved. */
-export async function previewVoice(db: SQL, translate: Translator, project: string, voice: Voice, skip: number): Promise<Preview | undefined> {
+export async function previewVoice(db: SQL, translate: Translator, project: string, voice: Voice, skip: number, focus?: string): Promise<Preview | undefined> {
   const catalogId = await latestCatalogId(db, project);
   const catalog = catalogId && await loadCatalog(db, project, catalogId);
   if (!catalog) return undefined;
   const read = async (locale: string) => new Map((locale ? await db`SELECT key, value, origin FROM drafts
     WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string; value: string; origin: string | null }[] : []).map(row => [row.key, row]));
   const [own, parent] = await Promise.all([read(voice.locale), read(voice.parentLocale)]);
-  const all = Object.entries(catalog.entries).filter(([, entry]) => entry.kind !== "local").map(([key]) => key).sort();
+  const texts = Object.entries(catalog.entries).flatMap(([key, entry]): SceneText[] =>
+    entry.kind === "local" ? [] : [{ key, kind: entry.kind, source: entry.source }]);
+  const all = texts.map(text => text.key).sort();
+  if (focus && !all.includes(focus)) throw new RangeError("Unknown preview text");
   // What saving would write: AI's own texts again or, where it has none, the missing ones. It never writes over people.
   const byAi = all.filter(key => own.get(key)?.origin === "ai"), missing = all.filter(key => !own.has(key));
   const wouldWrite = byAi.length ? byAi : missing.length ? missing : all;
@@ -371,19 +381,27 @@ export async function previewVoice(db: SQL, translate: Translator, project: stri
   const [saved] = await db`SELECT 1 FROM project_locales WHERE project = ${project} AND locale = ${voice.locale}`;
   const old = saved && await loadVoice(db, project, voice.locale);
   const fresh = Object.entries(voice.glossary).filter(([term, target]) => old && old.glossary[term] !== target).map(([term]) => term);
-  const keys = sampleKeys(sourceOf, wouldWrite, voice.glossary, skip, PREVIEW.asked, fresh);
+  const ranked = sampleKeys(sourceOf, wouldWrite, voice.glossary, skip, PREVIEW.asked, fresh);
+  const screens = trialScenes(texts, ranked, PREVIEW.asked, focus ?? (fresh.length ? ranked[0] : undefined));
+  const keys = screens.flatMap(screen => screen.items.map(item => item.text.key));
+  // Neighbours written by people stay as they are, just as they would in a real run.
+  const kept = (key: string) => ["human", "cli"].includes(own.get(key)?.origin ?? "");
   const write = async (as: Voice, which: string[]): Promise<Record<string, { value: string; concern: Concern | null }>> => (which.length
     ? sortAnswers(catalog, which, await translate(catalog.sourceLocale, as.locale, which.map(key => translationInput(key, catalog.entries[key]!)), contextOf(as)), as).good : {});
   // Where a text is missing, only the saved voice's own attempt shows what the change does.
-  const [good, earlier] = await Promise.all([write(voice, keys), old ? write(old, keys.filter(key => !own.has(key))) : ({} as Record<string, { value: string; concern: Concern | null }>)]);
+  const [good, earlier] = await Promise.all([write(voice, keys.filter(key => !kept(key))), old ? write(old, keys.filter(key => !own.has(key))) : ({} as Record<string, { value: string; concern: Concern | null }>)]);
   const samples = keys.map((key): Sample => {
     const entry = catalog.entries[key]!;
-    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: good[key]?.value ?? null, written: own.has(key), concern: good[key]?.concern ?? null };
+    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: kept(key) ? own.get(key)!.value : good[key]?.value ?? null, written: own.has(key), kept: kept(key), concern: good[key]?.concern ?? null };
   });
   const changes = (sample: Sample) => sample.then !== null && sample.then !== sample.now;
   return {
     // Whether "now" is this language or the one it is based on.
     own: Boolean(saved) || own.size > 0,
+    sourceLocale: catalog.sourceLocale,
+    screens: screens.map(({ kind, focus, items }) => ({
+      kind, focus, items: items.map(({ text, role }) => ({ role, text: samples.find(sample => sample.key === text.key)! })),
+    })),
     same: samples.filter(sample => sample.then !== null && !changes(sample)).length,
     // Those that change come first; a few that do not show how far the change goes.
     samples: [...samples.filter(changes).slice(0, PREVIEW.changed), ...samples.filter(sample => !changes(sample)).slice(0, Math.max(2, PREVIEW.shown - samples.filter(changes).length))],

@@ -51,7 +51,11 @@ export const projectUrl = (project: string) => `/p/${seg(project)}`;
 export const settingsUrl = (project: string) => `/p/${seg(project)}/settings`;
 /** The texts the app itself has, before any translation. */
 export const sourceUrl = (project: string) => `/p/${seg(project)}/source`;
-export const newLanguageUrl = (project: string) => `/p/${seg(project)}/new-language`;
+/** Choosing a preset, and with [use] trying it on the app. */
+export const newLanguageUrl = (project: string, query: Record<string, string> = {}) => {
+  const text = new URLSearchParams(query).toString();
+  return `/p/${seg(project)}/new-language${text ? `?${text}` : ""}`;
+};
 export const textsUrl = (project: string, locale: string, query: Record<string, string> = {}) => {
   const text = new URLSearchParams(query).toString();
   return `/p/${seg(project)}/${seg(locale)}${text ? `?${text}` : ""}`;
