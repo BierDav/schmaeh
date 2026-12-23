@@ -83,7 +83,10 @@ export function Running(props: { place: Place; sign?: boolean }) {
   );
 }
 
-function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
+/** Something is wrong in an app right now, or may be. Everything else can wait. */
+const urgent = (item: Item) => item.kind === "ai" || item.kind === "git" || item.kind === "look";
+
+function ItemRow(props: { item: Item; sign: boolean; aside?: boolean; /** Something else comes first. */ waits?: boolean }) {
   const [busy, setBusy] = createSignal(false, writes);
   const act = (task: () => Promise<unknown>) => { setBusy(true); void task().finally(() => setBusy(false)); };
   const later = () => (
@@ -92,15 +95,16 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
   const heading = (project: string, language?: string) => (
     <p class="where"><Show when={props.sign}><Sign project={project} link /></Show> {language}</p>
   );
-  const item = props.item;
+  const item = props.item, main = props.waits ? "" : "primary";
   switch (item.kind) {
     case "ai": {
-      const why = problemText(item.trouble.code);
+      const why = problemText(item.trouble.code), [only, more] = item.places;
+      const parent = only!.project.languages.find(other => other.locale === only!.language.parentLocale);
       return (
         <li class="item" data-kind="trouble">
           <div class="wheres"><For each={item.places}>{place => heading(place.project.project, place.language.name)}</For></div>
           <h3>{tn("aiTrouble", item.amount)}</h3>
-          <p>{why.what} {t("happenedAt", { when: when(item.trouble.at) })} {why.todo}</p>
+          <p>{why.what} {t("happenedAt", { when: when(item.trouble.at) })} {more ? "" : parent ? t("seeInstead", { language: parent.name }) : t("seeEnglish")} {why.todo}</p>
           <div class="actions">
             <Show when={why.help === "account"} fallback={<button type="button" class="primary" disabled={busy()} onClick={() => act(() => translate(item.places))}>{t("tryAgain")}</button>}>
               <a class="button primary" href="/account#ai">{t("openAiSettings")}</a>
@@ -137,7 +141,7 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
           <Show when={language.rejected}><p>{tn("lookMissing", language.rejected)}</p></Show>
           <Show when={language.examples.length}>
             <ul class="examples">
-              <For each={language.examples}>{example => (
+              <For each={language.examples.slice(0, 2)}>{example => (
                 <li>
                   <a href={roundUrl(project.project, language.locale, "look", example.key)}>
                     <Said kind={kindOf(example.value)} value={example.value} lang={language.locale} quote />
@@ -160,7 +164,7 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
           {heading(item.project.project)}
           <h3>{t("fetchTitle")}</h3>
           <p>{t("fetchText")}</p>
-          <div class="actions"><button type="button" class="primary" disabled={busy()} onClick={() => act(() => fetchTexts(item.project))}>{busy() ? t("fetching") : t("fetchAction")}</button>{later()}</div>
+          <div class="actions"><button type="button" class={main} disabled={busy()} onClick={() => act(() => fetchTexts(item.project))}>{busy() ? t("fetching") : t("fetchAction")}</button>{later()}</div>
         </li>
       );
     case "language":
@@ -169,7 +173,7 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
           {heading(item.project.project)}
           <h3>{t("noLanguageTitle")}</h3>
           <p>{tn("noLanguageText", item.project.texts ?? 0)}</p>
-          <div class="actions"><a class="button primary" href={newLanguageUrl(item.project.project)}>{t("addLanguage")}</a>{later()}</div>
+          <div class="actions"><a class={["button", main]} href={newLanguageUrl(item.project.project)}>{t("addLanguage")}</a>{later()}</div>
         </li>
       );
     case "missing": {
@@ -181,8 +185,8 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
           <h3>{tn("missingTitle", item.amount, { language: language.name })}</h3>
           <p>{parent ? t("seeInstead", { language: parent.name }) : t("seeEnglish")}</p>
           <div class="actions">
-            <button type="button" class="primary" disabled={busy()} onClick={() => act(() => translate([item.place]))}>{t("letAi")}</button>
-            <a class="button" href={roundUrl(project.project, language.locale, "missing")}>{t("writeYourself")}</a>
+            <button type="button" class={main} disabled={busy()} onClick={() => act(() => translate([item.place]))}>{t("letAi")}</button>
+            <a class={["button", { plain: props.waits }]} href={roundUrl(project.project, language.locale, "missing")}>{t("writeYourself")}</a>
             {later()}
           </div>
         </li>
@@ -192,7 +196,7 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
 }
 
 export function Items(props: { items: Item[]; sign: boolean; aside?: boolean }) {
-  return <Show when={props.items.length}><ul class="items"><For each={props.items} keyed={item => `${item.id} ${item.amount}`}>{item => <>{ItemRow({ item: item(), sign: props.sign, aside: props.aside })}</>}</For></ul></Show>;
+  return <Show when={props.items.length}><ul class="items"><For each={props.items} keyed={item => `${item.id} ${item.amount}`}>{item => <>{ItemRow({ item: item(), sign: props.sign, aside: props.aside, waits: !urgent(item()) && props.items.some(urgent) })}</>}</For></ul></Show>;
 }
 
 export function Lately(props: { items: Happening[]; sign?: boolean }) {

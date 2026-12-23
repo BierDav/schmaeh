@@ -147,6 +147,8 @@ remaining (1)" says how much, open fields side by side, a page of its own for AI
 | 8 | Red means both "failed" and "worth a look", so a routine check looks as serious as a failure. | Yellow is worth a look, red has failed, green is live. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 | 9 | The voice page is a form that opens with an empty box, although people come because of how the app's sentences sound. | It opens with sentences of the app; what AI is told stands beside them, the trial comes before saving, and name and fallback are one plain sentence each. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 | 10 | Today gives a missing language the same large item as a failure, so four things shout equally. | Failures and texts worth a look stay large, the rest becomes one compact row each under "Also open". | 89 → 89 | reverted, blind pair: the old one preferred (sure 3 of 5) |
+| 11 | Flow and Looks, f1: on a small laptop the sketch pushes the writing field under the save button; in a round on the phone "Sounds right" sits elsewhere for every text. | On low screens and in rounds on the phone the sketch shows only the neighbours of the text; in rounds on the phone the buttons are fixed at the bottom. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
+| 12 | The reviewer of round 10: on Today, "Go through them" lies below the first screen, and four equally heavy buttons shout at once. | Two samples instead of three and a shorter failure text, so both urgent things fit on the first screen; solid buttons only for what is wrong. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 
 The fake AI made its slips in every batch of more than 6 texts, so also in the preview of a voice that rules them out. Now it makes them only
 in batches from one part of the app, which is what a run sends. What the seed writes, and so every start state, is the same as for the baseline.
@@ -213,3 +215,5 @@ dark; the search and the filters use the width of the phone; well-known dialects
 Decision: a *scheduled* fetch for an app whose settings leave missing texts to people carries nothing over, so the app's next version starts in English until somebody fetches by hand.
 That was so before the redesign. Carrying over would change when translations go live, which has to stay as it is, so the settings now say it and the pull request asks the owner.
 
+From the pair of round 11, fixed without a round: more air between the lines of the short sketch, the short sketch also on the phone, no empty line under the field on small screens, the tick of a settled warning on
+the same line. From the pair of round 12: "Write them yourself" steps back behind "Let AI write them", and a failure says what people see in the meantime.
