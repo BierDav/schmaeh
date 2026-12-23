@@ -93,7 +93,8 @@ listed, all reproduced or explained below.
 | 2 | Flow 8: the field shows code (`{{ amount }}`, `#`), and which key does what depends on where the focus is. | The field shows samples like the app does and turns them back into values when saving. The same keys work in lists and rounds, wherever the focus is; "?" shows all of them. | 89 → 89 | kept |
 | 3 | Trust 6.5: changes to a voice are lost on leaving the page, and the preview shows similar texts, some of them by people, which AI never rewrites. | Unsaved voices and half-described languages stay in the browser and are listed under "You were writing". The preview asks AI for 12 varied texts, leaves out those by people, shows the ones that change first and says when none would. | 89 → 89 | kept |
 
-The fake AI made its slips in every batch of more than 6 texts, so also in the preview of a voice that rules them out. Now only above 12.
+The fake AI made its slips in every batch of more than 6 texts, so also in the preview of a voice that rules them out. Now it makes them only
+in batches from one part of the app, which is what a run sends. What the seed writes, and so every start state, is the same as for the baseline.
 
 Bugs from review 1 fixed on the way, without a round of their own: messages covered the main buttons (now at the top), "Not now" had no
 way back and still counted in the menu, an address with an unknown language stayed empty, "days" got a weekday as its sample.

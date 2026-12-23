@@ -148,6 +148,8 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
     const voice = /style instructions: ([\s\S]*?)(?:\n\n|$)/.exec(system)?.[1] ?? "";
     const glossary = JSON.parse(/glossary \(source -> target\): (\{.*\})/.exec(system)?.[1] ?? "{}") as Record<string, string>;
     const answer: Record<string, unknown> = {};
+    // With a handful of texts a model takes its time; slips happen in the long batches of a run, each from one part of the app.
+    const slips = control.aiSlips && input.entries.length > 6 && new Set(input.entries.map(entry => entry.key.split(".")[0])).size === 1;
     for (const { key, source } of input.entries) {
       const plain = imitate(source, input.targetLocale, voice, glossary, false);
       if (input.variants) {
@@ -155,8 +157,7 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
         const warmer = /[.!?}]$/.test(plain) ? plain : `${plain}!`;
         answer[key] = [plain, warmer, shorter, `${plain.replace(/[.!]$/, "")}, gell?`];
       } else {
-        // With a handful of texts a model takes its time; slips happen in long batches.
-        answer[key] = imitate(source, input.targetLocale, voice, glossary, control.aiSlips && input.entries.length > 12);
+        answer[key] = imitate(source, input.targetLocale, voice, glossary, slips);
       }
     }
     return json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
