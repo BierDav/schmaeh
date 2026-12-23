@@ -107,8 +107,7 @@ export async function writeTexts(
     await tx`INSERT INTO drafts ${tx(rows)} ON CONFLICT (project, catalog, locale, key) DO UPDATE SET
       value = excluded.value, reviewed = excluded.reviewed, origin = excluded.origin, author = excluded.author, updated_at = excluded.updated_at,
       concern = excluded.concern, concern_detail = excluded.concern_detail, checked_at = excluded.checked_at, checked_by = excluded.checked_by`;
-    // A first translation by AI needs no history: there is nothing to go back to.
-    const changes = keys.filter(key => (person || earlier.has(key)) && earlier.get(key)?.value !== texts[key]!.value).map(key => ({
+    const changes = keys.filter(key => earlier.get(key)?.value !== texts[key]!.value).map(key => ({
       project, catalog: catalogId, locale, key, value: texts[key]!.value,
       before: earlier.get(key)?.row ?? null,
       origin: by.origin, author: by.author, job_id: by.jobId ?? null, changed_at: now,
@@ -252,9 +251,9 @@ export async function undo(db: SQL, project: string, what: { locale: string; key
     const keys: string[] = [];
     for (const change of changes) {
       const at = tx`project = ${project} AND catalog = ${catalogId} AND locale = ${change.locale} AND key = ${change.key}`;
-      const [current] = await tx`SELECT value FROM drafts WHERE ${at} FOR UPDATE`;
-      // Somebody has changed it again since; their text stays.
-      if (current?.value !== change.value) continue;
+      const [current] = await tx`SELECT value, checked_at FROM drafts WHERE ${at} FOR UPDATE`;
+      // Somebody has changed it again since, or found right what an agent wrote; their decision stays.
+      if (current?.value !== change.value || ("jobId" in what && current?.checked_at)) continue;
       const before = json<Record<string, any>>(change.before);
       if (!before) await tx`DELETE FROM drafts WHERE ${at}`;
       else {
@@ -365,6 +364,7 @@ export async function previewVoice(db: SQL, translate: Translator, project: stri
     // Whether "now" is this language or the one it is based on.
     own: own.size > 0,
     same: samples.filter(sample => sample.then !== null && !changes(sample)).length,
-    samples: [...samples.filter(changes), ...samples.filter(sample => !changes(sample))].slice(0, PREVIEW.shown),
+    // Where something changes, the rest is only counted; where nothing does, seeing it is the proof.
+    samples: (samples.some(changes) ? samples.filter(changes) : samples).slice(0, PREVIEW.shown),
   };
 }

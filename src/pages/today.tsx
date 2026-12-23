@@ -18,6 +18,7 @@ const kindOf = (value: string): Text["kind"] => (/\{\w+, (plural|select)/.test(v
 /** The way back from starting AI, offered where it was started. */
 export const stopping = (places: { project: string; locale: string }[]) => ({
   label: t("stop"),
+  during: () => places.some(({ project, locale }) => Boolean(languageOf(project, locale)?.run)),
   run: () => void (async () => {
     try {
       await loadWorkspace();
@@ -185,12 +186,13 @@ export function Items(props: { items: Item[]; sign: boolean; aside?: boolean }) 
 
 export function Lately(props: { items: Happening[]; sign?: boolean }) {
   const [asking, setAsking] = createSignal<Happening | undefined>(undefined, writes);
+  const rewrote = () => { const item = asking(); return item?.what === "run" && item.rewrites; };
   const takeBack = async (item: Happening) => {
     setAsking(undefined);
     try {
       if (item.what === "run") {
         await callAction("jobs.undo", { project: item.project, job: item.id });
-        pushToast(t("undone", { project: projectName(item.project) }), "success");
+        pushToast(item.rewrites ? t("undone", { project: projectName(item.project) }) : t("undoneWritten"), "success");
       } else if (item.what === "text") {
         const { project, locale, key, value } = item;
         await callAction("texts.undo", { project, locale, key });
@@ -206,7 +208,14 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
         await bringBack(item.project, item.locale, item.language);
       } else if (item.what === "language" && item.before) {
         await callAction("languages.describe", { project: item.project, locale: item.locale, ...item.before });
-        pushToast(t("voiceBack", { name: item.language }), "success");
+        await loadWorkspace();
+        const later = languageOf(item.project, item.locale)?.oldVoice ?? 0;
+        const target = { project: item.project, locale: item.locale };
+        // What AI wrote in the voice that was just taken back is still live, and only a rewrite changes that.
+        if (later) pushToast(`${t("voiceBack", { name: item.language })} ${tn("voiceBackTexts", later)}`, "success", { label: t("rewriteThem"), run: () => void (async () => {
+          try { await callAction("languages.rewrite", target); pushToast(tn("rewriteStarted", later), "success", stopping([target])); setTimeout(refreshWorkspace, 400); } catch (cause) { sayError(cause); }
+        })() });
+        else pushToast(t("voiceBack", { name: item.language }), "success");
       }
       refreshWorkspace();
     } catch (cause) { sayError(cause); }
@@ -222,12 +231,13 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
   };
   const said = (item: Happening) => {
     if (item.what === "language") return t(({ added: "languageAdded", voice: "voiceChanged", removed: "removedLately", back: "backLately" } as const)[item.how], { name: item.language });
-    if (item.what === "fetched") return tn("fetchedLately", item.texts);
+    if (item.what === "fetched") return tn(item.first ? "fetchedLately" : "appChanged", item.texts);
     if (item.what === "text") return <a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind={kindOf(item.value)} value={item.value} lang={item.locale} quote /></a>;
     if (item.status === "error") return tn("ranFailed", item.failed);
     if (item.status === "cancelled") return tn("ranStopped", item.written);
     if (!item.written) return tn("ranCarried", item.carried);
-    return `${tn(item.rewrites ? "ranRewrote" : "ranWrote", item.written)}${item.failed ? `, ${tn("ranMissed", item.failed)}` : ""}`;
+    const came = !item.rewrites || item.changed === item.written ? "" : item.changed ? `, ${tn("ranDiffers", item.changed)}` : `, ${t("ranSame")}`;
+    return `${tn(item.rewrites ? "ranRewrote" : "ranWrote", item.written)}${came}${item.failed ? `, ${tn("ranMissed", item.failed)}` : ""}`;
   };
   const where = (item: Happening) => {
     const place = [props.sign ? projectName(item.project) : "", item.what === "fetched" || item.what === "language" ? "" : item.language].filter(Boolean).join(", ");
@@ -246,7 +256,7 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
         </li>
       )}</For>
     </ol>
-    <Dialog open={Boolean(asking())} title={t("undoRunTitle")} confirm={t("undoRun")} onConfirm={() => void takeBack(asking()!)} onClose={() => setAsking(undefined)}><p>{t("undoRunText")}</p></Dialog>
+    <Dialog open={Boolean(asking())} title={rewrote() ? t("undoRunTitle") : t("undoWrittenTitle")} confirm={t("undoRun")} onConfirm={() => void takeBack(asking()!)} onClose={() => setAsking(undefined)}><p>{rewrote() ? t("undoRunText") : t("undoWrittenText")}</p></Dialog>
     </>
   );
 }

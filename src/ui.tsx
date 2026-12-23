@@ -2,7 +2,7 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, For, onSettled, Show } from "solid-js";
 import { readable, type Text } from "../shared/texts";
-import { locale, region, t, type Key } from "./i18n";
+import { spoken, region, t, type Key } from "./i18n";
 import { projectUrl } from "./router";
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -169,5 +169,5 @@ export function when(iso: string | null | undefined): string {
 
 /** A key pair `…One` and `…Other`, chosen by [count]. */
 export function tn(key: string, count: number, args: Record<string, string | number> = {}): string {
-  return t(`${key}${count === 1 ? "One" : "Other"}` as Key, { count: count.toLocaleString(locale()), ...args });
+  return t(`${key}${count === 1 ? "One" : "Other"}` as Key, { count: count.toLocaleString(spoken()), ...args });
 }

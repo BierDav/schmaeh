@@ -161,7 +161,9 @@ details[open] > summary > .icon { rotate: 180deg; }
 .rail-projects { display: grid; gap: 1.1rem; }
 .rail-projects > li > .sign { margin: 0 .5rem .3rem; }
 .rail-projects > li > .badge { vertical-align: middle; }
-.lacking { width: .6rem; height: .6rem; margin-right: .4rem; border: 1.5px solid var(--slate); border-radius: 50%; }
+.badge.quiet { background: color-mix(in srgb, var(--slate) 22%, transparent); color: inherit; }
+/* How much is missing is worth knowing, but nobody is waiting for it. */
+.lacking { padding: 0 .4rem; color: var(--slate); font-size: .875rem; font-weight: 400; font-variant-numeric: tabular-nums; }
 .rail-projects .sign[aria-current] { outline: 2px solid var(--ink); outline-offset: 2px; }
 .connect-link { justify-content: flex-start; color: var(--slate); }
 .busy { width: .85rem; height: .85rem; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--enamel-ink); animation: turn 1s linear infinite; }
@@ -277,7 +279,7 @@ details[open] > summary > .icon { rotate: 180deg; }
 
 /* Texts: the list, and one of them */
 .texts { display: flex; flex-direction: column; height: calc(100dvh - 4.2rem); }
-.texts > .place { padding: .8rem clamp(1rem, 3vw, 2.5rem); border-bottom: 1px solid var(--line); }
+.texts > .place, .voiced > .place { padding: .8rem clamp(1rem, 3vw, 2.5rem); border-bottom: 1px solid var(--line); }
 .texts > .notice, .texts > .waiting { margin-inline: clamp(1rem, 3vw, 2.5rem); }
 .working { display: grid; gap: .5rem; padding: .8rem clamp(1rem, 3vw, 2.5rem); background: var(--enamel-wash); }
 .columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(20rem, 27rem) minmax(0, 1fr); }
@@ -541,7 +543,7 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .place { position: relative; }
   .place-name { padding-right: 3rem; }
   .place-tools { position: absolute; top: 0; right: .4rem; }
-  .texts > .place > .place-tools { top: .6rem; }
+  .texts > .place > .place-tools, .voiced > .place > .place-tools { top: .6rem; }
   .report { gap: 2rem; }
   .items .actions > * { flex: 1 1 auto; }
   .items .actions > .plain { flex: 0 1 auto; }
@@ -552,7 +554,7 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .language-rows > li { grid-template-columns: minmax(0, 1fr) auto; gap: .75rem; }
   .coverage { display: none; }
   .texts { height: auto; }
-  .texts > .place { padding-block: .8rem .5rem; border-bottom: 0; }
+  .texts > .place, .voiced > .place { padding-block: .8rem .5rem; border-bottom: 0; }
   .texts[data-open] > .place, .texts[data-open] .list { display: none; }
   .texts:not([data-open]) .detail { display: none; }
   .columns { display: block; }

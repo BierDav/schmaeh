@@ -166,7 +166,8 @@ export function pluralCounts(source: string): number[] {
   return [...(/=0\s*\{/.test(source) ? [0] : []), 1, 3];
 }
 
-const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Only letters and numbers, and "ü" like "ue", because not everybody has it on the keyboard. */
+const letters = (text: string) => text.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /**
  * How well a stored text matches what somebody saw in an app, 0 to 1. What they saw has real values in it, so a
@@ -191,7 +192,8 @@ export function matchSeen(kind: Text["kind"], value: string, seen: string): numb
     const words = query.split(" ");
     const present = new Set(text.split(" "));
     const hits = words.filter(word => present.has(word)).length;
-    best = Math.max(best, (hits / Math.max(words.length, present.size)) * 0.75);
+    // Finding all their words counts for more than a text without any others.
+    best = Math.max(best, (hits / words.length) * 0.55 + (hits / Math.max(words.length, present.size)) * 0.2);
   }
   return best;
 }
@@ -199,6 +201,13 @@ export function matchSeen(kind: Text["kind"], value: string, seen: string): numb
 /** English interface words that are two different words in most other languages, such as "Book" or "Open". */
 const twoMeanings = new Set(("book call check clear close contact copy date display drop exit file follow free left light like match open order play post " +
   "record report return right save set share sort sound terms track type view vote").split(" "));
+
+/** Whether a text uses a word, in whatever form grammar asks for: "Kiste" in "Kisten", "Korb" in "Körbe", "bestellen" in "bestellt". */
+function usesWord(value: string, word: string): boolean {
+  const flat = (text: string) => text.toLowerCase().replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u");
+  const wanted = flat(word.trim());
+  return flat(value).includes(wanted.length > 5 ? wanted.replace(/en$/, "") : wanted);
+}
 
 /**
  * What looks odd about a translation AI wrote. Cheap checks for the ways models go wrong in interface texts; only the
@@ -215,9 +224,7 @@ export function concernAbout(key: string, entry: Entry, value: string, voice: { 
   if (value === source && source.trim().split(/\s+/).filter(word => /\p{L}{3}/u.test(word)).length >= 2) return { code: "english", detail: {} };
   for (const [term, target] of Object.entries(voice.glossary ?? {})) {
     if (!new RegExp(`(?<!\\p{L})${escape(term)}(?!\\p{L})`, "iu").test(source)) continue;
-    // Endings change with grammar ("Kiste", "Kisten"), so the stem is enough.
-    const stem = target.toLowerCase().slice(0, Math.max(3, target.length - 2));
-    if (!value.toLowerCase().includes(stem)) return { code: "glossary", detail: { term, target } };
+    if (!usesWord(value, target)) return { code: "glossary", detail: { term, target } };
   }
   const word = source.trim().toLowerCase();
   if (twoMeanings.has(word)) return { code: "ambiguous", detail: { word: source.trim() } };

@@ -54,6 +54,8 @@ export function Desk(props: {
   writing?: boolean;
   onDone: (how: Outcome, advance: boolean) => void;
   onOpen?: (key: string) => void;
+  onBack?: () => void;
+  onLeave?: () => void;
 }) {
   const locale = () => props.list.voice.locale;
   const id = () => props.text.key;
@@ -166,7 +168,9 @@ export function Desk(props: {
         if (!dirty() && !(props.round ? saved() : unseen(props.text))) return;
         event.preventDefault();
         if (dirty()) void save(Boolean(props.round || props.onward)); else keep();
-      } else if (props.round && (key === "s" || event.key === "ArrowRight")) { event.preventDefault(); props.onDone("skipped", true); }
+      } else if (event.key === "ArrowLeft" && props.onBack) { event.preventDefault(); props.onBack(); }
+      else if (event.key === "Escape" && props.onLeave && !document.querySelector(".menu[open]")) { event.preventDefault(); props.onLeave(); }
+      else if (props.round && (key === "s" || event.key === "ArrowRight")) { event.preventDefault(); props.onDone("skipped", true); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
