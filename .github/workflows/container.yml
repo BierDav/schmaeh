@@ -13,6 +13,7 @@ on:
       - package.json
       - packages/client/**
       - server/**
+      - shared/**
       - src/**
       - tests/**
       - tsconfig.json

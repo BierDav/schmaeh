@@ -13,13 +13,20 @@ import {
 } from "./auth";
 import { createApiToken, getTokenSession, listApiTokens, revokeApiToken } from "./tokens";
 import { fetchRepoCatalog, listRepositories } from "./git";
-import { emitProjectEvent, subscribeProjectEvents } from "./events";
-import { cancelTranslationJob, publishLocaleBundle, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
+import type { Icons } from "./icons";
+import { emitProjectEvent, EVERY_PROJECT, subscribeProjectEvents } from "./events";
+import { cancelTranslationJob, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
+import { aiProblem, NO_AI, problemOf } from "./problems";
+import {
+  channelOf, checkTexts, contextOf, entrySignature, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, previewVoice, publishLocaleBundle, recheckTexts,
+  searchTexts, sha, sortAnswers, stampVoice, suggest, textHistory, translationInput, undo, writeTexts, type Voice, type Writer,
+} from "./texts";
+import { noteLanguage, putAside, readWorkspace } from "./workspace";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
+import { placeOf } from "../shared/texts";
 import { timingSafeEqual } from "node:crypto";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release } from "../packages/client/src/protocol";
 
-export const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
 const notFound = () => Response.json({ error: "Not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
 const fail = (error: string, status = 400) => Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
 const data = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -40,9 +47,7 @@ function tag(input: unknown): string | undefined {
   try { return localeTag(input); } catch { return; }
 }
 
-function text(input: unknown): input is string {
-  return typeof input === "string" && input.length <= 16_384 && !input.includes("\0") && wellFormed(input);
-}
+export { sha };
 
 export function readCatalog(input: unknown): Catalog | undefined {
   if (!record(input) || input.v !== 1 || !record(input.entries)) return;
@@ -81,13 +86,13 @@ async function body(request: Request): Promise<unknown> {
   try { return await request.json(); } catch { return undefined; }
 }
 
-async function lookup(db: SQL, project: string, revision: string): Promise<Catalog | undefined> {
-  const [row] = await db`SELECT data FROM catalogs WHERE project = ${project} AND digest = ${revision}`;
-  return row?.data;
-}
-
-function entrySignature(catalog: Catalog, key: string) {
-  return sha(canonical({ key, sourceLocale: catalog.sourceLocale, entry: catalog.entries[key] }));
+/** A glossary as people send it, without empty or overlong terms. */
+function readGlossary(input: Record<string, unknown>): Record<string, string> {
+  const glossary: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (typeof v === "string" && k.trim() && v.trim()) glossary[k.trim().slice(0, 120)] = v.trim().slice(0, 240);
+  }
+  return glossary;
 }
 
 export function createApi(
@@ -97,6 +102,7 @@ export function createApi(
   ai?: { translatorFor(subject: string | undefined): Promise<Translator | undefined> },
   auth?: OAuthProviderConfig,
   account?: AccountSettings,
+  icons?: Icons,
 ) {
   const translatorFor = async (subject: string | undefined) => ai?.translatorFor(subject);
 
@@ -116,6 +122,12 @@ export function createApi(
     if (session) return { ok: true, user: session.user, session };
     if (!adminToken && !auth) return { ok: false, response: fail("Admin API is disabled", 503) };
     return { ok: false, response: fail("Authentication required", 401) };
+  }
+
+  /** Who gets the credit for a text. Whoever uses a token may be a person or their agent, so it is called what it is. */
+  function writerOf(access: { user?: SessionUser; apiToken?: true }): Writer {
+    const { user, apiToken } = access;
+    return { origin: user && !apiToken ? "human" : "cli", author: user ? user.name || user.username || user.email || null : null };
   }
 
   return async function api(request: Request, path: string): Promise<Response> {
@@ -244,7 +256,72 @@ export function createApi(
           const repos = await listRepositories({ provider, host, username, token });
           return data({ provider, host, username: username ?? null, tokenSource, repos });
         } catch (err) {
-          return fail(err instanceof Error ? err.message : "Could not load repositories", 502);
+          return data({ error: err instanceof Error ? err.message : "Could not load repositories", problem: problemOf(err) }, 502);
+        }
+      }
+
+      if (path === "/api/workspace" || path === "/api/workspace/set-aside" || path === "/api/texts/search") {
+        if (request.method !== (path.endsWith("set-aside") ? "PUT" : "GET")) return fail("Method not allowed", 405);
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const subject = access.user?.sub ?? "";
+        if (path === "/api/workspace") return data(await readWorkspace(db, subject));
+        if (path === "/api/texts/search") return data({ texts: await searchTexts(db, (new URL(request.url).searchParams.get("query") ?? "").slice(0, 400)) });
+        const value = await body(request);
+        if (!record(value) || typeof value.item !== "string" || !value.item || value.item.length > 300) return fail("Expected an item of the report");
+        const amount = value.amount === undefined || value.amount === null ? null : Number(value.amount);
+        if (amount !== null && !Number.isInteger(amount)) return fail("Expected a whole number");
+        await putAside(db, subject, value.item, amount);
+        return data({ item: value.item, amount });
+      }
+
+      const textsMatch = /^\/api\/projects\/([^/]+)\/texts\/([^/]+)(?:\/(check|undo|suggest|history))?$/.exec(path);
+      if (textsMatch) {
+        const project = decodeURIComponent(textsMatch[1]!);
+        const locale = tag(decodeURIComponent(textsMatch[2]!));
+        const action = textsMatch[3];
+        if (!slug.test(project)) return notFound();
+        if (request.method !== (!action || action === "history" ? "GET" : action === "check" ? "PUT" : "POST")) return fail("Method not allowed", 405);
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        if (!locale) return fail("Use a valid BCP-47 locale tag");
+        if (!action) {
+          const list = await listTexts(db, project, locale);
+          return list ? data(list) : fail("No catalog synced yet", 409);
+        }
+        if (action === "history") return data({ changes: await textHistory(db, project, locale, new URL(request.url).searchParams.get("key") ?? "") });
+        const value = await body(request);
+        if (!record(value)) return fail("Expected a text");
+        if (action === "check") {
+          const keys = Array.isArray(value.keys) ? value.keys.filter((key): key is string => typeof key === "string") : [];
+          if (!keys.length || keys.length > 500) return fail("Provide 1 to 500 keys");
+          const changed = await checkTexts(db, project, locale, keys, value.checked !== false, writerOf(access).author);
+          emitProjectEvent(project, { type: "drafts", locale });
+          return data({ changed });
+        }
+        const key = value.key;
+        if (typeof key !== "string") return fail("Expected a key");
+        if (action === "undo") {
+          const done = await undo(db, project, { locale, key });
+          if (!done?.keys.length) return fail("There is nothing to take back for this text", 409);
+          emitProjectEvent(project, { type: "drafts", locale });
+          return data({ undone: key });
+        }
+        const catalogId = await latestCatalogId(db, project);
+        const catalog = catalogId && await loadCatalog(db, project, catalogId);
+        if (!catalog || !Object.hasOwn(catalog.entries, key) || catalog.entries[key]!.kind === "local") return notFound();
+        const translate = await translatorFor(access.user?.sub);
+        if (!translate) return data({ error: NO_AI, problem: "ai_missing" }, 409);
+        const nearby = Object.keys(catalog.entries).filter(other => other !== key && placeOf(other) === placeOf(key)).slice(0, 12);
+        const rows = nearby.length ? await db`SELECT key, value FROM drafts WHERE project = ${project} AND catalog = ${catalogId}
+          AND locale = ${locale} AND key IN ${db(nearby)}` as { key: string; value: string }[] : [];
+        try {
+          const wish = typeof value.wish === "string" ? value.wish.slice(0, 300) : undefined;
+          return data({ suggestions: await suggest(translate, catalog, key, await loadVoice(db, project, locale), wish, Object.fromEntries(rows.map(row => [row.key, row.value]))) });
+        } catch (err) {
+          return data({ error: "AI could not suggest anything", problem: aiProblem(err) }, 502);
         }
       }
 
@@ -295,10 +372,45 @@ export function createApi(
               ON CONFLICT DO NOTHING`;
             await tx`INSERT INTO catalog_commits (project, catalog, git_commit) VALUES (${project}, ${id}, ${commit})
               ON CONFLICT DO NOTHING`;
+            await tx`UPDATE project_connections SET synced_at = now(), problem = NULL WHERE project = ${project}`;
           });
+          emitProjectEvent(project, { type: "overview" });
+          void icons?.refresh(project, access.session).catch(cause => icons.failed(project, cause));
           return data({ catalog: id, entries: Object.keys(valid.entries).length, commit, path: foundPath });
         } catch (err) {
-          return fail(err instanceof Error ? err.message : "Could not sync catalog from repository", 502);
+          const message = err instanceof Error ? err.message : "Could not sync catalog from repository";
+          await db`UPDATE project_connections SET problem = ${problemOf(err)}, last_maintenance_at = now(), last_maintenance_status = 'error',
+            last_maintenance_summary = ${message.slice(0, 500)} WHERE project = ${project}`;
+          emitProjectEvent(project, { type: "overview" });
+          return data({ error: message, problem: problemOf(err) }, 502);
+        }
+      }
+
+      const iconsMatch = /^\/api\/projects\/([^/]+)\/icons(?:\/([^/]+))?$/.exec(path);
+      if (iconsMatch) {
+        const project = decodeURIComponent(iconsMatch[1]!), blob = iconsMatch[2];
+        if (!slug.test(project)) return notFound();
+        if (request.method !== "GET" && (blob || request.method !== "PUT")) return fail("Method not allowed", 405);
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!icons) return fail("PostgreSQL unavailable", 503);
+        if (blob && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(blob)) return notFound();
+        try {
+          if (blob) {
+            const picture = await icons.picture(project, blob, new URL(request.url).searchParams.get("path") ?? "", access.session);
+            // The address has the hash of the picture in it, so what is behind it never changes.
+            return picture ? new Response(picture as Uint8Array<ArrayBuffer>, { headers: { "Content-Type": "image/webp", "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } }) : notFound();
+          }
+          if (request.method === "PUT") {
+            const value = await body(request);
+            if (!record(value) || typeof value.path !== "string" || value.path.length > 1000) return fail("Expected the path of an image");
+            if (!icons.on) return fail("This server has no S3 bucket to keep icons in", 409);
+            if (!await icons.choose(project, value.path.trim().replace(/^\/+/, ""), access.session)) return fail("There is no such image in the repository", 404);
+          }
+          const list = await icons.list(project, access.session);
+          return list ? data(list) : notFound();
+        } catch (err) {
+          return data({ error: err instanceof Error ? err.message : "Could not read the repository", problem: problemOf(err) }, problemOf(err) === "icon_unreadable" ? 422 : 502);
         }
       }
 
@@ -317,10 +429,10 @@ export function createApi(
       }
 
       const eventsMatch = /^\/api\/projects\/([^/]+)\/events$/.exec(path);
-      if (eventsMatch) {
+      if (eventsMatch || path === "/api/workspace/events") {
         if (request.method !== "GET") return fail("Method not allowed", 405);
-        const project = decodeURIComponent(eventsMatch[1]!);
-        if (!slug.test(project)) return notFound();
+        const project = eventsMatch ? decodeURIComponent(eventsMatch[1]!) : EVERY_PROJECT;
+        if (eventsMatch && !slug.test(project)) return notFound();
         const access = await authorize(request);
         if (!access.ok) return access.response;
         const encoder = new TextEncoder();
@@ -361,7 +473,7 @@ export function createApi(
         });
       }
 
-      const jobMatch = /^\/api\/projects\/([^/]+)\/jobs(?:\/([^/]+)(?:\/(cancel))?)?$/.exec(path);
+      const jobMatch = /^\/api\/projects\/([^/]+)\/jobs(?:\/([^/]+)(?:\/(cancel|undo))?)?$/.exec(path);
       if (jobMatch) {
         const project = decodeURIComponent(jobMatch[1]!);
         const jobId = jobMatch[2] ? decodeURIComponent(jobMatch[2]) : undefined;
@@ -373,7 +485,7 @@ export function createApi(
 
         if (!jobId && request.method === "GET") {
           const jobs = await db`SELECT id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys,
-            current_chunk, total_chunks, message, started_at, updated_at, finished_at
+            current_chunk, total_chunks, message, problem, reused_keys, rewrites, started_at, updated_at, finished_at
             FROM translation_jobs WHERE project = ${project}
             ORDER BY started_at DESC LIMIT 100`;
           return data({ jobs });
@@ -382,9 +494,15 @@ export function createApi(
           const ok = await cancelTranslationJob(db, project, jobId);
           return ok ? data({ cancelled: true, id: jobId }) : fail("Agent is not running", 409);
         }
+        if (jobId && action === "undo" && request.method === "POST") {
+          const done = await undo(db, project, { jobId });
+          if (!done) return fail("This agent changed nothing that can be taken back", 409);
+          emitProjectEvent(project, { type: "drafts", locale: done.locale });
+          return data({ undone: done.keys.length, locale: done.locale });
+        }
         if (jobId && !action && request.method === "GET") {
           const [job] = await db`SELECT id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys,
-            current_chunk, total_chunks, message, logs, started_at, updated_at, finished_at
+            current_chunk, total_chunks, message, problem, logs, started_at, updated_at, finished_at
             FROM translation_jobs WHERE project = ${project} AND id = ${jobId}`;
           return job ? data({ job }) : notFound();
         }
@@ -402,7 +520,7 @@ export function createApi(
         const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
           default_channel, default_locale, linked_user_id, linked_username, updated_at,
           auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
-          last_maintenance_at, last_maintenance_status, last_maintenance_summary
+          last_maintenance_at, last_maintenance_status, last_maintenance_summary, synced_at, icon_path
           FROM project_connections WHERE project = ${project}`;
         if (!conn) return notFound();
 
@@ -448,7 +566,8 @@ export function createApi(
         }
 
         const configured = await db`SELECT locale, name, parent_locale, instructions, glossary, updated_at
-          FROM project_locales WHERE project = ${project} ORDER BY name ASC, locale ASC`;
+          FROM project_locales WHERE project = ${project} AND removed_at IS NULL ORDER BY name ASC, locale ASC`;
+        const removed = await db`SELECT locale FROM project_locales WHERE project = ${project} AND removed_at IS NOT NULL` as { locale: string }[];
         const draftStats = latestCatalog
           ? await db`SELECT locale,
               count(*) FILTER (WHERE reviewed)::int AS approved,
@@ -472,7 +591,7 @@ export function createApi(
         );
 
         const translatable = latest?.translatableEntries ?? 0;
-        const seen = new Set<string>();
+        const seen = new Set<string>(removed.map(row => row.locale));
         const locales = (configured as {
           locale: string;
           name: string;
@@ -531,10 +650,12 @@ export function createApi(
           unusedKeys = unusedRows.map(r => r.key);
         }
 
-        return data({ connection: conn, latest, locales, jobs, unusedKeys });
+        const [used] = await db`SELECT path FROM project_icons WHERE project = ${project}`;
+        const icon = { on: Boolean(icons?.on), chosen: conn.icon_path || null, used: used?.path ?? null };
+        return data({ connection: conn, latest, locales, jobs, unusedKeys, icon });
       }
 
-      const localeMatch = /^\/api\/projects\/([^/]+)\/locales(?:\/([^/]+))?$/.exec(path);
+      const localeMatch = /^\/api\/projects\/([^/]+)\/locales(?:\/([^/]+?)(\/describe)?)?$/.exec(path);
       if (localeMatch) {
         const project = decodeURIComponent(localeMatch[1]!);
         const rawLocale = localeMatch[2] ? decodeURIComponent(localeMatch[2]) : undefined;
@@ -545,7 +666,7 @@ export function createApi(
 
         if (!rawLocale && request.method === "GET") {
           const rows = await db`SELECT locale, name, parent_locale, instructions, glossary, updated_at
-            FROM project_locales WHERE project = ${project} ORDER BY name ASC, locale ASC`;
+            FROM project_locales WHERE project = ${project} AND removed_at IS NULL ORDER BY name ASC, locale ASC`;
           return data({ locales: rows });
         }
 
@@ -553,8 +674,11 @@ export function createApi(
         const canonicalLocale = tag(rawLocale);
         if (!canonicalLocale) return fail("Use a valid BCP-47 locale tag (e.g. de-AT or de-AT-x-wien)");
 
-        if (request.method === "DELETE") {
-          await db`DELETE FROM project_locales WHERE project = ${project} AND locale = ${canonicalLocale}`;
+        const describeOnly = Boolean(localeMatch[3]);
+        if (request.method === "DELETE" && !describeOnly) {
+          // Its name, instructions and glossary stay, so `languages.set` brings it back as it was.
+          const removed = await db`UPDATE project_locales SET removed_at = now() WHERE project = ${project} AND locale = ${canonicalLocale} AND removed_at IS NULL RETURNING locale`;
+          if (removed.length) await noteLanguage(db, project, canonicalLocale, "removed", writerOf(access).author);
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           return data({ deleted: canonicalLocale });
         }
@@ -562,7 +686,7 @@ export function createApi(
         if (request.method === "PUT") {
           const value = await body(request);
           if (!record(value)) return fail("Expected language configuration");
-          const [current] = await db`SELECT name, parent_locale, instructions, glossary FROM project_locales
+          const [current] = await db`SELECT name, parent_locale, instructions, glossary, removed_at FROM project_locales
             WHERE project = ${project} AND locale = ${canonicalLocale}`;
           const name = typeof value.name === "string" && value.name.trim() ? value.name.trim().slice(0, 120) : current?.name ?? canonicalLocale;
           const parentRaw = typeof value.parentLocale === "string" ? value.parentLocale.trim() : current?.parent_locale ?? "";
@@ -570,13 +694,9 @@ export function createApi(
           if (parentRaw && !parentLocale) return fail("Parent locale must be a valid BCP-47 tag");
           const instructions = typeof value.instructions === "string" ? value.instructions.trim().slice(0, 4000) : current?.instructions ?? "";
           if (value.glossary !== undefined && !record(value.glossary)) return fail("Glossary must map source terms to target terms");
-          const glossary: Record<string, string> = value.glossary === undefined ? current?.glossary ?? {} : {};
-          if (record(value.glossary)) {
-            for (const [k, v] of Object.entries(value.glossary)) {
-              if (typeof v === "string" && k.trim() && v.trim()) glossary[k.trim().slice(0, 120)] = v.trim().slice(0, 240);
-            }
-          }
+          const glossary: Record<string, string> = record(value.glossary) ? readGlossary(value.glossary) : current?.glossary ?? {};
           const glossaryJson = JSON.stringify(glossary);
+          if (current && (instructions !== current.instructions || !Bun.deepEquals(glossary, current.glossary ?? {}))) await stampVoice(db, project, canonicalLocale);
           const [saved] = await db`INSERT INTO project_locales (
               project, locale, name, parent_locale, instructions, glossary, updated_at
             ) VALUES (
@@ -587,11 +707,21 @@ export function createApi(
               parent_locale = excluded.parent_locale,
               instructions = excluded.instructions,
               glossary = excluded.glossary,
+              removed_at = NULL,
+              voice_changed_at = CASE WHEN (project_locales.instructions, project_locales.glossary)
+                IS DISTINCT FROM (excluded.instructions, excluded.glossary) THEN now() ELSE project_locales.voice_changed_at END,
               updated_at = now()
             RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
+          const before = current && { name: current.name, parentLocale: current.parent_locale ?? "", instructions: current.instructions ?? "", glossary: current.glossary ?? {} };
+          const what = !current ? "added" : current.removed_at ? "back" : Bun.deepEquals(before, { name, parentLocale, instructions, glossary }) ? "" : Bun.deepEquals({ ...before, name }, { name, parentLocale, instructions, glossary }) ? "name" : "voice";
+          if (what) await noteLanguage(db, project, canonicalLocale, what, writerOf(access).author, what === "voice" || what === "name" ? before : undefined);
+          if (what === "voice" || what === "back") {
+            await recheckTexts(db, project, canonicalLocale, before);
+            emitProjectEvent(project, { type: "drafts", locale: canonicalLocale });
+          }
           emitProjectEvent(project, { type: "overview", locale: canonicalLocale });
           // Automatically kick off on-the-fly translation for newly added languages when AI is configured.
-          const translate = await translatorFor(access.user?.sub);
+          const translate = describeOnly ? undefined : await translatorFor(access.user?.sub);
           if (translate) {
             void translateLocaleRemaining(db, project, canonicalLocale, { translate }).catch(err =>
               console.error("Background locale translation failed:", err instanceof Error ? err.message : err),
@@ -603,7 +733,7 @@ export function createApi(
         return fail("Method not allowed", 405);
       }
 
-      const localeTranslateMatch = /^\/api\/projects\/([^/]+)\/locales\/([^/]+)\/translate$/.exec(path);
+      const localeTranslateMatch = /^\/api\/projects\/([^/]+)\/locales\/([^/]+)\/(translate|rewrite|preview)$/.exec(path);
       if (localeTranslateMatch) {
         if (request.method !== "POST") return fail("Method not allowed", 405);
         const project = decodeURIComponent(localeTranslateMatch[1]!);
@@ -615,7 +745,28 @@ export function createApi(
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
         const translate = await translatorFor(access.user?.sub);
-        void translateLocaleRemaining(db, project, canonicalLocale, { translate }).catch(err =>
+        const task = localeTranslateMatch[3];
+        if (task === "preview") {
+          const value = await body(request);
+          if (!record(value)) return fail("Expected a voice");
+          if (!translate) return data({ error: NO_AI, problem: "ai_missing" }, 409);
+          const saved = await loadVoice(db, project, canonicalLocale);
+          const parent = typeof value.parentLocale === "string" ? value.parentLocale.trim() : saved.parentLocale;
+          const voice: Voice = {
+            locale: canonicalLocale,
+            name: typeof value.name === "string" && value.name.trim() ? value.name.trim().slice(0, 120) : saved.name,
+            parentLocale: parent ? tag(parent) ?? "" : "",
+            instructions: typeof value.instructions === "string" ? value.instructions.trim().slice(0, 4000) : saved.instructions,
+            glossary: record(value.glossary) ? readGlossary(value.glossary) : saved.glossary,
+          };
+          try {
+            const preview = await previewVoice(db, translate, project, voice, Math.max(0, Math.floor(Number(value.skip) || 0)));
+            return preview ? data(preview) : fail("No catalog synced yet", 409);
+          } catch (err) {
+            return data({ error: "AI could not write a preview", problem: aiProblem(err) }, 502);
+          }
+        }
+        void translateLocaleRemaining(db, project, canonicalLocale, { translate, rewrite: task === "rewrite" }).catch(err =>
           console.error("Background locale translation failed:", err instanceof Error ? err.message : err),
         );
         return data({ started: true, locale: canonicalLocale }, 202);
@@ -646,7 +797,7 @@ export function createApi(
         return data({ removedRows: deleted.length, removedKeys: uniqueKeys });
       }
 
-      const maintMatch = /^\/api\/projects\/([^/]+)\/maintenance(?:\/(run))?$/.exec(path);
+      const maintMatch = /^\/api\/projects\/([^/]+)\/maintenance(?:\/(run|fetch))?$/.exec(path);
       if (maintMatch) {
         const project = decodeURIComponent(maintMatch[1]!);
         const sub = maintMatch[2];
@@ -655,8 +806,8 @@ export function createApi(
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
 
-        if (sub === "run" && request.method === "POST") {
-          void runProjectMaintenance(db, project, { auth, translatorFor, session: access.session, forceTranslate: true }).catch(err =>
+        if (sub && request.method === "POST") {
+          void runProjectMaintenance(db, project, { auth, icons, translatorFor, session: access.session, forceTranslate: sub === "run" }).catch(err =>
             console.error("Background project maintenance failed:", err instanceof Error ? err.message : err),
           );
           return data({ started: true }, 202);
@@ -685,6 +836,24 @@ export function createApi(
         return fail("Method not allowed", 405);
       }
 
+      const reconnectMatch = /^\/api\/connections\/([^/]+)\/reconnect$/.exec(path);
+      if (reconnectMatch) {
+        if (request.method !== "POST") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(reconnectMatch[1]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const columns = db`project, provider, host, owner, repo, branch, catalog_path, default_channel, default_locale, linked_user_id, linked_username, created_by, created_at,
+          auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled, synced_at`;
+        const back = await db`WITH was AS (DELETE FROM disconnected_projects WHERE project = ${project} RETURNING connection)
+          INSERT INTO project_connections (${columns}, icon_path) SELECT ${columns}, COALESCE(icon_path, '') FROM was, jsonb_populate_record(NULL::project_connections, was.connection)
+          ON CONFLICT (project) DO NOTHING RETURNING project`;
+        if (!back.length) return notFound();
+        emitProjectEvent(project, { type: "overview" });
+        return data({ connected: project });
+      }
+
       const connectionMatch = /^\/api\/connections\/([^/]+)$/.exec(path);
       if (connectionMatch) {
         const project = decodeURIComponent(connectionMatch[1]!);
@@ -694,7 +863,10 @@ export function createApi(
         if (!db) return fail("PostgreSQL unavailable", 503);
 
         if (request.method === "DELETE") {
-          await db`DELETE FROM project_connections WHERE project = ${project}`;
+          await db`WITH gone AS (DELETE FROM project_connections c WHERE project = ${project} RETURNING to_jsonb(c) AS connection)
+            INSERT INTO disconnected_projects (project, connection, author) SELECT ${project}, connection, ${writerOf(access).author} FROM gone
+            ON CONFLICT (project) DO UPDATE SET connection = excluded.connection, author = excluded.author, disconnected_at = now()`;
+          emitProjectEvent(project, { type: "overview" });
           return data({ deleted: project });
         }
         if (request.method === "PUT") {
@@ -742,9 +914,13 @@ export function createApi(
               linked_user_id = excluded.linked_user_id,
               linked_username = excluded.linked_username,
               created_by = excluded.created_by,
+              -- Another repository has other pictures.
+              icon_path = CASE WHEN ${Boolean(sameRepo)} THEN project_connections.icon_path ELSE '' END,
+              icon_checked_at = CASE WHEN ${Boolean(sameRepo)} THEN project_connections.icon_checked_at END,
               updated_at = now()
             RETURNING project, provider, host, owner, repo, branch, catalog_path,
               default_channel, default_locale, linked_user_id, linked_username, updated_at`;
+          await db`DELETE FROM disconnected_projects WHERE project = ${project}`;
           return data({ connection: saved });
         }
         return fail("Method not allowed", 405);
@@ -756,7 +932,7 @@ export function createApi(
         if (!slug.test(project)) return notFound();
         if (request.method !== "GET" && request.method !== "HEAD") return fail("Method not allowed", 405);
         if (!db) return fail("PostgreSQL unavailable", 503);
-        const rows = await db`SELECT locale, name FROM project_locales WHERE project = ${project} ORDER BY name ASC, locale ASC`;
+        const rows = await db`SELECT locale, name FROM project_locales WHERE project = ${project} AND removed_at IS NULL ORDER BY name ASC, locale ASC`;
         return publicJson(request, canonical({ locales: rows }), "public, max-age=30, must-revalidate");
       }
 
@@ -769,8 +945,10 @@ export function createApi(
         if (request.method !== "GET" && request.method !== "HEAD") return fail("Method not allowed", 405);
         if (!db) return fail("PostgreSQL unavailable", 503);
         if (resource === "release.json") {
-          const rows = await db`SELECT locale, digest FROM releases
-            WHERE project = ${project} AND channel = ${channel} AND catalog = ${catalog}`;
+          // Apps offer the languages listed here, so a removed one must not be among them.
+          const rows = await db`SELECT locale, digest FROM releases r
+            WHERE project = ${project} AND channel = ${channel} AND catalog = ${catalog}
+              AND NOT EXISTS (SELECT FROM project_locales l WHERE l.project = r.project AND l.locale = r.locale AND l.removed_at IS NOT NULL)`;
           if (!rows.length) return notFound();
           const release: Release = { v: 1, catalog, bundles: Object.fromEntries(rows.map((row: { locale: string; digest: string }) => [row.locale, row.digest])) };
           return publicJson(request, canonical(release), "public, max-age=60, must-revalidate");
@@ -810,7 +988,7 @@ export function createApi(
       }
 
       if (!revision) return fail("Method not allowed", 405);
-      const catalog = await lookup(db, project, revision);
+      const catalog = await loadCatalog(db, project, revision);
       if (!catalog) return notFound();
       if (!action && request.method === "GET") {
         return Response.json(catalog, {
@@ -833,21 +1011,17 @@ export function createApi(
         }
         const reviewed = typeof value.reviewed === "boolean" ? value.reviewed : true;
         const entries = Object.entries(value.messages);
-        if (!entries.length || entries.length > 500) return fail("Provide 1 to 500 messages");
-        const rows = [];
+        if (!entries.length || entries.length > 2000) return fail("Provide 1 to 2000 messages");
+        const texts: Record<string, { value: string; reviewed: boolean }> = Object.create(null);
         for (const [key, message] of entries) {
           const source = Object.hasOwn(catalog.entries, key) ? catalog.entries[key] : undefined;
           if (!source || !text(message) || !compatible(source, message)) return fail(`Invalid translation for ${key}`);
-          rows.push({ project, catalog: revision, locale, key,
-            source_signature: entrySignature(catalog, key), value: message, reviewed });
+          texts[key] = { value: message, reviewed };
         }
-        await db`INSERT INTO drafts ${db(rows)} ON CONFLICT (project, catalog, locale, key)
-          DO UPDATE SET value = excluded.value, reviewed = excluded.reviewed`;
-        const [conn] = await db`SELECT default_channel FROM project_connections WHERE project = ${project}`;
-        const channel = (conn?.default_channel as string) || "stable";
-        await publishLocaleBundle(db, project, channel, revision, locale);
+        await writeTexts(db, { project, catalogId: revision, catalog, locale }, texts, writerOf(access));
+        await publishLocaleBundle(db, project, await channelOf(db, project), revision, locale);
         emitProjectEvent(project, { type: "drafts", locale });
-        return data({ saved: rows.length });
+        return data({ saved: entries.length });
       }
 
       if (action === "generate" && request.method === "POST") {
@@ -865,44 +1039,28 @@ export function createApi(
           ORDER BY key, catalog` : [];
         const reused: Messages = Object.fromEntries(memory.map((row: { key: string; value: string }) => [row.key, row.value]));
         const novel = pending.filter(key => !Object.hasOwn(reused, key));
-        const inputs = novel.map(key => {
-          const entry = catalog.entries[key]!;
-          if (entry.kind === "local") throw new Error("Unexpected local function");
-          return entry.kind === "icu"
-            ? { key, source: entry.source, format: "icu" as const, args: entry.args }
-            : { key, source: entry.source, format: entry.kind, placeholders: placeholders(entry.source) };
-        });
+        const inputs = novel.map(key => translationInput(key, catalog.entries[key]!));
         if (inputs.reduce((total, entry) => total + entry.key.length + entry.source.length, 0) > 20_000) {
           return fail("Batch is too large; choose fewer keys");
         }
         const candidates: Record<string, unknown> = { ...reused };
+        const voice = await loadVoice(db, project, locale);
         let inferenceError: string | undefined;
         const translate = inputs.length ? await translatorFor(access.user?.sub) : undefined;
         if (inputs.length) {
           if (!translate) inferenceError = "Configure an AI proxy and model in your account settings (or CLIPROXY_* on the server) to generate new translations";
           else {
             try {
-              const [localeCfg] = await db`SELECT name, parent_locale, instructions, glossary
-                FROM project_locales WHERE project = ${project} AND locale = ${locale}`;
-              const localeContext = localeCfg
-                ? {
-                    name: localeCfg.name as string,
-                    parentLocale: (localeCfg.parent_locale as string) || undefined,
-                    instructions: (localeCfg.instructions as string) || undefined,
-                    glossary: (localeCfg.glossary as Record<string, string>) || undefined,
-                  }
-                : undefined;
-              Object.assign(candidates, Object.fromEntries(Object.entries(await translate(catalog.sourceLocale, locale, inputs, localeContext))
+              Object.assign(candidates, Object.fromEntries(Object.entries(await translate(catalog.sourceLocale, locale, inputs, contextOf(voice)))
                 .filter(([key]) => novel.includes(key))));
             } catch { inferenceError = "CLIProxyAPI could not generate this batch"; }
           }
         }
-        const rows = pending.flatMap(key => {
-          const candidate = candidates[key];
-          return text(candidate) && compatible(catalog.entries[key]!, candidate)
-            ? [{ project, catalog: revision, locale, key, source_signature: entrySignature(catalog, key), value: candidate, reviewed: false }]
-            : [];
-        });
+        const { good } = sortAnswers(catalog, pending, candidates, voice);
+        const rows = Object.entries(good).map(([key, { value, concern }]) => ({
+          project, catalog: revision, locale, key, source_signature: entrySignature(catalog, key), value, reviewed: false,
+          origin: "ai", updated_at: new Date().toISOString(), concern: concern?.code ?? null, concern_detail: concern?.detail ?? null,
+        }));
         const saved: { key: string }[] = rows.length ? await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING RETURNING key` : [];
         return data({
           saved: saved.map(row => row.key),
@@ -921,7 +1079,7 @@ export function createApi(
         if (inheritFrom !== undefined && (typeof inheritFrom !== "string" || !digest.test(inheritFrom) || inheritFrom === revision)) {
           return fail("inheritFrom must be a different catalog digest");
         }
-        const previous = inheritFrom ? await lookup(db, project, inheritFrom) : undefined;
+        const previous = inheritFrom ? await loadCatalog(db, project, inheritFrom) : undefined;
         if (inheritFrom && !previous) return fail("Previous catalog not found", 404);
         return await db.begin(async tx => {
           await tx`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([project, channel, revision, locale])}::text, 0))`;

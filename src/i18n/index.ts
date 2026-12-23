@@ -7,25 +7,27 @@ import { callAction } from "../live";
 import english from "./en.json";
 
 declare const __SCHMAEH_CATALOG__: string;
-export const buildCatalog = __SCHMAEH_CATALOG__;
+// Only the build knows it; unit tests run without one.
+export const buildCatalog = typeof __SCHMAEH_CATALOG__ === "string" ? __SCHMAEH_CATALOG__ : "0".repeat(64);
 const defaultLanguages: Record<string, string> = {
   en: "English",
   "de-AT": "Deutsch (Österreich)",
 };
-type Key = keyof typeof english;
-export type Message = [key: Key, args?: Record<string, string | number>];
+export type Key = keyof typeof english;
 
 const preference = "schmaeh.uiLocale";
 const writes = { ownedWrite: true };
 const [dictionary, setDictionary] = createSignal(english, writes);
 const [locale, setSelectedLocale] = createSignal<string>(sourceLocale, writes);
 const [languages, setLanguages] = createSignal<Record<string, string>>(defaultLanguages, writes);
-export { locale, languages };
+/** The language the texts are really in, which stays English while there are none in the chosen one. */
+const [spoken, setSpoken] = createSignal<string>(sourceLocale, writes);
+export { locale, languages, spoken };
 
 const storage = (() => {
-  try { return window.localStorage; } catch { return undefined; }
+  try { return globalThis.localStorage; } catch { return undefined; }
 })();
-const client = createClient({ baseUrl: window.location.origin, project, channel, catalog: buildCatalog, storage });
+const client = createClient({ baseUrl: globalThis.location?.origin ?? "http://localhost", project, channel, catalog: buildCatalog, storage });
 let request: AbortController | undefined;
 
 export function t(key: Key, args: Record<string, string | number> = {}) {
@@ -47,23 +49,28 @@ export async function refreshUiLanguages() {
   } catch { /* Ignore if offline or unconfigured. */ }
 }
 
-export async function setLocale(value: string) {
-  if (!value) return;
+/** Switches the interface. Returns false when there are no texts in that language, so it stays in English. */
+export async function setLocale(value: string): Promise<boolean> {
+  if (!value) return false;
   request?.abort();
   setSelectedLocale(value);
   setDictionary(english);
+  setSpoken(sourceLocale);
   document.documentElement.lang = sourceLocale;
   try { storage?.setItem(preference, value); } catch { /* Storage is optional. */ }
-  if (value === sourceLocale) return;
+  if (value === sourceLocale) return true;
 
   const active = new AbortController();
   request = active;
   try {
     const layers = await client.loadLayers(value, { signal: active.signal });
-    if (active.signal.aborted || !layers.some(layer => Object.keys(layer.messages).length)) return;
+    if (active.signal.aborted) return true;
+    if (!layers.some(layer => Object.keys(layer.messages).length)) return false;
     setDictionary(overlayDictionary(english, layers));
     document.documentElement.lang = value;
-  } catch { /* The bundled dictionary covers unavailable translations. */ }
+    setSpoken(value);
+    return true;
+  } catch { return active.signal.aborted; /* The bundled dictionary covers unavailable translations. */ }
   finally { if (request === active) request = undefined; }
 }
 
@@ -74,4 +81,16 @@ export async function initLocale() {
     if (saved) return setLocale(saved);
   } catch { /* Storage is optional. */ }
   return setLocale(navigator.language.toLowerCase().split("-")[0] === "de" ? "de-AT" : sourceLocale);
+}
+
+/** How to write dates and times: as in this person's country when it speaks the interface language. */
+export function region(): string {
+  const own = globalThis.navigator?.languages?.find(tag => tag.split("-")[0] === spoken().split("-")[0]);
+  return own ?? spoken();
+}
+
+/** A language's name in the interface language, e.g. "English" for en. */
+export function languageName(tag: string): string {
+  if (!tag) return "";
+  try { return new Intl.DisplayNames([spoken()], { type: "language" }).of(tag.replace(/-x-.*$/, "")) ?? tag; } catch { return tag; }
 }

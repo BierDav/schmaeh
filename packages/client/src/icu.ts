@@ -1,6 +1,9 @@
 import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
 import { IntlMessageFormat } from "intl-messageformat";
 
+/** For tools that show how a pattern reads; apps use [localizedFunction]. */
+export { parse as parseIcu, TYPE as IcuType, type MessageFormatElement as IcuNode };
+
 export type IcuArgument = { name: string; type: "string" | "number" };
 export type IcuEntry = { kind: "icu"; source: string; args: readonly IcuArgument[] };
 
