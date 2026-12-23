@@ -1,13 +1,13 @@
 /** The head of every page inside a project: where am I, and what else is here. */
 import type { JSX } from "@solidjs/web";
 import { createSignal, Show } from "solid-js";
-import { languageOf, loadWorkspace } from "../data";
+import { languageOf, loadWorkspace, projectOf, workspace } from "../data";
 import { t } from "../i18n";
 import { callAction, pushToast } from "../live";
 import { waiting } from "../report";
 import { go, lastPlace, projectUrl, route, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
-import { Dialog, Icon, Menu, projectName, Sign } from "../ui";
+import { Dialog, Icon, Menu, Notice, projectName, Sign } from "../ui";
 
 export async function bringBack(project: string, locale: string, name: string) {
   try {
@@ -15,6 +15,24 @@ export async function bringBack(project: string, locale: string, name: string) {
     await loadWorkspace();
     pushToast(t("languageBack", { name }), "success");
   } catch (cause) { sayError(cause); }
+}
+
+/** What an address shows whose language does not exist, or not any more. */
+export function NoLanguage(props: { project: string; locale: string }) {
+  const removed = () => projectOf(props.project)?.removed.find(item => item.locale === props.locale);
+  return (
+    <div class="page">
+      <Notice
+        title={removed() ? t("languageGone", { name: removed()!.name }) : t("noLanguage", { name: props.locale, project: projectName(props.project) })}
+        action={
+          <>
+            <Show when={removed()}>{item => <button type="button" class="primary" onClick={() => void bringBack(props.project, item().locale, item().name)}>{t("bringBack")}</button>}</Show>
+            <a class={["button", { primary: !removed() }]} href={projectUrl(props.project)}>{t("toProject", { project: projectName(props.project) })}</a>
+          </>
+        }
+      >{removed() ? t("languageGoneText") : t("noLanguageHere")}</Notice>
+    </div>
+  );
 }
 
 export function LanguageHead(props: { project: string; locale: string; children?: JSX.Element }) {
@@ -27,8 +45,8 @@ export function LanguageHead(props: { project: string; locale: string; children?
     setRemoving(false);
     try {
       await callAction("languages.remove", { project, locale });
-      await loadWorkspace();
       go(projectUrl(project));
+      await loadWorkspace();
       pushToast(t("languageRemoved", { name: called }), "success", { label: t("bringBack"), run: () => void bringBack(project, locale, called) });
     } catch (cause) { sayError(cause); }
   };
@@ -40,7 +58,7 @@ export function LanguageHead(props: { project: string; locale: string; children?
       </div>
       <nav class="tabs" aria-label={name()}>
         <a href={lastPlace(props.project, props.locale)} aria-current={onVoice() ? undefined : "page"}>
-          {t("texts")}<Show when={language() && waiting(language()!)}>{amount => <span class="badge">{amount()}</span>}</Show>
+          {t("texts")}<Show when={language() && waiting(workspace()!, props.project, language()!)}>{amount => <span class="badge">{amount()}</span>}</Show>
         </a>
         <a href={voiceUrl(props.project, props.locale)} aria-current={onVoice() ? "page" : undefined}>{t("voice")}</a>
       </nav>

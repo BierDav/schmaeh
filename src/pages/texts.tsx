@@ -70,7 +70,12 @@ export function TextsPage(props: { project: string; locale: string }) {
   });
 
   const open = (key: string, how: "push" | "replace" = isNarrow() ? "push" : "replace") => go(withQuery({ text: key }), { replace: how === "replace" });
-  const reveal = (key: string) => requestAnimationFrame(() => document.querySelector(`[data-text="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" }));
+  const reveal = (key: string) => requestAnimationFrame(() => {
+    const row = document.querySelector<HTMLElement>(`[data-text="${CSS.escape(key)}"]`);
+    row?.scrollIntoView({ block: "nearest" });
+    // Otherwise the next Enter would open the row that was left.
+    if (document.activeElement?.matches(".row")) row?.focus({ preventScroll: true });
+  });
   function step(by: number, from = selected()?.key): boolean {
     const keys = shown().map(text => text.key);
     const next = keys[keys.indexOf(from ?? "") + by];
@@ -95,7 +100,7 @@ export function TextsPage(props: { project: string; locale: string }) {
   onSettled(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if ((event.target as Element | null)?.closest?.("input, textarea, select, dialog, .menu")) return;
+      if (document.querySelector("dialog[open]") || (event.target as Element | null)?.closest?.("input, textarea, select, .menu")) return;
       const by = event.key === "ArrowDown" || event.key === "j" ? 1 : event.key === "ArrowUp" || event.key === "k" ? -1 : 0;
       if (by && step(by)) event.preventDefault();
     };

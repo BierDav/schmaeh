@@ -88,11 +88,16 @@ export function placeOf(key: string): string {
   return words.slice(0, Math.max(1, words.length - 1)).join(" ");
 }
 
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Where [sample] is a word or a number of its own; "3" is not part of "30". */
+const alone = (sample: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(sample)}(?![\\p{L}\\p{N}])`, "gu");
+const standsIn = (text: string, sample: string) => alone(sample).test(text);
+
 const samples: [RegExp, string][] = [
   [/count|number|attempts|tries|total|size|amount.*of/i, "3"],
   [/price|amount|cost|sum/i, "12,50 €"],
   [/time|from|start/i, "9:00"], [/^to$|until|end/i, "13:00"],
-  [/date/i, "12. Mai"], [/day/i, "Freitag"], [/hours/i, "4"], [/height/i, "1.830"], [/distance|km/i, "12"], [/days/i, "3"],
+  [/date/i, "12. Mai"], [/days/i, "3"], [/day/i, "Freitag"], [/hours/i, "4"], [/height/i, "1.830"], [/distance|km/i, "12"],
   [/email|mail/i, "anna@example.com"], [/village|city|place|region|summit/i, "Retz"], [/farm|company|host$/i, "Hof Huber"],
   [/product|item/i, "Marillen"], [/query|search/i, "Marille"], [/allergens/i, "Milch"], [/film|movie/i, "Der dritte Mann"],
   [/language|locale/i, "Deutsch"], [/project|repo/i, "Hofladen"], [/user|name|person|author|mechanic|friend/i, "Anna"],
@@ -100,6 +105,23 @@ const samples: [RegExp, string][] = [
 
 /** A believable value for a placeholder, so people see a sentence instead of `{{ count }}`. */
 export const sampleValue = (name: string) => samples.find(([pattern]) => pattern.test(name))?.[1] ?? name;
+
+const instead: Record<string, string[]> = { "3": ["4", "5", "6", "7"], "12,50 €": ["8,90 €", "3,20 €"], "12": ["14", "16"], "4": ["5", "6"], Anna: ["Toni", "Mizzi"] };
+/**
+ * A sample for each value of one text. No two are the same and none is already part of [fixed], what the text says
+ * itself, so that a typed sample can be told apart from the rest.
+ */
+function samplesFor(names: string[], fixed = ""): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const name of [...new Set(names)].sort()) {
+    const first = sampleValue(name), taken = [...result.values()];
+    result.set(name, [first, ...(instead[first] ?? []), name].find(sample => !taken.includes(sample) && !standsIn(fixed, sample)) ?? name);
+  }
+  return result;
+}
+const valueIn = /\{\{\s*(\w+)\s*\}\}/g;
+/** The sample for every value of a template. */
+export const templateSamples = (source: string) => samplesFor([...source.matchAll(valueIn)].map(match => match[1]!), source.replace(valueIn, " "));
 
 /** A stretch of readable text; `name` marks a value the app fills in. */
 export type Piece = { text: string; name?: string };
@@ -124,9 +146,15 @@ export function readable(kind: Text["kind"], value: string, count = 3): Piece[] 
   if (kind === "icu") {
     try { return icuPieces(parseIcu(value, { requiresOtherClause: false }), count); } catch { return [{ text: value }]; }
   }
+  return fieldPieces(value, value);
+}
+
+/** A template as it is shown and typed: samples where the app fills values in. What the source does not know stays as it is. */
+export function fieldPieces(source: string, value: string): Piece[] {
+  const samples = templateSamples(source);
   return value.split(/(\{\{\s*\w+\s*\}\})/).filter(Boolean).map(part => {
-    const name = /^\{\{\s*(\w+)\s*\}\}$/.exec(part)?.[1];
-    return name ? { text: sampleValue(name), name } : { text: part };
+    const name = /^\{\{\s*(\w+)\s*\}\}$/.exec(part)?.[1], sample = name && samples.get(name);
+    return sample ? { text: sample, name } : { text: part };
   });
 }
 
@@ -139,7 +167,6 @@ export function pluralCounts(source: string): number[] {
 }
 
 const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * How well a stored text matches what somebody saw in an app, 0 to 1. What they saw has real values in it, so a
@@ -217,29 +244,56 @@ export function splitPlural(value: string): { arg: string; forms: Record<string,
 export const joinPlural = (arg: string, forms: Record<string, string>) =>
   `{${arg}, plural, ${Object.entries(forms).map(([form, text]) => `${form} {${text}}`).join(" ")}}`;
 
+/** Replaces the first [times] places where [sample] stands on its own. */
+function put(text: string, sample: string, token: string, times: number): string {
+  let left = times;
+  return text.replace(alone(sample), found => (left-- > 0 ? token : found));
+}
+const amountOf = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0;
+
 /**
- * People type what they see: "Noch 12,50 €", not "Noch {{ amount }}". Puts the placeholder where its sample value was
- * typed, as long as the placeholder is not in the text yet.
+ * People type what they see: "Noch 12,50 €", not "Noch {{ amount }}". Puts the placeholders where their samples were
+ * typed, as often as the source or [before], the text so far, has them.
  */
-export function withValues(kind: Text["kind"], source: string, typed: string): string {
-  const put = (text: string, sample: string, token: string) => {
-    const found = new RegExp(`(?<![\\p{L}\\p{N}])${escape(sample)}(?![\\p{L}\\p{N}])`, "u").exec(text);
-    return found ? text.slice(0, found.index) + token + text.slice(found.index + sample.length) : text;
-  };
-  if (kind === "template") {
-    const names = [...new Set([...source.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map(match => match[1]!))];
-    return names.reduce((text, name) => (new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`).test(text) ? text : put(text, sampleValue(name), `{{ ${name} }}`)), typed);
+export function withValues(source: string, typed: string, before = ""): string {
+  let text = typed;
+  // "12" must not take the beginning of "12,50 €".
+  for (const [name, sample] of [...templateSamples(source)].sort((a, b) => b[1].length - a[1].length)) {
+    const token = new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`, "g");
+    text = put(text, sample, `{{ ${name} }}`, Math.max(1, amountOf(source, token), amountOf(before, token)) - amountOf(text, token));
   }
-  if (kind !== "icu") return typed;
-  const from = splitPlural(source)?.forms, to = splitPlural(typed);
-  if (!from || !to) return typed;
-  let changed = false;
-  for (const [form, text] of Object.entries(to.forms)) {
-    if (text.includes("#") || !(from[form] ?? from.other ?? "").includes("#")) continue;
-    const next = put(text, form === "one" ? "1" : "3", "#");
-    if (next !== text) { to.forms[form] = next; changed = true; }
+  return text;
+}
+
+const numbers: Record<string, string[]> = { zero: ["0"], one: ["1"], two: ["2"], few: ["3", "4"], many: ["5", "6", "7"], other: ["3", "4", "5", "6"] };
+const argIn = /\{(\w+)\}/g;
+/** What one form of a plural is shown with: a number for `#` that belongs to this form, and samples for the other values. */
+function formSamples(form: string, forms: readonly string[], source: string) {
+  const texts = splitPlural(source)?.forms ?? {}, own = texts[form] ?? texts.other ?? "";
+  const all = Object.values(texts).join(" "), fixed = own.replace(argIn, " ");
+  const fits = form.startsWith("=") ? [form.slice(1)] : form === "other" && forms.includes("few") ? ["1,5", "2,5"] : numbers[form] ?? ["3"];
+  return { own, number: fits.find(number => !standsIn(fixed, number)) ?? fits[0]!, values: samplesFor([...all.matchAll(argIn)].map(match => match[1]!), fixed) };
+}
+
+/** One form of a plural as it is shown and typed. */
+export function formPieces(form: string, forms: readonly string[], source: string, value: string): Piece[] {
+  const { number, values } = formSamples(form, forms, source);
+  return value.split(/(#|\{\w+\})/).filter(Boolean).map(part => {
+    const name = part === "#" ? part : part.slice(1, -1), sample = part === "#" ? number : values.get(name);
+    return sample && (part === "#" || part.startsWith("{")) ? { text: sample, name } : { text: part };
+  });
+}
+
+/** The way back from what was typed into one form of a plural. */
+export function withFormValues(form: string, forms: readonly string[], source: string, typed: string, before = ""): string {
+  const { own, number, values } = formSamples(form, forms, source);
+  let text = typed;
+  const tokens: [string, string][] = [...[...values].map(([name, value]): [string, string] => [`{${name}}`, value]), ["#", number]];
+  for (const [token, sample] of tokens) {
+    const amount = (where: string) => where.split(token).length - 1;
+    text = put(text, sample, token, Math.max(amount(own), amount(before)) - amount(text));
   }
-  return changed ? joinPlural(to.arg, to.forms) : typed;
+  return text;
 }
 
 /** The forms a translation needs: the source's exact numbers, then what the language's grammar asks for. */

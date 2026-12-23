@@ -3,12 +3,14 @@ import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 import { AccountPage, chooseUiLocale } from "./account";
 import mark from "./assets/mark.svg";
 import type { AuthConfig } from "./connect-types";
-import { auth, authError, forgetWorkspace, loadWorkspace, onServerChange, refreshWorkspace, setAuth, setAuthError, workspace, type ProjectState } from "./data";
+import { auth, authError, forgetWorkspace, languageOf, loadWorkspace, onServerChange, refreshWorkspace, setAuth, setAuthError, workspace, type ProjectState } from "./data";
 import { Find } from "./find";
+import { KeyOverview, showKeys } from "./keys";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t } from "./i18n";
 import { project as uiProject } from "./i18n/catalog";
 import { actionUrl, callAction, dismissToast, followChanges, toasts } from "./live";
 import { ConnectPage } from "./pages/connect";
+import { NoLanguage } from "./pages/place";
 import { ProjectPage } from "./pages/project";
 import { RoundPage } from "./pages/round";
 import { SettingsPage } from "./pages/settings";
@@ -18,7 +20,7 @@ import { NewLanguagePage, VoicePage } from "./pages/voice";
 import { reportOf, waiting } from "./report";
 import { go, lastPlace, projectUrl, route, startRouter } from "./router";
 import { sayError } from "./text-actions";
-import { Failed, Icon, Menu, Notice, projectName, Waiting } from "./ui";
+import { Failed, Icon, Kbd, Menu, Notice, projectName, Waiting } from "./ui";
 
 const writes = { ownedWrite: true };
 const WANTED = "schmaeh.wantedPage";
@@ -77,7 +79,7 @@ function Rail(props: { onGo: () => void }) {
                 <For each={project().languages} keyed={language => language.locale}>{language => (
                   <li><a class="rail-link" href={lastPlace(project().project, language().locale)} aria-current={here()[0] === "p" && here()[1] === project().project && here()[2] === language().locale ? "page" : undefined}>
                     <span>{language().name}</span>
-                    <Show when={language().run} fallback={<Show when={waiting(language())}><span class="badge">{waiting(language())}</span></Show>}><span class="busy" role="img" aria-label={t("aiWriting")} /></Show>
+                    <Show when={language().run} fallback={<Show when={waiting(workspace()!, project().project, language())}><span class="badge">{waiting(workspace()!, project().project, language())}</span></Show>}><span class="busy" role="img" aria-label={t("aiWriting")} /></Show>
                   </a></li>
                 )}</For>
               </ul>
@@ -110,6 +112,7 @@ function Profile() {
         </select>
       </label>
       <a href="/account">{t("account")}</a>
+      <button type="button" class="only-keys" onClick={showKeys}>{t("keysTitle")}<Kbd keys="?" /></button>
       <button type="button" onClick={() => void leave()}>{t("signOut")}</button>
     </Menu>
   );
@@ -141,9 +144,13 @@ function Page() {
           <Show when={known(project)} fallback={<ProjectPage project={project} />}>
             {kind === "settings" ? <SettingsPage project={project} />
               : kind === "new-language" ? <NewLanguagePage project={project} />
-              : kind === "texts" ? <TextsPage project={project} locale={language} />
-              : kind === "voice" ? <VoicePage project={project} locale={language} />
-              : <RoundPage project={project} locale={language} />}
+              : (
+                <Show when={!workspace() || languageOf(project, language)} fallback={<NoLanguage project={project} locale={language} />}>
+                  {kind === "texts" ? <TextsPage project={project} locale={language} />
+                    : kind === "voice" ? <VoicePage project={project} locale={language} />
+                    : <RoundPage project={project} locale={language} />}
+                </Show>
+              )}
           </Show>
         );
       }}
@@ -196,6 +203,7 @@ export function App() {
               </header>
             </Show>
             <main class="main"><Page /></main>
+            <KeyOverview />
           </div>
         </Show>
       </Show>

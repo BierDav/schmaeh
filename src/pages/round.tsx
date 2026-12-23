@@ -3,8 +3,9 @@ import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { languageOf, loadTexts, textsError, textsOf } from "../data";
 import { Desk, type Outcome } from "../desk";
 import { t } from "../i18n";
+import { showKeys } from "../keys";
 import { go, roundUrl, route, textsUrl, type RoundOf } from "../router";
-import { Failed, Icon, Notice, Sign, tn, Waiting } from "../ui";
+import { Failed, Icon, Kbd, Notice, Sign, tn, Waiting } from "../ui";
 import { matches } from "./texts";
 
 const writes = { ownedWrite: true };
@@ -53,6 +54,7 @@ export function RoundPage(props: { project: string; locale: string }) {
           <p class="round-count">
             <button type="button" class="plain" disabled={!over() && at() === 0} aria-label={t("previousText")} onClick={back}><Icon name="back" /></button>
             {over() ? t("roundDone") : t("roundCount", { at: at() + 1, total: queue().length })}
+            <button type="button" class="plain only-keys" onClick={showKeys}>{t("keysTitle")}<Kbd keys="?" /></button>
           </p>
         </Show>
         <span class="round-bar" aria-hidden="true"><span style={{ width: `${queue().length ? ((over() ? queue().length : at()) / queue().length) * 100 : 0}%` }} /></span>

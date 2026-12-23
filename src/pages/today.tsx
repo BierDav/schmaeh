@@ -48,7 +48,11 @@ export async function fetchTexts(project: ProjectState) {
 }
 
 const putAside = async (item: Item, amount?: number) => {
-  try { await callAction("workspace.set-aside", { item: item.id, amount }); await loadWorkspace(); } catch (cause) { sayError(cause); }
+  try {
+    await callAction("workspace.set-aside", { item: item.id, amount });
+    await loadWorkspace();
+    if (amount !== undefined) pushToast(t("putAside"), "success", { label: t("undo"), run: () => void putAside(item) });
+  } catch (cause) { sayError(cause); }
 };
 
 export function Running(props: { place: Place; sign?: boolean }) {

@@ -24,6 +24,8 @@ export type Report = {
 export const untouched = (language: LanguageState) => Math.max(0, language.missing - language.rejected);
 export const toLook = (language: LanguageState) => language.odd + language.rejected;
 
+const lookId = (project: string, locale: string) => `look:${project}:${locale}`;
+
 export function reportOf(workspace: Workspace, only?: string): Report {
   const projects = only ? workspace.projects.filter(item => item.project === only) : workspace.projects;
   const places = projects.flatMap(project => project.languages.map((language): Place => ({ project, language })));
@@ -48,7 +50,7 @@ export function reportOf(workspace: Workspace, only?: string): Report {
   }
   for (const place of places) {
     const amount = toLook(place.language);
-    if (amount && !place.language.run) items.push({ kind: "look", id: `look:${place.project.project}:${place.language.locale}`, amount, place });
+    if (amount && !place.language.run) items.push({ kind: "look", id: lookId(place.project.project, place.language.locale), amount, place });
   }
   for (const place of places) {
     const amount = untouched(place.language);
@@ -67,5 +69,8 @@ export function reportOf(workspace: Workspace, only?: string): Report {
   };
 }
 
-/** How much in a language waits for a person; the number in the navigation. */
-export const waiting = (language: LanguageState) => (language.run ? 0 : toLook(language));
+/** How much in a language waits for a person; the number in the navigation. What was put aside does not wait. */
+export function waiting(workspace: Workspace, project: string, language: LanguageState): number {
+  const amount = language.run ? 0 : toLook(language);
+  return amount <= (workspace.setAside[lookId(project, language.locale)] ?? -1) ? 0 : amount;
+}

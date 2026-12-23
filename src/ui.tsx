@@ -119,8 +119,8 @@ export function Menu(props: { label: string; button: JSX.Element; class?: string
   );
 }
 
-/** Asks before something that people outside would notice. */
-export function Dialog(props: { open: boolean; title: string; confirm: string; danger?: boolean; busy?: boolean; onConfirm: () => void; onClose: () => void; children: JSX.Element }) {
+/** Asks before something that people outside would notice. Without [confirm] it only tells something. */
+export function Dialog(props: { open: boolean; title: string; confirm?: string; danger?: boolean; busy?: boolean; onConfirm?: () => void; onClose: () => void; children: JSX.Element }) {
   return (
     <Show when={props.open}>
       <dialog
@@ -129,12 +129,14 @@ export function Dialog(props: { open: boolean; title: string; confirm: string; d
         onCancel={event => { event.preventDefault(); props.onClose(); }}
         onClick={event => { if (event.target === event.currentTarget) props.onClose(); }}
       >
-        <form method="dialog" onSubmit={event => { event.preventDefault(); props.onConfirm(); }}>
+        <form method="dialog" onSubmit={event => { event.preventDefault(); if (props.confirm) props.onConfirm?.(); else props.onClose(); }}>
           <h2>{props.title}</h2>
           <div class="dialog-text">{props.children}</div>
           <div class="actions">
-            <button type="submit" class={props.danger ? "danger" : "primary"} disabled={props.busy}>{props.confirm}</button>
-            <button type="button" onClick={() => props.onClose()}>{t("cancel")}</button>
+            <Show when={props.confirm} fallback={<button type="submit">{t("close")}</button>}>
+              <button type="submit" class={props.danger ? "danger" : "primary"} disabled={props.busy}>{props.confirm}</button>
+              <button type="button" onClick={() => props.onClose()}>{t("cancel")}</button>
+            </Show>
           </div>
         </form>
       </dialog>

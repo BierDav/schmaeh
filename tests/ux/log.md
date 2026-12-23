@@ -84,3 +84,13 @@ Real use 8.5, Navigation 8.5, Flow 8, **Trust 6.5**, Looks 8.5, Coherence 8.5. T
 stopped rewrite says nothing about what is live and can't be continued, unsaved voice changes are lost, counts and times differ
 between screens. Flow: ⌘↵ does nothing after picking a suggestion in a round, focus stays in the field when judging. 17 bugs
 listed, all reproduced or explained below.
+
+## Rounds
+
+| Round | Cause | Change | Cost | Result |
+| --- | --- | --- | --- | --- |
+| 1 | Trust 6.5: what the UI says about AI runs is not always true. | Each text says whether it is live, waiting or not live; a run says what it rewrote, carried over and missed; a stopped rewrite goes on where it stopped; Stop is in the message that says AI started. | 89 → 89 | kept |
+| 2 | Flow 8: the field shows code (`{{ amount }}`, `#`), and which key does what depends on where the focus is. | The field shows samples like the app does and turns them back into values when saving. The same keys work in lists and rounds, wherever the focus is; "?" shows all of them. | 89 → 89 | kept |
+
+Bugs from review 1 fixed on the way, without a round of their own: messages covered the main buttons (now at the top), "Not now" had no
+way back and still counted in the menu, an address with an unknown language stayed empty, "days" got a weekday as its sample.
