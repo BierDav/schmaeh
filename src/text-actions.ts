@@ -1,6 +1,7 @@
 /** What can be done with a text. Every change says what went live and offers the way back. */
+import { untrack } from "solid-js";
 import { plain, type Text } from "../shared/texts";
-import { auth, keepUnsent, patchText, refreshTexts, refreshWorkspace, type TextList } from "./data";
+import { auth, keepUnsent, patchText, refreshTexts, refreshWorkspace, unsentTexts, type TextList } from "./data";
 import { t } from "./i18n";
 import { callAction, pushToast, RequestError } from "./live";
 import { problemText } from "./problems";
@@ -70,4 +71,12 @@ export async function checkText(project: string, locale: string, texts: Text[], 
     sayError(cause);
     return false;
   }
+}
+
+/** Leaving must not look like losing: says where a text is that was half-typed since now. Today shows it itself. */
+export function sayWhatIsKept(project: string, locale: string): () => void {
+  const since = Date.now();
+  return () => untrack(() => {
+    if (route().parts.length && unsentTexts().some(item => item.project === project && item.locale === locale && item.at >= since)) pushToast(t("draftKept"));
+  });
 }

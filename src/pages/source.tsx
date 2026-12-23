@@ -44,7 +44,7 @@ export function SourcePage(props: { project: string }) {
     <div class="page source">
       <header class="place"><div class="place-name"><Sign project={props.project} link /><h1>{languageName(project()?.sourceLocale ?? "en")}</h1></div></header>
       <p class="lead">{t("sourceLead", { project: projectName(props.project) })}</p>
-      <Show when={first()}>{language => <p class="source-into">{tx("sourceInto", { language: <Choice label={t("language")} value={language().locale} options={project()!.languages.map((item): [string, string] => [item.locale, item.name])} onChoose={setInto} /> })}</p>}</Show>
+      <Show when={first()}>{language => <p class="source-into">{tx("sourceInto", { language: <Choice label={t("sourceIntoLabel")} value={language().locale} options={project()!.languages.map((item): [string, string] => [item.locale, item.name])} onChoose={setInto} /> })}</p>}</Show>
       <Show when={project()?.texts !== null} fallback={
         <Notice title={t("fetchTitle")} action={<button type="button" class="primary" onClick={() => void fetchTexts(project()!)}>{t("fetchAction")}</button>}>{t("fetchText")}</Notice>
       }>

@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { pushToast } from "../live";
 import { go, roundUrl, route, withQuery, type RoundOf } from "../router";
 import { problemText } from "../problems";
-import { checkText } from "../text-actions";
+import { checkText, sayWhatIsKept } from "../text-actions";
 import { Failed, Icon, Notice, Progress, Said, Sign, tn, Waiting, when } from "../ui";
 import { LanguageHead } from "./place";
 import { fetchTexts, stopRun, translate } from "./today";
@@ -17,10 +17,13 @@ type Filter = "all" | "look" | "unread" | "missing";
 export const matches: Record<Filter, (text: Text) => boolean> = {
   all: () => true, look: needsLook, unread: unseen, missing: text => text.value === null,
 };
+/** Developers paste keys. Anybody else would not know why "du" finds everything about a product. */
+export const byKey = (key: string, search: string) => (search.includes(".") ? key.toLowerCase().includes(search.toLowerCase()) : key.split(".").at(-1)!.toLowerCase() === search.toLowerCase());
 export const isNarrow = () => matchMedia("(max-width: 860px)").matches;
 
 export function TextsPage(props: { project: string; locale: string }) {
   const list = () => textsOf(props.project, props.locale);
+  createEffect(() => [props.project, props.locale] as const, ([project, locale]) => sayWhatIsKept(project, locale));
   const language = () => languageOf(props.project, props.locale);
   const project = () => projectOf(props.project);
   const filter = (): Filter => { const show = route().query.get("show"); return show === "look" || show === "unread" || show === "missing" ? show : "all"; };
@@ -44,7 +47,7 @@ export function TextsPage(props: { project: string; locale: string }) {
     if (now !== session) { session = now; stay = new Set(); }
     const found = texts.filter(text => {
       if (stay.has(text.key)) return true;
-      const ok = wanted(text) && (!search || text.key.toLowerCase().includes(search.toLowerCase()) ||
+      const ok = wanted(text) && (!search || byKey(text.key, search) ||
         Math.max(text.value ? matchSeen(text.kind, text.value, search) : 0, matchSeen(text.kind, text.source, search)) >= 0.5);
       if (ok && filter() !== "all") stay.add(text.key);
       return ok;

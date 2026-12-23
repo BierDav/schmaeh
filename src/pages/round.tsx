@@ -1,13 +1,14 @@
 /** A handful of texts, one at a time, one question each. */
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
-import { languageOf, loadTexts, textsError, textsOf, unsentTexts } from "../data";
+import { unseen } from "../../shared/texts";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import { languageOf, loadTexts, textsError, textsOf } from "../data";
 import { Desk, type Outcome } from "../desk";
 import { t } from "../i18n";
 import { showKeys } from "../keys";
-import { pushToast } from "../live";
 import mark from "../assets/mark.svg";
 import { go, roundUrl, route, textsUrl, type RoundOf } from "../router";
 import { Failed, Icon, Kbd, Notice, Sign, tn, Waiting } from "../ui";
+import { sayWhatIsKept } from "../text-actions";
 import { matches } from "./texts";
 
 const writes = { ownedWrite: true };
@@ -59,10 +60,7 @@ export function RoundPage(props: { project: string; locale: string }) {
   };
   // Taking something back leads to its text, also when the round was over.
   createEffect(() => route().query.get("text"), () => { setOver(false); });
-  // Leaving must not look like losing. Today shows the text itself.
-  onCleanup(() => untrack(() => {
-    if (route().parts.length && unsentTexts().some(item => item.project === props.project && item.locale === props.locale && queue().includes(item.key))) pushToast(t("draftKept"));
-  }));
+  createEffect(() => [props.project, props.locale] as const, ([project, locale]) => sayWhatIsKept(project, locale));
   const list_ = () => textsUrl(props.project, props.locale, of() === "all" ? {} : { show: of() });
 
   return (
@@ -88,11 +86,11 @@ export function RoundPage(props: { project: string; locale: string }) {
               <ul>
                 <Show when={tally("kept")}>{amount => <li><strong>{amount()}</strong> {tn("roundKept", amount())}</li>}</Show>
                 <Show when={tally("changed")}>{amount => <li><strong>{amount()}</strong> {tn("roundChanged", amount())}</li>}</Show>
-                <Show when={tally("skipped")}>{amount => <li><strong>{amount()}</strong> {tn("roundSkipped", amount())} <button type="button" class="link" onClick={again}>{t("roundAgain")}</button></li>}</Show>
+                <Show when={tally("skipped")}>{amount => <li><strong>{amount()}</strong> {tn("roundSkipped", amount())} <button type="button" class="link" onClick={again}>{tn("roundAgain", amount())}</button></li>}</Show>
               </ul>
               <div class="actions">
                 <a class="button primary" href="/" ref={el => { requestAnimationFrame(() => el.focus({ preventScroll: true })); }}>{t("toToday")}</a>
-                <Show when={of() === "look" && language()?.unseen}>{amount => <a class="button" href={textsUrl(props.project, props.locale, { show: "unread" })}>{tn("readRest", amount())}</a>}</Show>
+                <Show when={of() === "look" && list()!.texts.filter(text => unseen(text) && !(text.key in decided())).length}>{amount => <a class="button" href={textsUrl(props.project, props.locale, { show: "unread" })}>{tn("readRest", amount())}</a>}</Show>
               </div>
             </section>
           }>
