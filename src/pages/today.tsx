@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { plain, type Text } from "../../shared/texts";
 import { actionUrl, callAction, pushToast } from "../live";
 import { AppName } from "../app-parts";
-import { auth, languageOf, loadWorkspace, refreshWorkspace, unsentTexts, unsentVoices, workspace, workspaceError, type Happening, type ProjectState } from "../data";
+import { auth, languageOf, loadWorkspace, refreshWorkspace, unsentTexts, unsentVoices, type UnsentVoice, workspace, workspaceError, type Happening, type ProjectState } from "../data";
 import { reasonFor } from "../desk";
 import { t } from "../i18n";
 import { shownName } from "../languages";
@@ -333,6 +333,15 @@ function headline(count: number, running: number): string {
   return running ? t("headlineRunning") : t("headlineNothing");
 }
 
+/** A preset that is being made: begun in settings or while adding a language, also from before there were presets. */
+const isPreset = (item: UnsentVoice) => item.locale.startsWith("+") || (!item.locale && !item.preset);
+function unfinishedUrl(item: UnsentVoice): string {
+  const make = item.locale.slice(1) || "new";
+  if (isPreset(item)) return item.project ? newLanguageUrl(item.project, { make }) : `/settings?make=${encodeURIComponent(make)}`;
+  return item.preset ? newLanguageUrl(item.project, { use: item.preset }) : voiceUrl(item.project, item.locale);
+}
+const unfinishedName = (item: UnsentVoice) => (isPreset(item) ? (item.name ? t("presetNamed", { name: item.name }) : t("presetNew")) : item.preset ? t("newLanguageNamed", { name: item.name }) : t("voiceOf", { name: shownName(item.locale, item.name) }));
+
 export function TodayPage() {
   const report = createMemo(() => { const data = workspace(); return data && reportOf(data); });
   const quiet = createMemo(() => {
@@ -358,7 +367,7 @@ export function TodayPage() {
                       <li><a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind="text" value={plain(kindOf(item.value), item.value)} lang={item.locale} quote /><span>{projectName(item.project)}, {languageOf(item.project, item.locale)?.name ?? item.locale}</span></a></li>
                     )}</For>
                     <For each={unsentVoices().slice(0, 3)}>{item => (
-                      <li><a href={item.locale ? voiceUrl(item.project, item.locale) : newLanguageUrl(item.project)}><b>{item.locale ? t("voiceOf", { name: shownName(item.locale, item.name) }) : item.name ? t("newLanguageNamed", { name: item.name }) : t("newLanguageTitle")}</b><span>{projectName(item.project)}</span></a></li>
+                      <li><a href={unfinishedUrl(item)}><b>{unfinishedName(item)}</b><span>{item.project ? projectName(item.project) : t("settings")}</span></a></li>
                     )}</For>
                   </ul>
                 </section>

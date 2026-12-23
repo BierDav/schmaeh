@@ -11,6 +11,8 @@ import { project as uiProject } from "./i18n/catalog";
 import { actionUrl, callAction, dismissToast, followChanges, pushToast, toasts, undoLast } from "./live";
 import { AppsPage } from "./pages/apps";
 import { ConnectPage } from "./pages/connect";
+import { GeneralPage } from "./pages/general";
+import { NewLanguagePage } from "./pages/new-language";
 import { NoLanguage } from "./pages/place";
 import { ProjectPage } from "./pages/project";
 import { RoundPage } from "./pages/round";
@@ -18,7 +20,7 @@ import { SettingsPage } from "./pages/settings";
 import { SourcePage } from "./pages/source";
 import { TextsPage } from "./pages/texts";
 import { answerFetches, TodayPage } from "./pages/today";
-import { NewLanguagePage, VoicePage } from "./pages/voice";
+import { VoicePage } from "./pages/voice";
 import { appList, languageList, openPalette, Palette, type List } from "./palette";
 import { reportOf } from "./report";
 import { go, lastPlace, newLanguageUrl, projectUrl, route, settingsUrl, startRouter, withQuery, type Route } from "./router";
@@ -122,6 +124,7 @@ function Rail(props: { onGo: () => void }) {
       <div class="rail-level" hidden={Boolean(app())}>
         <a class="rail-link" href="/" aria-current={at(route().path === "/")}><span>{t("today")}</span><Show when={needs()}><span class={["badge", { failed: failing() }]}>{needs()}</span></Show></a>
         <a class="rail-link" href="/apps" aria-current={at(route().path === "/apps")}><span>{t("allApps")}</span></a>
+        <a class="rail-link" href="/settings" aria-current={at(route().path === "/settings")}><span>{t("settings")}</span></a>
         <RailList label={t("apps")} find={appList()} add={{ to: "/connect", name: t("connectShort") }} rows={(workspace()?.projects ?? []).map(project => ({ id: project.project, to: projectUrl(project.project), name: projectName(project.project), project, languages: project.languages, app: true }))} />
       </div>
       <div class="rail-level" hidden={!app()}>
@@ -171,12 +174,16 @@ function Profile() {
  * more: an open text covers its list there, and the menu, which has the name of the app and the way out of it, is closed.
  */
 function upFrom({ parts: [first, project, second], query }: Route): { up?: Way; phone?: Way } {
-  if (first === "account") return { up: { to: "/", name: t("today") } };
+  if (first === "account" || first === "settings") return { up: { to: "/", name: t("today") } };
   const apps = { to: "/apps", name: t("allApps") };
   if (first === "connect") return { up: apps };
   if (first !== "p" || !project) return {};
   if (!second) return { phone: apps };
   const overview = projectUrl(project);
+  // Two steps, and on a phone three: the list of presets, one of them, and trying it.
+  const chosen = second === "new-language" && query.get("use"), looking = second === "new-language" && query.get("look");
+  if (chosen) return { up: { to: newLanguageUrl(project, { look: chosen }), name: t("stepChoose") } };
+  if (looking) return { up: { to: overview, name: t("overview") }, phone: { to: withQuery({ look: undefined }), name: t("presetsTitle") } };
   return { up: { to: overview, name: t("overview") }, phone: query.get("text") ? { to: withQuery({ text: undefined }), name: t("backToList") } : { to: overview, name: projectName(project) } };
 }
 
@@ -187,7 +194,7 @@ function Page() {
   const page = () => {
     const [first, project, second, third] = route().parts;
     if (!first) return "today";
-    if (first === "connect" || first === "account" || (first === "apps" && !project)) return first;
+    if (first === "connect" || first === "account" || first === "settings" || (first === "apps" && !project)) return first;
     if (first !== "p" || !project) return "none";
     if (!second) return `project ${project}`;
     if (second === "settings" || second === "new-language" || second === "source") return `${second} ${project}`;
@@ -203,6 +210,7 @@ function Page() {
         if (kind === "apps") return <AppsPage />;
         if (kind === "connect") return <ConnectPage />;
         if (kind === "account") return <AccountPage />;
+        if (kind === "settings" && !project) return <GeneralPage />;
         if (kind === "none") return <div class="page"><Notice title={t("noPage")} action={<a class="button primary" href="/">{t("toToday")}</a>}>{t("noPageText")}</Notice></div>;
         if (kind === "project") return <ProjectPage project={project} />;
         return (
@@ -227,7 +235,7 @@ function Page() {
 const pageTitle = () => {
   const [first, project, locale, view] = route().parts;
   const language = workspace()?.projects.find(item => item.project === project)?.languages.find(item => item.locale === locale)?.name;
-  const names = first === "apps" ? [t("allApps")] : first === "connect" ? [t("connectTitle")] : first === "account" ? [t("account")] : first === "p" && project
+  const names = first === "apps" ? [t("allApps")] : first === "connect" ? [t("connectTitle")] : first === "account" ? [t("account")] : first === "settings" ? [t("settings")] : first === "p" && project
     ? [locale === "settings" ? t("settings") : locale === "new-language" ? t("newLanguageTitle") : locale === "source" ? t("sourceTexts") : view === "voice" ? `${t("voice")}, ${language ?? locale}` : language ?? locale ?? "", projectName(project)] : [];
   return [...names.filter(Boolean), "Schmäh"].join(" – ");
 };

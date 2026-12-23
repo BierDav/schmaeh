@@ -265,3 +265,18 @@ CREATE TABLE IF NOT EXISTS project_icons (
   blurhash text NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Voices people made to use for languages in any app (shared/presets.ts). Those Schmäh comes with are in server/built-in-presets.ts.
+-- A language gets a copy, so nothing refers to a row here.
+CREATE TABLE IF NOT EXISTS presets (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  locale text NOT NULL,
+  instructions text NOT NULL DEFAULT '',
+  glossary jsonb NOT NULL DEFAULT '{}'::jsonb,
+  -- What `sampleTexts` sound like in it; empty until AI has written them.
+  samples jsonb NOT NULL DEFAULT '[]'::jsonb,
+  author text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

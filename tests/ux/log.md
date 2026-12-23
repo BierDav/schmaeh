@@ -303,3 +303,18 @@ The first person to use the app was its owner, with twenty apps and up to forty 
 
 The menu with one level costs more where somebody switches between apps by mouse (tasks 8 and 10), which was one click with four apps. ⌘K and the name of an app is the short way.
 The palette costs 1 or 2 more than a field that is always there (tasks 3, 4 and 9): it has to be opened, and it counts as a screen.
+
+## Presets, and a voice tried on whole screens
+
+Adding a language now starts from a preset, and the second step tries it on the app. That step listed single texts, old below new. The owner liked the sketch in the editor, which shows a text among its neighbours, and wanted it here.
+
+- **Whole screens** fill the same 12 texts AI writes for a trial. A dialog has its title, message and buttons, so one can judge them together. Texts by people keep their wording, as in a real run.
+- **The list** below the sketch said everything twice and made the panel three screens long on a desktop. Selecting a text in the sketch now shows its other wordings, and the list is folded away.
+- **"Before"** was wrong for a language that does not exist yet. The switch names what it compares with: the language it falls back to, and the original.
+- **German** broke the names in that switch in the middle of a word. The screenshots are in English, so nobody saw it at first.
+
+| Task | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Presets and screens | 5 | 0 | 7 | 26 | 8 | 14 | 1 | 23 | 9 | 17 | 110 |
+
+Task 6 costs 2 more than before: it includes a search for the preset and a second screen.

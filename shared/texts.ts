@@ -130,25 +130,25 @@ export const templateSamples = (source: string) => samplesFor([...source.matchAl
 /** A stretch of readable text; `name` marks a value the app fills in. */
 export type Piece = { text: string; name?: string };
 
-function icuPieces(nodes: IcuNode[], count: number, arg?: string): Piece[] {
+function icuPieces(nodes: IcuNode[], count: number, locale: string, arg?: string): Piece[] {
   return nodes.flatMap((node): Piece[] => {
     if (node.type === IcuType.literal) return [{ text: node.value }];
-    if (node.type === IcuType.pound) return [{ text: String(count), name: arg }];
+    if (node.type === IcuType.pound) return [{ text: new Intl.NumberFormat(locale).format(count), name: arg }];
     if (node.type === IcuType.argument) return [{ text: sampleValue(node.value), name: node.value }];
     if (node.type === IcuType.plural || node.type === IcuType.select) {
       const options = node.options;
       const chosen = node.type === IcuType.select ? Object.values(options)[0]
-        : options[`=${count}`] ?? (count === 1 ? options.one : undefined) ?? options.other;
-      return chosen ? icuPieces(chosen.value, count, node.value) : [];
+        : options[`=${count}`] ?? options[new Intl.PluralRules(locale, { type: node.pluralType }).select(count)] ?? options.other;
+      return chosen ? icuPieces(chosen.value, count, locale, node.value) : [];
     }
     return [];
   });
 }
 
 /** How a text reads on the screen, with sample values. [count] chooses the plural. */
-export function readable(kind: Text["kind"], value: string, count = 3): Piece[] {
+export function readable(kind: Text["kind"], value: string, count = 3, locale = "en"): Piece[] {
   if (kind === "icu") {
-    try { return icuPieces(parseIcu(value, { requiresOtherClause: false }), count); } catch { return [{ text: value }]; }
+    try { return icuPieces(parseIcu(value, { requiresOtherClause: false }), count, locale); } catch { return [{ text: value }]; }
   }
   // Nobody types here, so a sample may well stand next to the same word.
   return pieces(value, samplesFor([...value.matchAll(valueIn)].map(match => match[1]!)));
@@ -236,7 +236,7 @@ export function addressOf(instructions: string): "du" | "Sie" | undefined {
  * What looks odd about a translation AI wrote. Cheap checks for the ways models go wrong in interface texts; only the
  * first finding counts, because one reason is enough to look.
  */
-export function concernAbout(key: string, entry: Entry, value: string, voice: { instructions?: string; glossary?: Record<string, string>; locale: string }): Concern | null {
+export function concernAbout(key: string, entry: Entry, value: string, voice: { instructions?: string; glossary?: Record<string, string>; locale: string }, sourceLocale = "en"): Concern | null {
   if (entry.kind === "local") return null;
   const source = entry.source;
   const instructions = voice.instructions ?? "";
@@ -250,7 +250,8 @@ export function concernAbout(key: string, entry: Entry, value: string, voice: { 
     const word = /(?<!^|[.!?:„“"]\s?)\b(Sie|Ihnen|Ihre[mnrs]?|Ihr(?!\s+(?:seid|\p{Ll}+t)(?!\p{L})))\b/u.exec(value)?.[1] ?? /\b(\p{Lu}\p{L}+en Sie|Ihnen|Ihre|Ihr(?!\s+(?:seid|\p{Ll}+t)(?!\p{L})))\b/u.exec(value)?.[1];
     if (word) return { code: "formal", detail: { word } };
   }
-  if (value === source && source.trim().split(/\s+/).filter(word => /\p{L}{3}/u.test(word)).length >= 2) return { code: "english", detail: {} };
+  // A voice in the language of the source, such as British English, may well leave a text as it is.
+  if (value === source && voice.locale.split("-")[0] !== sourceLocale.split("-")[0] && source.trim().split(/\s+/).filter(word => /\p{L}{3}/u.test(word)).length >= 2) return { code: "english", detail: {} };
   for (const [term, target] of Object.entries(voice.glossary ?? {})) {
     if (!new RegExp(`(?<!\\p{L})${escape(term)}(?!\\p{L})`, "iu").test(source)) continue;
     if (!usesWord(value, target)) return { code: "glossary", detail: { term, target } };

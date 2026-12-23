@@ -18,6 +18,7 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/runtime ./server
 COPY server/schema.sql ./server/schema.sql
 COPY LICENSE ./LICENSE
+COPY docs/UNICODE-LICENSE.txt ./UNICODE-LICENSE.txt
 USER bun
 EXPOSE 3000
 CMD ["bun", "server/index.js"]
