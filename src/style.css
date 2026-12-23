@@ -135,6 +135,8 @@ button:disabled { cursor: default; opacity: .5; }
   background: var(--red); color: #fff; font: 600 .8125rem/1 var(--sans); font-variant-numeric: tabular-nums;
 }
 .keys { display: inline-flex; gap: .18rem; margin-left: .15rem; }
+/* A single letter only types itself while the field has the cursor. */
+.desk:has(textarea:focus) .keys.single { visibility: hidden; }
 kbd { font: 500 .8125rem/1 var(--sans); padding: .2rem .35rem; border-radius: 4px; background: color-mix(in srgb, currentColor 13%, transparent); }
 .progress { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .progress > span { display: block; height: 100%; border-radius: inherit; background: var(--enamel-ink); transition: width .5s ease; }
@@ -397,10 +399,10 @@ button.sk:hover:not(:disabled) { color: var(--ink); }
 .round .desk-stage { border-radius: 12px; }
 .round .desk-work { padding-inline: clamp(1rem, 3vw, 1.5rem); }
 @media (min-width: 1000px) {
-  /* What people see on the left, the question about it on the right: nothing to decide is ever below the fold. */
-  .round .desk { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: clamp(1rem, 3vw, 3rem); max-width: 84rem; padding: 1.5rem clamp(1.5rem, 3vw, 2.5rem) 0; }
-  .round .desk-stage { position: sticky; top: 5.25rem; align-content: center; min-height: min(100dvh - 7.25rem, 42rem); }
-  .round .desk-work { max-width: 40rem; margin: 0; padding: clamp(1rem, 8vh, 4.5rem) 0 3rem; }
+  /* What people see on the left, the question about it on the right, both starting on the same line: nothing to decide is ever below the fold. */
+  .round .desk { grid-template-columns: minmax(0, 27rem) minmax(0, 38rem); justify-content: center; align-items: start; gap: clamp(1.5rem, 4vw, 4rem); max-width: none; padding: clamp(1.5rem, 6vh, 4rem) clamp(1.5rem, 3vw, 2.5rem) 0; }
+  .round .desk-stage { position: sticky; top: 6rem; padding: 2rem 1.75rem 1.25rem; }
+  .round .desk-work { max-width: none; margin: 0; padding: 0 0 3rem; }
 }
 
 /* Voice */

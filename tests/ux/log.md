@@ -102,6 +102,7 @@ are below 8, and a single 6.5.
 | 2 | Flow 8: the field shows code (`{{ amount }}`, `#`), and which key does what depends on where the focus is. | The field shows samples like the app does and turns them back into values when saving. The same keys work in lists and rounds, wherever the focus is; "?" shows all of them. | 89 → 89 | kept |
 | 3 | Trust 6.5: changes to a voice are lost on leaving the page, and the preview shows similar texts, some of them by people, which AI never rewrites. | Unsaved voices and half-described languages stay in the browser and are listed under "You were writing". The preview asks AI for 12 varied texts, leaves out those by people, shows the ones that change first and says when none would. | 89 → 89 | kept |
 | 4 | Flow 7.75: in a round, a long sketch pushes the buttons and the other wordings below the fold on a desktop. | On wide screens the sketch is on the left and the question on the right; in lists the buttons stay in sight. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
+| 5 | The same blind reviewer: the panel around the sketch is mostly empty and not level with the text beside it. | The panel fits its content and starts on the same line as the question. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 
 The fake AI made its slips in every batch of more than 6 texts, so also in the preview of a voice that rules them out. Now it makes them only
 in batches from one part of the app, which is what a run sends. What the seed writes, and so every start state, is the same as for the baseline.
