@@ -259,7 +259,7 @@ export function Desk(props: {
               fallback={
                 <Show when={props.round || dirty() || !unseen(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>}>
                   <button type="submit" class={dirty() || !saved() ? "primary" : ""} disabled={busy() || !value() || Boolean(trouble()) || (!dirty() && Boolean(saved()))}>
-                    {props.round || props.onward ? t("saveNext") : t("saveLive")}<Kbd keys={props.writing && !value() ? "" : `${mod} ↵`} />
+                    {props.round || props.onward ? t("saveNext") : t("saveLive")}<Kbd keys={`${mod} ↵`} />
                   </button>
                 </Show>
               }
@@ -271,7 +271,7 @@ export function Desk(props: {
               <button type="button" onClick={() => field?.focus()}>{t("changeIt")}<Kbd keys="E" /></button>
             </Show>
             <Show when={props.round}>
-              <button type="button" class="plain" onClick={() => props.onDone("skipped", true)}>{t("skip")}<Kbd keys={props.writing ? value() ? "" : `${mod} ↵` : "S"} /></button>
+              <button type="button" class="plain" onClick={() => props.onDone("skipped", true)}>{t("skip")}<Kbd keys="S" /></button>
             </Show>
             <Show when={dirty()}>
               <button type="button" class="plain" onClick={() => edit(saved())}>{t("discard")}</button>

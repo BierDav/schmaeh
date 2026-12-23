@@ -8,6 +8,8 @@
  * - stammtisch: connected, nothing fetched yet
  */
 import { SQL } from "bun";
+import { join } from "node:path";
+import { createCatalog } from "../../src/i18n/catalog";
 import type { Control } from "./fakes";
 import { farmShop, firstRelease, imitate, isNewInRevision2 } from "./fakes";
 import { gipfelbuch, werkstatt } from "./sample/texts";
@@ -106,5 +108,17 @@ export async function seed(app: App, fakes: { url: string; control: Control }) {
   } finally {
     Object.assign(fakes.control, before);
     await db.close();
+  }
+}
+
+/** Schmäh's own interface in German. Schmäh gets it from itself, like any other app; it stays out of the list of apps. */
+export async function seedInterface(app: App, root: string) {
+  const read = (file: string) => Bun.file(join(root, file)).json() as Promise<Record<string, string>>;
+  const [english, german] = await Promise.all([read("src/i18n/en.json"), read("scripts/schmaeh-de-AT.json")]);
+  const { catalog } = await app.api("/api/projects/schmaeh/catalogs", "POST", { gitCommit: "5".repeat(40), catalog: createCatalog(english) }, "resi");
+  await app.api("/api/projects/schmaeh/locales/de-AT/describe", "PUT", { name: "Deutsch" }, "resi");
+  const entries = Object.entries(german);
+  for (let i = 0; i < entries.length; i += 400) {
+    await app.api(`/api/projects/schmaeh/catalogs/${catalog}/drafts/de-AT`, "PUT", { messages: Object.fromEntries(entries.slice(i, i + 400)), reviewed: true }, "resi");
   }
 }

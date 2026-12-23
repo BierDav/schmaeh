@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakes } from "./fakes";
-import { seed } from "./seed";
+import { seed, seedInterface } from "./seed";
 import { admin, cookieFor, migrate, repoRoot, startApp, startPostgres } from "./stack";
 
 const ports = { proxy: 4747, app: 4748, fakes: 4749, postgres: 4750 };
@@ -31,6 +31,7 @@ async function serve(fresh: boolean) {
   const app = await startApp({ root: repoRoot, databaseUrl, fakes: fakes.url, port: ports.app, log: join(dir, "app.log") });
   if (fresh) {
     await seed(app, fakes);
+    await seedInterface(app, repoRoot);
     writeFileSync(seedFile, String(Date.now()));
   }
   const round = readFileSync(seedFile, "utf8");

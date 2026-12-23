@@ -56,7 +56,7 @@ export function Said(props: { kind: Text["kind"]; value: string; lang?: string; 
 }
 
 export function Kbd(props: { keys: string }) {
-  return <Show when={props.keys}><span class="keys" aria-hidden="true"><For each={props.keys.split(" ")}>{key => <kbd>{key}</kbd>}</For></span></Show>;
+  return <Show when={props.keys}><span class={["keys", { single: !props.keys.includes(" ") }]} aria-hidden="true"><For each={props.keys.split(" ")}>{key => <kbd>{key}</kbd>}</For></span></Show>;
 }
 
 export function Progress(props: { done: number; total: number; label: string }) {
