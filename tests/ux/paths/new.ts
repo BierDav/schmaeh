@@ -95,8 +95,8 @@ const paths: Paths = {
         await user.fill(form.getByLabel(`English word ${i + 1}`), from, "word");
         await user.fill(form.getByLabel(`Translation of word ${i + 1}`), to, "its translation");
       }
-      const add = form.locator("button[type=submit]");
-      user.penalty(!/AI write \d+ texts/.test(await add.innerText()) || !/go live/.test(await form.innerText()), "saving a language starts AI without saying so");
+      const add = page.locator("form.voice button[type=submit]");
+      user.penalty(!/AI write \d+ texts/.test(await add.innerText()) || !/go live/.test(await page.locator("form.voice").innerText()), "saving a language starts AI without saying so");
       await user.click(add, "Add Styrian");
     },
     async 7({ user }) {
