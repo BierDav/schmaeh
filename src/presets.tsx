@@ -124,7 +124,8 @@ const tones = ["toneWarm", "toneShort", "tonePlayful", "toneCalm", "toneEasy", "
  */
 function Maker(props: { make: string; project: string; basis: string; onSaved: (preset: Preset) => void; onClose: () => void }) {
   const from = presetOf(props.make), editing = from?.own ? from : undefined;
-  const slot = `+${from?.id ?? ""}`, all = presets()!.filter(preset => !preset.own);
+  // A draft of a preset that is gone can still become a new one.
+  const slot = `+${["new", "named"].includes(props.make) ? "" : props.make}`, all = presets()!.filter(preset => !preset.own);
   const old = !from ? unsentVoice(props.project, "") : undefined;
   const draft = unsentVoice(props.project, slot) ?? (old?.preset ? undefined : old);
   const nearest = (locale: string) => all.find(preset => preset.locale === locale) ?? all.find(preset => preset.locale === locale.replace(/-x-.*$/, ""));

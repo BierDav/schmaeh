@@ -85,7 +85,7 @@ export function Desk(props: {
     const { concern } = props.text, { source, kind } = props.text;
     if (!concern || !dirty() || !value() || concern.code === "replaced") return concern;
     const { voice } = props.list;
-    return concernAbout(id(), kind === "icu" ? { kind, source, args: props.text.args ?? [] } : { kind, source }, value(), voice);
+    return concernAbout(id(), kind === "icu" ? { kind, source, args: props.text.args ?? [] } : { kind, source }, value(), voice, props.list.sourceLocale);
   });
   /** The first translation of a text can be taken back only as a whole. */
   const wasMissing = () => { const last = history()?.find(item => !item.undone); return Boolean(last && !last.before && last.value === props.text.value); };

@@ -22,9 +22,11 @@ test("comes with presets that hold what they promise", () => {
   expect(Object.keys(dialects).filter(locale => !builtIn.some(preset => preset.locale === locale))).toEqual([]);
 });
 
-test("an English voice may leave a text as it is", () => {
+test("a voice in the language of the source may leave a text as it is", () => {
   const about = (locale: string) => concernAbout("a.title", { kind: "text", source: "Welcome back, Anna!" }, "Welcome back, Anna!", { locale })?.code;
   expect([about("en"), about("en-GB"), about("en-x-pirate"), about("de"), about("enm")]).toEqual([undefined, undefined, undefined, "english", "english"]);
+  const german = (locale: string) => concernAbout("a.title", { kind: "text", source: "Willkommen zurück, Anna!" }, "Willkommen zurück, Anna!", { locale }, "de")?.code;
+  expect([german("de-AT"), german("en")]).toEqual([undefined, "english"]);
 });
 
 test("a preset becomes a language of the app, or one next to it", () => {

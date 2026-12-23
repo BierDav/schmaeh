@@ -1,5 +1,5 @@
 /** How AI should sound in one language, tried on real texts before anything goes live. */
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import { sampleKeys } from "../../shared/texts";
 import type { Preview, Sample } from "../../server/texts";
 import { keepVoice, languageOf, loadTexts, loadWorkspace, projectOf, refreshWorkspace, textsError, textsOf, unsentVoice } from "../data";
@@ -18,7 +18,8 @@ import { LanguageHead } from "./place";
 import { stopping } from "./today";
 
 const writes = { ownedWrite: true };
-const differs = (sample: Sample) => sample.then !== sample.now;
+/** A text AI got wrong differs, too: there is nothing to show for it. */
+const differs = (sample: Sample) => !sample.then || sample.then !== sample.now;
 
 /** Changes the voice of a language the app has, or tries that of a [fresh] one from a preset, which is then added. */
 export function VoiceForm(props: { project: string; locale?: string; fresh?: { preset: string; locale: string }; start: { name: string; parentLocale: string; instructions: string; glossary: Record<string, string> } }) {
@@ -60,7 +61,10 @@ export function VoiceForm(props: { project: string; locale?: string; fresh?: { p
     setTerms(termsOf(props.start.glossary));
     setPreview(undefined);
     setRenaming(false);
-    if (props.fresh) void hear(0, "");
+    if (!props.fresh) return;
+    // Until then, the signals still say what was just discarded.
+    flush();
+    void hear(0, "");
   }
 
   /** The language whose texts stand for how the app sounds today: this one, the one it is based on, or else the app's own. */

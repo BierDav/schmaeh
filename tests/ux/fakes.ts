@@ -18,6 +18,8 @@ export type Control = {
   aiStatus: number;
   /** Whether the AI makes the mistakes in the sample texts. */
   aiSlips: boolean;
+  /** How many texts the AI leaves out of each answer. */
+  aiLosses: number;
   gitDown: boolean;
   /** The Git login has expired. */
   gitLoginExpired: boolean;
@@ -151,7 +153,7 @@ export function imitate(source: string, locale: string, voice: string, glossary:
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 export function startFakes(port = 0, initial: Partial<Control> = {}) {
-  const control: Control = { aiDelay: 0, aiStatus: 0, aiSlips: true, gitDown: false, gitLoginExpired: false, revision: 2, ...initial };
+  const control: Control = { aiDelay: 0, aiStatus: 0, aiSlips: true, aiLosses: 0, gitDown: false, gitLoginExpired: false, revision: 2, ...initial };
   const codes = new Map<string, string>();
   const objects = new Map<string, ArrayBuffer>();
   /** Who the sign-in page signs in next. */
@@ -168,7 +170,7 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
     const answer: Record<string, unknown> = {};
     // With a handful of texts a model takes its time; slips happen in the long batches of a run, each from one part of the app.
     const slips = control.aiSlips && input.entries.length > 6 && new Set(input.entries.map(entry => entry.key.split(".")[0])).size === 1;
-    for (const { key, source } of input.entries) {
+    for (const { key, source } of input.entries.slice(control.aiLosses)) {
       const plain = imitate(source, input.targetLocale, voice, glossary, false);
       if (input.variants) {
         const shorter = plain.replace(/^(Bitte|Noch) /, "").replace(/[.!]$/, "");

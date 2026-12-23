@@ -144,6 +144,31 @@ try {
     await page.locator(".trial-odd").click();
     assert.match(await about.innerText(), /Sonnabend/);
 
+    // "Start over" tries the voice of the preset, not the one that was just discarded.
+    const words = async (act: () => Promise<void>) => { const [request] = await Promise.all([page.waitForRequest((item: any) => item.url().endsWith("/preview")), act()]); await quiet(page); return request.postDataJSON(); };
+    await instructions.fill("Gone in a moment.");
+    const sent = await words(() => button("Start over").click());
+    assert.deepEqual([sent.instructions, sent.glossary], [await instructions.inputValue(), {}]);
+    assert.doesNotMatch(sent.instructions, /Gone/);
+    assert.equal(await page.locator(".sounds [data-stale]").count(), 0);
+
+    // An answer AI leaves out is said to be missing, also where no other language stands in for it.
+    fakes.control.aiLosses = 1;
+    await visit(start + "?use=french");
+    await scene.waitFor();
+    await page.locator(".trial-all summary").click();
+    assert.match(await page.locator(".trial-all").innerText(), /AI got this one wrong/);
+    assert.match(await about.innerText(), /AI missed this text/);
+    fakes.control.aiLosses = 0;
+
+    // A draft for a language the app got elsewhere in the meantime can be let go.
+    await instructions.fill("Nobody needs this any more.");
+    await app.api("/api/projects/hofladen/locales/fr/describe", "PUT", { name: "French" });
+    await visit(start + "?use=french");
+    await button("Discard changes").click();
+    await visit("/");
+    assert.equal(await page.locator(".unfinished a", { hasText: "French" }).count(), 0);
+
     // Texts by people stay as they are, and a text that is not there is not tried.
     const viennese = "/api/projects/hofladen/locales/de-AT-x-wien/preview";
     const byHand = (await app.api("/api/projects/hofladen/texts/de-AT-x-wien")).texts.find((text: any) => text.origin === "human");
