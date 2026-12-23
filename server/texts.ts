@@ -6,7 +6,7 @@ import type { SQL } from "bun";
 import type { LocaleContext, TranslationInput } from "./ai";
 import type { Translator } from "./settings";
 import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Entry, type Messages } from "../packages/client/src/protocol";
-import { concernAbout, matchSeen, partsOf, placeOf, sampleKeys, type Concern, type Origin, type Text } from "../shared/texts";
+import { concernAbout, loosely, matchSeen, partsOf, placeOf, sampleKeys, type Concern, type Origin, type Text } from "../shared/texts";
 
 export const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
 export type Writer = { origin: Origin; author: string | null; jobId?: string; /** For AI: voiceMark of the voice it was given. */ voice?: string | null };
@@ -178,7 +178,7 @@ export type Found = { project: string; locale: string; language: string; key: st
 export async function searchTexts(db: SQL, query: string, limit = 12): Promise<Found[]> {
   const words = [...new Set(query.match(/[\p{L}\p{N}]{3,}/gu) ?? (query.trim() ? [query.trim()] : []))].sort((a, b) => b.length - a.length).slice(0, 8);
   if (!words.length) return [];
-  const like = words.map(word => `%${word.replace(/[\\%_]/g, "\\$&")}%`);
+  const like = words.map(loosely);
   // The value itself may be all that is left of a word, so rank in JavaScript and only narrow down here.
   const translated = await db`WITH latest AS (
       SELECT DISTINCT ON (c.project) c.project, c.catalog FROM catalog_commits c JOIN project_connections p USING (project)
@@ -186,14 +186,14 @@ export async function searchTexts(db: SQL, query: string, limit = 12): Promise<F
     )
     SELECT d.project, d.locale, d.key, d.value, d.catalog, COALESCE(l.name, d.locale) AS language
     FROM drafts d JOIN latest USING (project, catalog) LEFT JOIN project_locales l ON l.project = d.project AND l.locale = d.locale
-    WHERE l.removed_at IS NULL AND d.value ILIKE ANY(${db.array(like, "TEXT")}) LIMIT 3000` as { project: string; locale: string; key: string; value: string; catalog: string; language: string }[];
+    WHERE l.removed_at IS NULL AND d.value ~* ANY(${db.array(like, "TEXT")}) LIMIT 3000` as { project: string; locale: string; key: string; value: string; catalog: string; language: string }[];
   const sources = await db`WITH latest AS (
       SELECT DISTINCT ON (c.project) c.project, c.catalog FROM catalog_commits c JOIN project_connections p USING (project)
       ORDER BY c.project, c.imported_at DESC
     )
     SELECT c.project, c.digest AS catalog, e.key, e.value->>'source' AS source FROM catalogs c
     JOIN latest ON latest.project = c.project AND latest.catalog = c.digest, jsonb_each(c.data->'entries') e
-    WHERE e.value->>'kind' <> 'local' AND (e.value->>'source' ILIKE ANY(${db.array(like, "TEXT")}) OR e.key ILIKE ANY(${db.array(like, "TEXT")})) LIMIT 1000` as { project: string; catalog: string; key: string; source: string }[];
+    WHERE e.value->>'kind' <> 'local' AND (e.value->>'source' ~* ANY(${db.array(like, "TEXT")}) OR e.key ~* ANY(${db.array(like, "TEXT")})) LIMIT 1000` as { project: string; catalog: string; key: string; source: string }[];
 
   const guess = (value: string): Text["kind"] => (/\{\w+, (plural|select|selectordinal),/.test(value) ? "icu" : placeholders(value).length ? "template" : "text");
   const scored = translated.map(row => ({ ...row, score: matchSeen(guess(row.value), row.value, query) }))

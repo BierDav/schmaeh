@@ -1,6 +1,6 @@
 /** One text: where it sits, what it says, why to look at it, and everything that can be done with it. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { concernAbout, meaningsOf, needsLook, plain, pluralCounts, templateSamples, waits, withValues, type Concern, type Text } from "../shared/texts";
+import { concernAbout, needsLook, plain, pluralCounts, templateSamples, waits, withValues, type Concern, type Text } from "../shared/texts";
 import type { Change } from "../server/texts";
 import { keepUnsent, languageOf, unsentText, type TextList } from "./data";
 import { TextField, troubleWith } from "./field";
@@ -10,6 +10,7 @@ import { problemText } from "./problems";
 import { Sketch } from "./sketch";
 import { checkText, saveText, shortly, undoText, unread } from "./text-actions";
 import { alt, Icon, Kbd, mod, Said, when } from "./ui";
+import { meaningsOf } from "./words";
 
 const writes = { ownedWrite: true };
 /** Whoever saved from the field goes on typing, when the next text is one to write. */
@@ -26,7 +27,7 @@ export function reasonFor(concern: Concern): string {
     case "long": return t("whyLong");
     case "english": return t("whyEnglish");
     case "ambiguous": {
-      const [one = "", other = ""] = meaningsOf(word) ?? [];
+      const [one = "", other = ""] = meaningsOf(word);
       return one ? t("whyAmbiguous", { word, one, other }) : t("whyAmbiguousPlain", { word });
     }
     case "replaced": return t("whyReplaced");
@@ -184,10 +185,8 @@ export function Desk(props: {
         if (key === "s") { event.preventDefault(); void save(false); }
         if (event.key !== "Enter") return;
         event.preventDefault();
-        if (dirty() || !saved()) {
-          // With nothing typed there is nothing to save, so the same keys go on.
-          if (props.round && !value()) { typing = true; props.onDone("skipped", true); } else void save(Boolean(props.round || props.onward));
-        } else keep();
+        if (dirty() || !saved()) void save(Boolean(props.round || props.onward));
+        else keep();
         return;
       }
       if (inField) return;

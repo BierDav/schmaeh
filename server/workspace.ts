@@ -113,7 +113,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
       GROUP BY d.project, d.locale`,
     db`WITH ${latest} SELECT * FROM (
         SELECT d.project, d.locale, d.key, d.value, d.concern, d.concern_detail,
-          row_number() OVER (PARTITION BY d.project, d.locale ORDER BY d.concern = 'ambiguous', length(d.value)) AS nth
+          row_number() OVER (PARTITION BY d.project, d.locale ORDER BY d.key COLLATE "C") AS nth
         FROM drafts d JOIN latest USING (project, catalog)
         WHERE d.checked_at IS NULL AND d.concern IS NOT NULL
       ) odd WHERE nth <= 3 ORDER BY nth`,

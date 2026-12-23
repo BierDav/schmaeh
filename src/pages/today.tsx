@@ -68,17 +68,18 @@ const putAside = async (item: Item, amount?: number) => {
   } catch (cause) { sayError(cause); }
 };
 
+export async function stopRun(project: string, job: string) {
+  try { await callAction("jobs.cancel", { project, job }); refreshWorkspace(); } catch (cause) { sayError(cause); }
+}
+
 export function Running(props: { place: Place; sign?: boolean }) {
   const run = () => props.place.language.run!;
-  const stop = async () => {
-    try { await callAction("jobs.cancel", { project: props.place.project.project, job: run().id }); refreshWorkspace(); } catch (cause) { sayError(cause); }
-  };
   return (
     <li class="running">
       <p class="where"><Show when={props.sign}><Sign project={props.place.project.project} link /></Show> {props.place.language.name}</p>
       <p><strong>{t("aiWriting")}</strong> {t("aiWritingDone", { done: run().done, total: run().total })}</p>
       <Progress done={run().done} total={run().total} label={t("aiWriting")} />
-      <button type="button" class="link" onClick={() => void stop()}>{t("stop")}</button>
+      <button type="button" class="link" onClick={() => void stopRun(props.place.project.project, run().id)}>{t("stop")}</button>
     </li>
   );
 }
