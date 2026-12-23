@@ -263,3 +263,23 @@ What these numbers do not say:
 
 Reverted: round 10. All other rounds were kept.
 
+
+## After the goal: what the owner found
+
+The first person to use the app was its owner, with twenty apps and up to forty languages in mind. Nothing here was scored by reviewers again.
+
+- **The scheduled fetch** now carries over what did not change also where AI is turned off, as decided by the owner. A new version of an app no longer starts in English there.
+- **The menu** listed every app with its languages below it, and only the sign of an app could be clicked, not its row. With twenty apps it ran off the screen. It now shows one level at a time: all
+  apps, or one app with its languages. "All apps" leads back without leaving the page. Lists of more than ten have a field to search them, and the way back never scrolls out of sight.
+- **Back** is a button before the title of every page below Today and names where it leads. Before, the way back was the app's sign, which does not look like one. On the phone, "All texts" is the same button.
+- **An app with more than eight languages** shows those with something to do first, one or two lines each, and the finished ones as names: 1,680 px instead of 7,230 px for forty languages.
+- **Today** names an app once when more than three of its languages miss texts or have unread ones, instead of once per language, and no longer lists all languages of every finished app.
+
+`--many` seeds a workspace of that size for `demo.ts reseed` and `shots.ts`; the sample of the reviews had four apps, so nobody could have seen this.
+
+| Task | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Round 12 | 5 | 0 | 5 | 25 | 8 | 12 | 1 | 13 | 7 | 13 | 89 |
+| Now | 5 | 0 | 5 | 25 | 8 | 12 | 1 | 21 | 7 | 17 | 101 |
+
+The menu with one level costs more where somebody switches between apps by mouse (tasks 8 and 10), which was one click with four apps. ⌘K and the name of an app is the short way; apps now come before languages there.
