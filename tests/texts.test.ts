@@ -72,6 +72,8 @@ test("says what looks odd about a translation", () => {
   const why = (key: string, source: string, value: string) => concernAbout(key, { kind: "text", source } as Entry, value, voice)?.code;
   expect(why("a.apply", "Use voucher", "Verwenden Sie den Code")).toBe("formal");
   expect(why("a.title", "They are here", "Sie sind da")).toBeUndefined();
+  expect(why("a.title", "You have not watched anything together yet.", "Ihr habt noch nichts zusammen geschaut.")).toBeUndefined();
+  expect(why("a.title", "Your basket", "Ihr Korb")).toBe("formal");
   expect(why("a.body", "Your box is packed", "Dein Paket ist gepackt")).toBe("glossary");
   expect(why("a.body", "Your boxes", "Deine Kisten")).toBeUndefined();
   const glossary = (term: string, target: string, value: string) => concernAbout("a.body", { kind: "text", source: `The ${term} here` } as Entry, value, { ...voice, glossary: { [term]: target } })?.code;
@@ -111,7 +113,7 @@ test("gives languages and dialects a tag", () => {
 
 test("reports each cause once, the worst first, and brings back what has grown", () => {
   const language = (locale: string, more: Partial<LanguageState> = {}): LanguageState => ({
-    locale, name: locale, parentLocale: "", voice: "", missing: 0, rejected: 0, unseen: 0, odd: 0, examples: [], byAi: 0, byPeople: 0, oldVoice: 0, lastWrittenAt: null, run: null, problem: null, ...more,
+    locale, name: locale, parentLocale: "", voice: "", missing: 0, rejected: 0, unseen: 0, odd: 0, examples: [], byAi: 0, byPeople: 0, oldVoice: 0, lastWrittenAt: null, run: null, queued: false, problem: null, ...more,
   });
   const project = (name: string, languages: LanguageState[], more: Partial<ProjectState> = {}): ProjectState => ({
     project: name, provider: "gitea", host: "", owner: "", repo: "", branch: "main", texts: 10, sourceLocale: "en", fetchedAt: null, fetching: false,
@@ -119,7 +121,7 @@ test("reports each cause once, the worst first, and brings back what has grown",
   });
   const down = { code: "ai_down" as const, message: "", at: null, jobId: "1" };
   const workspace: Workspace = {
-    lately: [], setAside: {}, projects: [
+    lately: [], setAside: {}, disconnected: [], projects: [
       project("empty", [], { texts: null }),
       project("a", [language("de", { missing: 4, problem: down }), language("fr", { missing: 5 }), language("it", { missing: 3, run: { id: "r", done: 1, total: 3, startedAt: "" } })]),
       project("b", [language("de", { missing: 2, rejected: 2, odd: 3, unseen: 7 }), language("es", { missing: 1, problem: down })]),

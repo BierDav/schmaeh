@@ -8,6 +8,7 @@ import { callAction, pushToast, RequestError } from "../live";
 import { problemText } from "../problems";
 import { go, projectUrl } from "../router";
 import { Icon, projectName, Sign, tn, Waiting } from "../ui";
+import { reconnect } from "./today";
 
 const writes = { ownedWrite: true };
 type Source = { provider: GitProvider; host: string; username?: string; token?: string };
@@ -57,6 +58,8 @@ export function ConnectPage(props: { first?: boolean }) {
   onSettled(() => { void load(linked()); });
 
   const connected = (repo: Found) => workspace()?.projects.find(item => item.provider === repo.source.provider && item.owner.toLowerCase() === repo.owner.toLowerCase() && item.repo.toLowerCase() === repo.name.toLowerCase());
+  /** Connected once and disconnected since: everything is still there. */
+  const before = (repo: Found) => (connected(repo) ? undefined : workspace()?.disconnected.find(item => item.provider === repo.source.provider && item.owner.toLowerCase() === repo.owner.toLowerCase() && item.repo.toLowerCase() === repo.name.toLowerCase()));
   const shown = createMemo(() => {
     const words = filter().trim().toLowerCase();
     // What can still be connected comes first.
@@ -103,7 +106,8 @@ export function ConnectPage(props: { first?: boolean }) {
         refreshWorkspace();
         const problem = cause instanceof RequestError ? cause.problem : undefined;
         setNeedsFile(problem === "git_file");
-        setFailed(problem === "git_file" ? t("noFileFound") : why(cause, repo.fullName));
+        if (problem === "git_file") requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".connect-form input")?.focus());
+        setFailed(problem === "git_file" ? "" : why(cause, repo.fullName));
         return;
       }
       setDoing(t("doingLanguages"));
@@ -115,7 +119,9 @@ export function ConnectPage(props: { first?: boolean }) {
       }
       await loadWorkspace();
       setTimeout(refreshWorkspace, 400);
-      pushToast(tn(picked().length ? "connectedTranslating" : "connected", entries, { project: projectName(project) }), "success");
+      // Languages the app had before may need nothing.
+      const writes = picked().reduce((sum, { locale }) => sum + (languageOf(project, locale)?.missing ?? 0), 0);
+      pushToast(writes ? tn("connectedTranslating", writes, { project: projectName(project) }) : tn("connected", entries, { project: projectName(project) }), "success");
       go(projectUrl(project));
     } catch (cause) { setFailed(why(cause, repo.fullName)); } finally { setDoing(""); }
   }
@@ -153,6 +159,7 @@ export function ConnectPage(props: { first?: boolean }) {
   const form = () => (
     <form class="connect-form" onSubmit={event => { event.preventDefault(); void connect(); }}>
       <Show when={needsFile()}>
+        <p class="trouble" role="alert">{t("noFileFound")}</p>
         <label>{t("fileLabel")}<input value={file()} onInput={event => setFile(event.currentTarget.value)} placeholder="src/i18n/en.json" autocomplete="off" spellcheck={false} /></label>
       </Show>
       <div>
@@ -203,12 +210,21 @@ export function ConnectPage(props: { first?: boolean }) {
                 <button type="button" class="repo" aria-expanded={chosen()?.htmlUrl === repo().htmlUrl ? "true" : "false"} onClick={() => choose(chosen()?.htmlUrl === repo().htmlUrl ? undefined : repo())}>
                   <strong>{repo().name}</strong>
                   <span>{repo().description || repo().fullName}</span>
-                  <span class="hint">{serviceName(repo().source.provider)}{repo().isPrivate ? `, ${t("private")}` : ""}</span>
+                  <span class="hint">{before(repo()) ? t("connectedBefore") : `${serviceName(repo().source.provider)}${repo().isPrivate ? `, ${t("private")}` : ""}`}</span>
                 </button>
               }>
                 {project => <div class="repo known"><strong>{repo().name}</strong><span>{t("alreadyConnected")}</span><Sign project={project().project} link /></div>}
               </Show>
-              <Show when={chosen()?.htmlUrl === repo().htmlUrl}>{form()}</Show>
+              <Show when={chosen()?.htmlUrl === repo().htmlUrl}>
+                <Show when={before(repo())} fallback={form()}>
+                  {gone => (
+                    <div class="connect-form">
+                      <p>{gone().languages.length ? t("goneKept", { languages: gone().languages.map(item => item.name).join(", ") }) : t("goneKeptNone")}</p>
+                      <div class="actions"><button type="button" class="primary" onClick={() => void reconnect(gone().project)}>{t("bringBack")}</button><button type="button" class="plain" onClick={() => choose(undefined)}>{t("cancel")}</button></div>
+                    </div>
+                  )}
+                </Show>
+              </Show>
             </li>
           )}</For>
         </ul>

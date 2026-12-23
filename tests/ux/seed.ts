@@ -93,6 +93,7 @@ export async function seed(app: App, fakes: { url: string; control: Control }) {
     await db`UPDATE catalog_commits SET imported_at = now() - interval '3 hours' WHERE project = 'werkstatt'`;
     const [first, second] = await db`SELECT id FROM translation_jobs WHERE project = 'hofladen' ORDER BY started_at`;
     const shift = (id: string, by: string) => db`UPDATE translation_jobs SET started_at = started_at - ${by}::interval,
+      logs = (SELECT COALESCE(jsonb_agg(line || jsonb_build_object('ts', to_char(((line->>'ts')::timestamptz - ${by}::interval) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))), '[]') FROM jsonb_array_elements(logs) line),
       updated_at = updated_at - ${by}::interval, finished_at = finished_at - ${by}::interval WHERE id = ${id}`;
     await shift(first.id, "21 days");
     await shift(second.id, "21 hours");

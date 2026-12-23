@@ -3,9 +3,10 @@ import { createSignal, onSettled, Show } from "solid-js";
 import { loadWorkspace, refreshWorkspace } from "../data";
 import { t, tx } from "../i18n";
 import { callAction, pushToast } from "../live";
-import { go, projectUrl } from "../router";
+import { go } from "../router";
 import { sayError } from "../text-actions";
 import { Choice, Dialog, Failed, projectName, Sign, tn, Waiting, when } from "../ui";
+import { reconnect } from "./today";
 
 const writes = { ownedWrite: true };
 type Connection = {
@@ -58,24 +59,13 @@ export function SettingsPage(props: { project: string }) {
   );
 
   async function disconnect() {
-    const was = conn()!, project = props.project;
+    const { project } = props;
     setAsking("");
     await work(async () => {
       await callAction("projects.disconnect", { project });
       await loadWorkspace();
       go("/");
-      pushToast(t("disconnected", { project: projectName(project) }), "success", {
-        label: t("undo"),
-        run: () => void (async () => {
-          try {
-            await callAction("projects.connect", { project, provider: was.provider, host: was.host, owner: was.owner, repo: was.repo, branch: was.branch, catalogPath: was.catalog_path, defaultChannel: was.default_channel, defaultLocale: was.default_locale, linkedUsername: was.linked_username ?? undefined });
-            await callAction("maintenance.schedule", { project, autoSyncEnabled: was.auto_sync_enabled, autoSyncIntervalMinutes: was.auto_sync_interval_minutes, autoTranslateEnabled: was.auto_translate_enabled });
-            await loadWorkspace();
-            go(projectUrl(project));
-            pushToast(t("reconnected", { project: projectName(project) }), "success");
-          } catch (cause) { sayError(cause); }
-        })(),
-      });
+      pushToast(t("disconnected", { project: projectName(project) }), "success", { label: t("undo"), run: () => void reconnect(project) });
     });
   }
   const cleanup = () => { setAsking(""); return work(async () => {

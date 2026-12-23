@@ -18,7 +18,7 @@ import { cancelTranslationJob, runProjectMaintenance, translateLocaleRemaining }
 import { aiProblem, NO_AI, problemOf } from "./problems";
 import {
   channelOf, checkTexts, contextOf, entrySignature, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, previewVoice, publishLocaleBundle, recheckTexts,
-  searchTexts, sha, sortAnswers, suggest, textHistory, translationInput, undo, writeTexts, type Voice, type Writer,
+  searchTexts, sha, sortAnswers, stampVoice, suggest, textHistory, translationInput, undo, writeTexts, type Voice, type Writer,
 } from "./texts";
 import { noteLanguage, putAside, readWorkspace } from "./workspace";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
@@ -663,6 +663,7 @@ export function createApi(
           if (value.glossary !== undefined && !record(value.glossary)) return fail("Glossary must map source terms to target terms");
           const glossary: Record<string, string> = record(value.glossary) ? readGlossary(value.glossary) : current?.glossary ?? {};
           const glossaryJson = JSON.stringify(glossary);
+          if (current && (instructions !== current.instructions || !Bun.deepEquals(glossary, current.glossary ?? {}))) await stampVoice(db, project, canonicalLocale);
           const [saved] = await db`INSERT INTO project_locales (
               project, locale, name, parent_locale, instructions, glossary, updated_at
             ) VALUES (
@@ -674,13 +675,13 @@ export function createApi(
               instructions = excluded.instructions,
               glossary = excluded.glossary,
               removed_at = NULL,
-              voice_changed_at = CASE WHEN (project_locales.instructions, project_locales.glossary, project_locales.parent_locale)
-                IS DISTINCT FROM (excluded.instructions, excluded.glossary, excluded.parent_locale) THEN now() ELSE project_locales.voice_changed_at END,
+              voice_changed_at = CASE WHEN (project_locales.instructions, project_locales.glossary)
+                IS DISTINCT FROM (excluded.instructions, excluded.glossary) THEN now() ELSE project_locales.voice_changed_at END,
               updated_at = now()
             RETURNING locale, name, parent_locale, instructions, glossary, updated_at`;
           const before = current && { name: current.name, parentLocale: current.parent_locale ?? "", instructions: current.instructions ?? "", glossary: current.glossary ?? {} };
-          const what = !current ? "added" : current.removed_at ? "back" : Bun.deepEquals(before, { name, parentLocale, instructions, glossary }) ? "" : "voice";
-          if (what) await noteLanguage(db, project, canonicalLocale, what, writerOf(access).author, what === "voice" ? before : undefined);
+          const what = !current ? "added" : current.removed_at ? "back" : Bun.deepEquals(before, { name, parentLocale, instructions, glossary }) ? "" : Bun.deepEquals({ ...before, name }, { name, parentLocale, instructions, glossary }) ? "name" : "voice";
+          if (what) await noteLanguage(db, project, canonicalLocale, what, writerOf(access).author, what === "voice" || what === "name" ? before : undefined);
           if (what === "voice" || what === "back") {
             await recheckTexts(db, project, canonicalLocale);
             emitProjectEvent(project, { type: "drafts", locale: canonicalLocale });
@@ -802,6 +803,24 @@ export function createApi(
         return fail("Method not allowed", 405);
       }
 
+      const reconnectMatch = /^\/api\/connections\/([^/]+)\/reconnect$/.exec(path);
+      if (reconnectMatch) {
+        if (request.method !== "POST") return fail("Method not allowed", 405);
+        const project = decodeURIComponent(reconnectMatch[1]!);
+        if (!slug.test(project)) return notFound();
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const columns = db`project, provider, host, owner, repo, branch, catalog_path, default_channel, default_locale, linked_user_id, linked_username, created_by, created_at,
+          auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled, synced_at`;
+        const back = await db`WITH was AS (DELETE FROM disconnected_projects WHERE project = ${project} RETURNING connection)
+          INSERT INTO project_connections (${columns}) SELECT ${columns} FROM was, jsonb_populate_record(NULL::project_connections, was.connection)
+          ON CONFLICT (project) DO NOTHING RETURNING project`;
+        if (!back.length) return notFound();
+        emitProjectEvent(project, { type: "overview" });
+        return data({ connected: project });
+      }
+
       const connectionMatch = /^\/api\/connections\/([^/]+)$/.exec(path);
       if (connectionMatch) {
         const project = decodeURIComponent(connectionMatch[1]!);
@@ -811,7 +830,10 @@ export function createApi(
         if (!db) return fail("PostgreSQL unavailable", 503);
 
         if (request.method === "DELETE") {
-          await db`DELETE FROM project_connections WHERE project = ${project}`;
+          await db`WITH gone AS (DELETE FROM project_connections c WHERE project = ${project} RETURNING to_jsonb(c) AS connection)
+            INSERT INTO disconnected_projects (project, connection, author) SELECT ${project}, connection, ${writerOf(access).author} FROM gone
+            ON CONFLICT (project) DO UPDATE SET connection = excluded.connection, author = excluded.author, disconnected_at = now()`;
+          emitProjectEvent(project, { type: "overview" });
           return data({ deleted: project });
         }
         if (request.method === "PUT") {
@@ -862,6 +884,7 @@ export function createApi(
               updated_at = now()
             RETURNING project, provider, host, owner, repo, branch, catalog_path,
               default_channel, default_locale, linked_user_id, linked_username, updated_at`;
+          await db`DELETE FROM disconnected_projects WHERE project = ${project}`;
           return data({ connection: saved });
         }
         return fail("Method not allowed", 405);

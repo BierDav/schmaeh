@@ -4,6 +4,7 @@ import { languageOf, loadTexts, textsError, textsOf } from "../data";
 import { Desk, type Outcome } from "../desk";
 import { t } from "../i18n";
 import { showKeys } from "../keys";
+import mark from "../assets/mark.svg";
 import { go, roundUrl, route, textsUrl, type RoundOf } from "../router";
 import { Failed, Icon, Kbd, Notice, Sign, tn, Waiting } from "../ui";
 import { matches } from "./texts";
@@ -20,8 +21,10 @@ export function RoundPage(props: { project: string; locale: string }) {
 
   // Chosen once: a text must not disappear from the round because it was dealt with.
   let fixed: string[] | undefined;
+  const [restarts, setRestarts] = createSignal(0, writes);
   const queue = createMemo((): string[] => {
     const texts = list()?.texts;
+    restarts();
     if (!texts) return [];
     if (!fixed) {
       const asked = route().query.get("text");
@@ -43,6 +46,17 @@ export function RoundPage(props: { project: string; locale: string }) {
     else setOver(true);
   }
   const back = () => { const before = queue()[at() - 1]; if (over()) setOver(false); else if (before) go(roundUrl(props.project, props.locale, of(), before), { replace: true }); };
+  /** Another round with only the skipped ones. */
+  const again = () => {
+    fixed = queue().filter(key => decided()[key] === "skipped");
+    const [next] = fixed;
+    setDecided({});
+    setRestarts(count => count + 1);
+    setOver(false);
+    go(roundUrl(props.project, props.locale, of(), next), { replace: true });
+  };
+  // Taking something back leads to its text, also when the round was over.
+  createEffect(() => route().query.get("text"), () => { setOver(false); });
   const list_ = () => textsUrl(props.project, props.locale, of() === "all" ? {} : { show: of() });
 
   return (
@@ -62,14 +76,19 @@ export function RoundPage(props: { project: string; locale: string }) {
       <Show when={list()} fallback={<Show when={textsError(props.project, props.locale)} fallback={<Waiting lines={6} />}><Failed what={textsError(props.project, props.locale)} retry={() => void loadTexts(props.project, props.locale)} /></Show>}>
         <Show when={queue().length} fallback={<Notice title={t("nothingLeft")} action={<><a class="button primary" href="/">{t("toToday")}</a><a class="button" href={textsUrl(props.project, props.locale)}>{t("allTexts")}</a></>}>{t("nothingLeftText")}</Notice>}>
           <Show when={!over()} fallback={
-            <Notice title={tn("roundOver", Object.keys(decided()).length)} action={
-              <>
-                <a class="button primary" href="/">{t("toToday")}</a>
+            <section class="round-end">
+              <img src={mark} alt="" width="76" height="76" />
+              <h1>{tn("roundOver", Object.keys(decided()).length)}</h1>
+              <ul>
+                <Show when={tally("kept")}>{amount => <li><strong>{amount()}</strong> {tn("roundKept", amount())}</li>}</Show>
+                <Show when={tally("changed")}>{amount => <li><strong>{amount()}</strong> {tn("roundChanged", amount())}</li>}</Show>
+                <Show when={tally("skipped")}>{amount => <li><strong>{amount()}</strong> {tn("roundSkipped", amount())} <button type="button" class="link" onClick={again}>{t("roundAgain")}</button></li>}</Show>
+              </ul>
+              <div class="actions">
+                <a class="button primary" href="/" ref={el => { requestAnimationFrame(() => el.focus({ preventScroll: true })); }}>{t("toToday")}</a>
                 <Show when={of() === "look" && language()?.unseen}>{amount => <a class="button" href={textsUrl(props.project, props.locale, { show: "unread" })}>{tn("readRest", amount())}</a>}</Show>
-              </>
-            }>
-              {([["roundKept", tally("kept")], ["roundChanged", tally("changed")], ["roundSkipped", tally("skipped")]] as const).filter(([, amount]) => amount).map(([key, amount]) => tn(key, amount)).join(" ")}
-            </Notice>
+              </div>
+            </section>
           }>
             <Show when={text()?.key} keyed>
               {_key => <Show when={text()}>{item => <Desk round writing={of() === "missing"} project={props.project} list={list()!} text={item()} onDone={done} onBack={back} onLeave={() => go(list_())} />}</Show>}

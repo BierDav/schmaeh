@@ -10,6 +10,7 @@ const screens: Screens = {
   write: async (_, goto) => goto("/p/hofladen/de-AT-x-wien/round?of=missing&text=catalogue.apples.alert"),
   inlist: async (_, goto) => goto("/p/hofladen/de-AT?text=farm.open"),
   roundend: async (page, goto) => { await goto("/p/hofladen/de-AT/round?of=look"); for (let i = 0; i < 11; i++) { await page.getByRole("button", { name: "Skip" }).click(); await page.waitForTimeout(40); } },
+  disconnected: async (page, goto) => { await goto("/p/gipfelbuch/settings"); await page.getByRole("button", { name: "Disconnect" }).click(); await page.locator("dialog").getByRole("button", { name: "Disconnect" }).click(); await page.waitForTimeout(700); await goto("/p/gipfelbuch"); },
   remove: async (page, goto) => { await goto("/p/hofladen/de-AT-x-wien"); await page.locator(".place .menu > summary").click(); await page.getByRole("button", { name: "Remove this language" }).click(); },
   empty: async (_, goto) => goto("/p/stammtisch"),
   finished: async (_, goto) => goto("/p/gipfelbuch"),

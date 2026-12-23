@@ -8,7 +8,7 @@ import { languageName, t } from "./i18n";
 import { callAction, pushToast, RequestError } from "./live";
 import { problemText } from "./problems";
 import { Sketch } from "./sketch";
-import { checkText, saveText, shortly, undoText } from "./text-actions";
+import { checkText, saveText, shortly, undoText, unread } from "./text-actions";
 import { alt, Icon, Kbd, mod, Said, when } from "./ui";
 
 const writes = { ownedWrite: true };
@@ -89,6 +89,19 @@ export function Desk(props: {
   const wasMissing = () => { const last = history()?.find(item => !item.undone); return Boolean(last && !last.before && last.value === props.text.value); };
   const shown = () => (trouble() && props.text.kind === "icu" ? saved() || props.text.source : value());
 
+  function discard() {
+    const typed = value(), { project } = props, at = locale(), key = id();
+    edit(saved());
+    pushToast(t("discarded"), "success", { label: t("undo"), run: () => keepUnsent(project, at, key, typed) });
+  }
+  /** What the text has said, newest first, each wording once; the oldest one is only known as what came before. */
+  const versions = createMemo(() => {
+    const all = (history() ?? []).map(change => ({ value: change.value, who: change.origin === "ai" ? t("versionAi", { when: when(change.at) }) : t("versionBy", { name: change.author ?? t("someone"), when: when(change.at) }), undone: change.undone }));
+    const first = history()?.at(-1)?.before;
+    if (first) all.push({ value: first, who: t("versionFirst"), undone: false });
+    return all.filter((item, i) => all.findIndex(other => other.value === item.value) === i);
+  });
+
   const edit = (next: string) => keepUnsent(props.project, locale(), id(), next === saved() ? undefined : next);
 
   async function save(advance: boolean) {
@@ -105,7 +118,7 @@ export function Desk(props: {
     if (unseen(props.text)) {
       const { project, text } = props, at = locale();
       void checkText(project, at, [text]).then(done => {
-        if (done) pushToast(t("foundRight", { text: shortly(plain(text.kind, text.value ?? "")) }), "success", { label: t("undo"), run: () => void checkText(project, at, [text], false) });
+        if (done) pushToast(t("foundRight", { text: shortly(plain(text.kind, text.value ?? "")) }), "success", { label: t("undo"), run: () => void unread(project, at, text) });
       });
     }
     props.onDone("kept", true);
@@ -144,8 +157,9 @@ export function Desk(props: {
   const pick = (suggestion: string) => { edit(suggestion); if (!props.round) field?.focus(); };
 
   onSettled(() => {
-    // Somebody who looks at a doubtful text will want alternatives; have them ready.
-    if (props.round && needsLook(props.text)) void ask();
+    // Somebody who looks at a doubtful text will want alternatives; have them ready. Whoever only passes by does not:
+    // a pile of slow requests would hold up everything else, even saving.
+    const ready = props.round && needsLook(props.text) ? setTimeout(() => void ask(), 350) : undefined;
     const hasKeys = matchMedia("(hover: hover)").matches;
     if ((typing && props.text.value === null) || (props.writing && hasKeys)) field?.focus({ preventScroll: true });
     typing = false;
@@ -154,7 +168,10 @@ export function Desk(props: {
       if (event.altKey) {
         // Alt changes the letter on some keyboards, so go by the key itself.
         const number = /^Digit([1-4])$/.exec(event.code)?.[1], picked = number && suggestions()?.[Number(number) - 1];
-        if (event.code === "KeyW") { event.preventDefault(); void ask(); } else if (picked) { event.preventDefault(); pick(picked); }
+        if (event.code === "KeyW") { event.preventDefault(); void ask(); }
+        else if (picked) { event.preventDefault(); pick(picked); }
+        else if (props.round && event.key === "ArrowDown") { event.preventDefault(); typing = document.activeElement === field; props.onDone("skipped", true); }
+        else if (props.onBack && event.key === "ArrowUp") { event.preventDefault(); typing = document.activeElement === field; props.onBack(); }
         return;
       }
       const target = event.target as Element | null;
@@ -187,7 +204,7 @@ export function Desk(props: {
       else if (props.round && (key === "s" || event.key === "ArrowRight")) { event.preventDefault(); props.onDone("skipped", true); }
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => { clearTimeout(ready); document.removeEventListener("keydown", onKey); };
   });
 
   function fieldKeys(event: KeyboardEvent) {
@@ -247,7 +264,7 @@ export function Desk(props: {
         <form onSubmit={event => { event.preventDefault(); void save(Boolean(props.round || props.onward)); }}>
           <TextField
             ref={el => { field = el; }} text={props.text} value={value()} lang={locale()} invalid={Boolean(trouble())} describedby="desk-help"
-            placeholder={t("writeIn", { language: props.list.voice.name })} onInput={edit} onKeyDown={fieldKeys}
+            placeholder={t("writeIn", { language: languageOf(props.project, locale())?.name ?? props.list.voice.name })} onInput={edit} onKeyDown={fieldKeys}
           />
           <div id="desk-help" class="desk-help">
             <Show
@@ -289,10 +306,10 @@ export function Desk(props: {
               <button type="button" onClick={() => field?.focus()}>{t("changeIt")}<Kbd keys="E" /></button>
             </Show>
             <Show when={props.round}>
-              <button type="button" class="plain" onClick={() => props.onDone("skipped", true)}>{t("skip")}<Kbd keys="S" /></button>
+              <button type="button" class="plain" onClick={() => props.onDone("skipped", true)}>{t("skip")}<Kbd keys="S" typing={`${alt} ↓`} /></button>
             </Show>
             <Show when={dirty()}>
-              <button type="button" class="plain" onClick={() => edit(saved())}>{t("discard")}</button>
+              <button type="button" class="plain" onClick={discard}>{t("discard")}</button>
             </Show>
           </div>
           <p class="live-note" data-state={dirty() ? "unsaved" : !saved() ? "missing" : props.text.live ? "live" : "waiting"}>
@@ -338,17 +355,16 @@ export function Desk(props: {
           <Show when={originLine(props.text)}><p>{originLine(props.text)} <Show when={props.text.origin === "ai" && props.text.checkedAt}><button type="button" class="link" onClick={() => void checkText(props.project, locale(), [props.text], false)}>{t("unread")}</button></Show></p></Show>
           <details>
             <summary>{t("moreAbout")}<Icon name="down" size={12} /></summary>
-            <Show when={history()?.length}>
+            <Show when={versions().length}>
               <ol class="versions">
-                <For each={history()}>{change => (
-                  <li data-undone={change.undone ? "" : undefined}>
-                    <Said kind={props.text.kind} value={change.value} lang={locale()} />
-                    <span>{change.origin === "ai" ? t("versionAi", { when: when(change.at) }) : t("versionBy", { name: change.author ?? t("someone"), when: when(change.at) })}{change.undone ? ` ${t("versionUndone")}` : ""}</span>
-                    <Show when={!change.undone && change.before && change === history()?.find(item => !item.undone)}>
-                      <button type="button" class="link" onClick={() => edit(change.before!)}>{t("versionBefore", { text: plain(props.text.kind, change.before!) })}</button>
-                    </Show>
-                    <Show when={!change.undone && !change.before && change.value === props.text.value && change === history()?.find(item => !item.undone)}>
-                      <button type="button" class="link" onClick={() => void undoText(props.project, locale(), { ...props.text, value: null })}>{t("makeMissing")}</button>
+                <For each={versions()}>{version => (
+                  <li>
+                    <Said kind={props.text.kind} value={version.value} lang={locale()} />
+                    <span>{version.who}{version.undone ? ` ${t("versionUndone")}` : ""}</span>
+                    <Show when={version.value !== props.text.value} fallback={
+                      <Show when={wasMissing()} fallback={<strong>{t("versionNow")}</strong>}><button type="button" class="link" onClick={() => void undoText(props.project, locale(), { ...props.text, value: null })}>{t("makeMissing")}</button></Show>
+                    }>
+                      <button type="button" class="link" onClick={() => { edit(version.value); field?.focus(); }}>{t("versionUse")}</button>
                     </Show>
                   </li>
                 )}</For>

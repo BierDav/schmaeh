@@ -228,7 +228,8 @@ export function concernAbout(key: string, entry: Entry, value: string, voice: { 
   const source = entry.source;
   const instructions = voice.instructions ?? "";
   if (voice.locale.startsWith("de") && /\b(du|informal|duzen)\b/i.test(instructions)) {
-    const word = /(?<!^|[.!?:„“"]\s?)\b(Sie|Ihnen|Ihre[mnrs]?|Ihr)\b/u.exec(value)?.[1] ?? /\b(\p{Lu}\p{L}+en Sie|Ihnen|Ihre?)\b/u.exec(value)?.[1];
+    // "Ihr habt" speaks to several friends; only "Ihr Korb" is formal.
+    const word = /(?<!^|[.!?:„“"]\s?)\b(Sie|Ihnen|Ihre[mnrs]?|Ihr(?!\s+(?:seid|\p{Ll}+t)(?!\p{L})))\b/u.exec(value)?.[1] ?? /\b(\p{Lu}\p{L}+en Sie|Ihnen|Ihre|Ihr(?!\s+(?:seid|\p{Ll}+t)(?!\p{L})))\b/u.exec(value)?.[1];
     if (word) return { code: "formal", detail: { word } };
   }
   if (value === source && source.trim().split(/\s+/).filter(word => /\p{L}{3}/u.test(word)).length >= 2) return { code: "english", detail: {} };
@@ -324,14 +325,14 @@ export function pluralForms(source: string, locale: string): string[] {
 
 /**
  * Texts that show a voice well: sentences, texts that speak to somebody and texts with glossary terms, from all over the
- * app and no two that begin alike. [skip] turns the page.
+ * app and no two that begin alike. Those with a term from [fresh] come first. [skip] turns the page.
  */
-export function sampleKeys(sourceOf: (key: string) => string, keys: string[], glossary: Record<string, string>, skip: number, size: number): string[] {
+export function sampleKeys(sourceOf: (key: string) => string, keys: string[], glossary: Record<string, string>, skip: number, size: number, fresh: string[] = []): string[] {
   const parts = partsOf(keys);
-  const terms = Object.keys(glossary).map(term => term.toLowerCase());
+  const terms = Object.keys(glossary).map(term => term.toLowerCase()), first = fresh.map(term => term.toLowerCase());
   const score = (key: string) => {
     const source = sourceOf(key).toLowerCase(), words = source.split(/\s+/).length;
-    return (words >= 4 ? 2 : 0) + Math.min(words, 12) / 12 + (/\b(you|your|yours)\b/.test(source) ? 2 : 0) + (terms.some(term => source.includes(term)) ? 4 : 0);
+    return (words >= 4 ? 2 : 0) + Math.min(words, 12) / 12 + (/\b(you|your|yours)\b/.test(source) ? 2 : 0) + (terms.some(term => source.includes(term)) ? 4 : 0) + (first.some(term => source.includes(term)) ? 6 : 0);
   };
   const left = keys.map(key => ({ key, score: score(key), start: sourceOf(key).toLowerCase().split(/\s+/).slice(0, 2).join(" ") })).sort((a, b) => b.score - a.score);
   const ranked: string[] = [], starts = new Map<string, number>(), taken = new Map<string, number>();

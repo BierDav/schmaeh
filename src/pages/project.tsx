@@ -9,7 +9,7 @@ import { lastPlace, newLanguageUrl, roundUrl, settingsUrl, sourceUrl, textsUrl, 
 import { sayError } from "../text-actions";
 import { Failed, Icon, Notice, Progress, projectName, Sign, tn, Waiting, when } from "../ui";
 import { bringBack } from "./place";
-import { fetchTexts, Items, Lately, translate } from "./today";
+import { fetchTexts, Items, Lately, reconnect, translate } from "./today";
 
 const writes = { ownedWrite: true };
 type Job = { id: string; reused_keys: number; rewrites: boolean; locale: string; locale_name: string; status: string; total_keys: number; completed_keys: number; failed_keys: number; problem?: string | null; started_at: string; logs?: { ts: string; level: string; msg: string }[] };
@@ -58,7 +58,9 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState }) 
   const total = () => props.project.texts ?? 0;
   const done = () => Math.max(0, total() - props.language.missing);
   const why = () => (props.language.problem && !props.language.run ? problemText(props.language.problem.code) : undefined);
-  const start = () => { setBusy(true); void translate([place()]).finally(() => setBusy(false)); };
+  /** A run through all languages takes them one after the other. */
+  const queued = () => !props.language.run && props.language.queued && untouched(props.language) > 0;
+  const start = () => { setBusy(true); void translate([place()], true).finally(() => setBusy(false)); };
   const stop = async () => { try { await callAction("jobs.cancel", { project: props.project.project, job: props.language.run!.id }); refreshWorkspace(); } catch (cause) { sayError(cause); } };
   const facts = createMemo((): { text: string; to: string; look?: boolean }[] => {
     const { language } = props, [project, locale] = at();
@@ -84,6 +86,7 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState }) 
           <div class="tongue-state">
             <span class="coverage" aria-hidden="true"><span style={{ width: `${total() ? (done() / total()) * 100 : 0}%` }} /></span>
             <p><For each={facts()}>{fact => <a href={fact.to} data-look={fact.look ? "" : undefined}>{fact.text}</a>}</For></p>
+            <Show when={queued()}><p><span><strong>{t("aiNext")}</strong> {tn("aiNextWrites", untouched(props.language))}</span></p></Show>
           </div>
         }>
           {run => (
@@ -98,7 +101,7 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState }) 
         <Show when={!props.language.run} fallback={<button type="button" onClick={() => void stop()}>{t("stop")}</button>}>
           <Show when={toLook(props.language)}>{amount => <a class="button primary" href={roundUrl(...at(), "look")}>{tn("lookHere", amount())}</a>}</Show>
           <Show when={why()?.help === "account"}><a class="button primary" href="/account#ai">{t("openAiSettings")}</a></Show>
-          <Show when={untouched(props.language)}>
+          <Show when={untouched(props.language) && !queued()}>
             <button type="button" class={toLook(props.language) || why()?.help === "account" ? "" : "primary"} disabled={busy()} onClick={start}>{why() ? t("tryAgain") : tn("letAiWrite", untouched(props.language))}</button>
             <a class="button plain" href={roundUrl(...at(), "missing")}>{t("writeYourself")}</a>
           </Show>
@@ -137,10 +140,22 @@ export function ProjectPage(props: { project: string }) {
   const [fetching, setFetching] = createSignal(false, writes);
   /** Whatever belongs to one language is said there; only what concerns the whole app comes first. */
   const whole = createMemo(() => report()?.needsYou.filter(item => item.kind === "git" || item.kind === "empty") ?? []);
+  /** The button that fetches also starts AI, so say how much of that is waiting already. */
+  const willWrite = () => project()!.languages.reduce((sum, language) => sum + (language.run || language.queued ? 0 : untouched(language)), 0);
   const repoUrl = () => `${project()!.host.replace(/\/+$/, "")}/${project()!.owner}/${project()!.repo}`;
   return (
     <Show when={workspace()} fallback={<Show when={workspaceError()} fallback={<div class="page"><Waiting /></div>}><div class="page"><Failed what={workspaceError()} retry={() => void loadWorkspace()} /></div></Show>}>
-      <Show when={project()} fallback={<div class="page"><Notice title={t("noProject", { name: projectName(props.project) })} action={<a class="button primary" href="/">{t("toToday")}</a>}>{t("noProjectText")}</Notice></div>}>
+      <Show when={project()} fallback={
+        <div class="page">
+          <Show when={workspace()!.disconnected.find(item => item.project === props.project)} fallback={<Notice title={t("noProject", { name: projectName(props.project) })} action={<a class="button primary" href="/">{t("toToday")}</a>}>{t("noProjectText")}</Notice>}>
+            {gone => (
+              <Notice title={t("disconnected", { project: projectName(props.project) })} action={<><button type="button" class="primary" onClick={() => void reconnect(props.project)}>{t("bringBack")}</button><a class="button" href="/">{t("toToday")}</a></>}>
+                {gone().languages.length ? t("goneKept", { languages: gone().languages.map(item => item.name).join(", ") }) : t("goneKeptNone")}
+              </Notice>
+            )}
+          </Show>
+        </div>
+      }>
         {item => (
           <div class="page project">
             <div class="report">
@@ -158,6 +173,7 @@ export function ProjectPage(props: { project: string }) {
                   </Show>
                   <a class="button" href={settingsUrl(props.project)}><Icon name="settings" />{t("settings")}</a>
                 </div>
+                <Show when={willWrite()}>{amount => <p class="hint">{tn("fetchWrites", amount())}</p>}</Show>
               </header>
               <Items items={whole()} sign={false} />
               <Show when={item().languages.length && !report()!.needsYou.length && !report()!.setAside.length && !report()!.running.length}><p class="all-fine"><Icon name="check" />{t("projectFine")}</p></Show>

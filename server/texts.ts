@@ -9,7 +9,22 @@ import { canonical, compatible, placeholders, wellFormed, type Bundle, type Cata
 import { concernAbout, matchSeen, partsOf, placeOf, sampleKeys, type Concern, type Origin, type Text } from "../shared/texts";
 
 export const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
-export type Writer = { origin: Origin; author: string | null; jobId?: string };
+export type Writer = { origin: Origin; author: string | null; jobId?: string; /** For AI: voiceMark of the voice it was given. */ voice?: string | null };
+
+/** Tells voices apart, so that AI's texts count as written in the old voice only when it really was another one. */
+export const voiceMark = (db: SQL) => db`md5(l.instructions || chr(10) || l.glossary::text)`;
+/** Whether AI wrote draft d before the voice of language l was changed to what it is. */
+export const inOldVoice = (db: SQL) => db`(d.origin = 'ai' AND CASE WHEN d.voice IS NULL THEN d.updated_at < l.voice_changed_at ELSE d.voice <> ${voiceMark(db)} END)`;
+export async function currentVoice(db: SQL, project: string, locale: string): Promise<string | null> {
+  const [row] = await db`SELECT ${voiceMark(db)} AS mark FROM project_locales l WHERE project = ${project} AND locale = ${locale}`;
+  return (row?.mark as string) ?? null;
+}
+/** Call before a voice changes: remembers which one the texts so far were written in. */
+export async function stampVoice(db: SQL, project: string, locale: string) {
+  await db`UPDATE drafts d SET voice = ${voiceMark(db)} FROM project_locales l
+    WHERE l.project = ${project} AND l.locale = ${locale} AND d.project = l.project AND d.locale = l.locale
+      AND d.origin = 'ai' AND d.voice IS NULL AND (l.voice_changed_at IS NULL OR d.updated_at >= l.voice_changed_at)`;
+}
 export type Voice = { locale: string; name: string; parentLocale: string; instructions: string; glossary: Record<string, string> };
 
 export function entrySignature(catalog: Catalog, key: string) {
@@ -94,19 +109,22 @@ export async function writeTexts(
   const now = new Date().toISOString();
   const person = by.origin !== "ai";
   await db.begin(async tx => {
-    const before = await tx`SELECT key, to_jsonb(drafts) - 'project' - 'catalog' - 'locale' - 'key' AS row, value FROM drafts
-      WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${tx(keys)} FOR UPDATE` as { key: string; row: unknown; value: string }[];
+    const before = await tx`SELECT key, to_jsonb(drafts) - 'project' - 'catalog' - 'locale' - 'key' AS row, value, checked_at, checked_by FROM drafts
+      WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${tx(keys)} FOR UPDATE` as { key: string; row: unknown; value: string; checked_at: Date | null; checked_by: string | null }[];
     const earlier = new Map(before.map(item => [item.key, item]));
+    // Whoever has read a text has read it, also when AI writes the very same words again.
+    const read = (key: string) => (earlier.get(key)?.value === texts[key]!.value ? earlier.get(key) : undefined);
     const rows = keys.map(key => ({
       project, catalog: catalogId, locale, key, source_signature: entrySignature(catalog, key),
       value: texts[key]!.value, reviewed: texts[key]!.reviewed, origin: by.origin, author: by.author, updated_at: now,
       concern: texts[key]!.concern?.code ?? null,
       concern_detail: texts[key]!.concern?.detail ?? null,
-      checked_at: person ? now : null, checked_by: person ? by.author : null,
+      checked_at: person ? now : read(key)?.checked_at ?? null, checked_by: person ? by.author : read(key)?.checked_by ?? null,
+      voice: person ? null : by.voice ?? null,
     }));
     await tx`INSERT INTO drafts ${tx(rows)} ON CONFLICT (project, catalog, locale, key) DO UPDATE SET
       value = excluded.value, reviewed = excluded.reviewed, origin = excluded.origin, author = excluded.author, updated_at = excluded.updated_at,
-      concern = excluded.concern, concern_detail = excluded.concern_detail, checked_at = excluded.checked_at, checked_by = excluded.checked_by`;
+      concern = excluded.concern, concern_detail = excluded.concern_detail, checked_at = excluded.checked_at, checked_by = excluded.checked_by, voice = excluded.voice`;
     const changes = keys.filter(key => earlier.get(key)?.value !== texts[key]!.value).map(key => ({
       project, catalog: catalogId, locale, key, value: texts[key]!.value,
       before: earlier.get(key)?.row ?? null,
@@ -234,7 +252,7 @@ export type Change = { id: string; value: string; before: string | null; origin:
 
 export async function textHistory(db: SQL, project: string, locale: string, key: string): Promise<Change[]> {
   const rows = await db`SELECT id::text, value, before->>'value' AS before, origin, author, changed_at, undone_at FROM text_changes
-    WHERE project = ${project} AND locale = ${locale} AND key = ${key} ORDER BY id DESC LIMIT 20` as Record<string, any>[];
+    WHERE project = ${project} AND locale = ${locale} AND key = ${key} ORDER BY text_changes.id DESC LIMIT 20` as Record<string, any>[];
   return rows.map(row => ({ id: row.id, value: row.value, before: row.before, origin: row.origin, author: row.author, at: row.changed_at, undone: Boolean(row.undone_at) }));
 }
 
@@ -259,7 +277,7 @@ export async function undo(db: SQL, project: string, what: { locale: string; key
       else {
         await tx`UPDATE drafts SET value = ${before.value}, reviewed = ${before.reviewed}, origin = ${before.origin}, author = ${before.author},
           updated_at = ${before.updated_at}, concern = ${before.concern}, concern_detail = ${before.concern_detail ? JSON.stringify(json(before.concern_detail)) : null}::text::jsonb,
-          checked_at = ${before.checked_at}, checked_by = ${before.checked_by} WHERE ${at}`;
+          checked_at = ${before.checked_at}, checked_by = ${before.checked_by}, voice = ${before.voice ?? null} WHERE ${at}`;
       }
       await tx`UPDATE text_changes SET undone_at = now() WHERE id = ${change.id}`;
       keys.push(change.key);
@@ -325,7 +343,7 @@ export async function suggest(translate: Translator, catalog: Catalog, key: stri
   return [...new Set(answers.filter((answer): answer is string => isValidText(answer) && compatible(entry, answer)))].slice(0, 4);
 }
 
-export type Sample = { key: string; kind: Text["kind"]; source: string; now: string | null; then: string | null; /** Whether the language has this text already. */ written: boolean };
+export type Sample = { key: string; kind: Text["kind"]; source: string; now: string | null; then: string | null; /** Whether the language has this text already. */ written: boolean; /** What would still look odd in [then]. */ concern: Concern | null };
 
 const PREVIEW = { asked: 12, changed: 6, shown: 5 };
 /** [same] counts the texts that would stay as they are, of which some are among the samples. */
@@ -340,18 +358,21 @@ export async function previewVoice(db: SQL, translate: Translator, project: stri
     WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string; value: string; origin: string | null }[] : []).map(row => [row.key, row]));
   const [own, parent] = await Promise.all([read(voice.locale), read(voice.parentLocale)]);
   const all = Object.entries(catalog.entries).filter(([, entry]) => entry.kind !== "local").map(([key]) => key).sort();
-  // AI never writes over people, so a preview of their texts would promise something that does not happen.
-  const byAi = all.filter(key => !["human", "cli"].includes(own.get(key)?.origin ?? ""));
+  // What saving would write: AI's own texts again or, where it has none, the missing ones. It never writes over people.
+  const byAi = all.filter(key => own.get(key)?.origin === "ai"), missing = all.filter(key => !own.has(key));
+  const wouldWrite = byAi.length ? byAi : missing.length ? missing : all;
   const sourceOf = (key: string) => { const entry = catalog.entries[key]!; return entry.kind === "local" ? "" : entry.source; };
-  const keys = sampleKeys(sourceOf, byAi.length ? byAi : all, voice.glossary, skip, PREVIEW.asked);
-  const write = async (as: Voice, which: string[]): Promise<Record<string, { value: string }>> => (which.length
+  const [saved] = await db`SELECT 1 FROM project_locales WHERE project = ${project} AND locale = ${voice.locale}`;
+  const old = saved && await loadVoice(db, project, voice.locale);
+  const fresh = Object.entries(voice.glossary).filter(([term, target]) => old && old.glossary[term] !== target).map(([term]) => term);
+  const keys = sampleKeys(sourceOf, wouldWrite, voice.glossary, skip, PREVIEW.asked, fresh);
+  const write = async (as: Voice, which: string[]): Promise<Record<string, { value: string; concern: Concern | null }>> => (which.length
     ? sortAnswers(catalog, which, await translate(catalog.sourceLocale, as.locale, which.map(key => translationInput(key, catalog.entries[key]!)), contextOf(as)), as).good : {});
   // Where a text is missing, only the saved voice's own attempt shows what the change does.
-  const [saved] = await db`SELECT 1 FROM project_locales WHERE project = ${project} AND locale = ${voice.locale}`;
-  const [good, earlier] = await Promise.all([write(voice, keys), saved ? loadVoice(db, project, voice.locale).then(old => write(old, keys.filter(key => !own.has(key)))) : ({} as Record<string, { value: string }>)]);
+  const [good, earlier] = await Promise.all([write(voice, keys), old ? write(old, keys.filter(key => !own.has(key))) : ({} as Record<string, { value: string; concern: Concern | null }>)]);
   const samples = keys.map((key): Sample => {
     const entry = catalog.entries[key]!;
-    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: good[key]?.value ?? null, written: own.has(key) };
+    return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: own.get(key)?.value ?? earlier[key]?.value ?? (saved ? null : parent.get(key)?.value) ?? null, then: good[key]?.value ?? null, written: own.has(key), concern: good[key]?.concern ?? null };
   });
   const changes = (sample: Sample) => sample.then !== null && sample.then !== sample.now;
   return {
