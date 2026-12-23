@@ -21,10 +21,10 @@ const regions: [name: Key, english: string, german: string][] = [
 
 /** A language that still has the name Schmäh gave it is shown in the language of the interface; a name somebody chose stays. */
 export function shownName(locale: string, stored: string): string {
-  // A language that only has texts was never given a name.
-  if (stored === locale) return languageName(locale);
   const dialect = dialects.find(item => item.locale === locale);
-  if (dialect) return dialectNames[locale]!.includes(stored) ? t(dialect.name) : stored;
+  // A language that only has texts was never given a name, only its tag.
+  if (dialect) return stored === locale || dialectNames[locale]!.includes(stored) ? t(dialect.name) : stored;
+  if (stored === locale && !locale.includes("-x-")) return languageName(locale);
   const region = regions.find(([, ...names]) => names.includes(stored));
   if (region) return t(region[0]);
   return stored && ["en", "de", "de-AT"].some(ui => inLanguage(ui, locale) === stored) ? languageName(locale) : stored;
