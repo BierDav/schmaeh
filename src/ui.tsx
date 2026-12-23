@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { createMemo, For, onSettled, Show } from "solid-js";
 import { readable, type Text } from "../shared/texts";
 import { spoken, region, t, type Key } from "./i18n";
+import { project as ownProject } from "./i18n/catalog";
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const mod = isMac ? "⌘" : "Ctrl";
@@ -37,7 +38,7 @@ export function Icon(props: { name: keyof typeof icons; size?: number }) {
 }
 
 /** Project names are slugs; people read them as names. */
-export const projectName = (project: string) => project.split("-").map(word => word.slice(0, 1).toUpperCase() + word.slice(1)).join(" ");
+export const projectName = (project: string) => project === ownProject ? "Schmäh" : project.split("-").map(word => word.slice(0, 1).toUpperCase() + word.slice(1)).join(" ");
 
 /** A text as people read it, with believable values where the app fills some in. */
 /** Quotation marks belong to the sentence around a text, so they follow the interface. */

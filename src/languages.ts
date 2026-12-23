@@ -21,6 +21,8 @@ const regions: [name: Key, english: string, german: string][] = [
 
 /** A language that still has the name Schmäh gave it is shown in the language of the interface; a name somebody chose stays. */
 export function shownName(locale: string, stored: string): string {
+  // A language that only has texts was never given a name.
+  if (stored === locale) return languageName(locale);
   const dialect = dialects.find(item => item.locale === locale);
   if (dialect) return dialectNames[locale]!.includes(stored) ? t(dialect.name) : stored;
   const region = regions.find(([, ...names]) => names.includes(stored));
