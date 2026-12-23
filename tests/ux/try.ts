@@ -1,15 +1,30 @@
 import { startFakes } from "./fakes";
-import { admin, build, copyDatabase, migrate, startApp, startPostgres } from "./stack";
+import { admin, build, migrate, repoRoot as root, startApp, startPostgres } from "./stack";
 import { seed } from "./seed";
-const root = process.argv[2]!;
-const t0 = performance.now(); const lap = (s: string) => console.log(s, Math.round(performance.now() - t0));
-const pg = await startPostgres(); lap("pg");
-const fakes = startFakes(); build(root); lap("build");
-await admin(pg, db => db.unsafe("CREATE DATABASE t0")); migrate(root, pg.url("t0")); lap("migrate");
-const app = await startApp({ root, databaseUrl: pg.url("t0"), fakes: fakes.url }); lap("app");
-await seed(app, fakes); lap("seed");
-for (const c of (await app.api("/api/connections")).connections) {
-  const o = await app.api(`/api/projects/${c.project}/overview`);
-  console.log(c.project, o.latest?.translatableEntries, o.locales.map((l: any) => [l.locale, l.approved, l.draft, l.missing]), o.jobs.map((j: any) => [j.status, j.message, j.started_at]), o.connection.last_maintenance_status, o.connection.last_maintenance_summary);
+const pg = await startPostgres();
+const fakes = startFakes(); build(root);
+await admin(pg, db => db.unsafe("CREATE DATABASE t0")); migrate(root, pg.url("t0"));
+const app = await startApp({ root, databaseUrl: pg.url("t0"), fakes: fakes.url, log: "/tmp/ux-try.log" });
+await seed(app, fakes);
+const show = (x: unknown) => console.log(JSON.stringify(x, null, 1).slice(0, 5000));
+const w = await app.api("/api/workspace", "GET", undefined, "resi");
+show(w.projects.map((p: any) => [p.project, p.texts, p.fetchedAt, p.problem, p.languages.map((l: any) => [l.locale, l.missing, l.rejected, l.unseen, l.odd, l.byAi, l.byPeople, l.problem?.code, l.examples])]));
+show(w.lately.slice(0, 6));
+for (const q of ["Dein Warenkorb ist unbefüllt", "Noch 5 Kisten für Samstag", "Guten Morgen, Resi", "Anna schenkt dir einen Gutschein", "Einlösen", "Your basket is empty", "Suppe bis 18:00", "xyzzy", "Wahrenkorb leer"]) {
+  const r = await app.api(`/api/texts/search?query=${encodeURIComponent(q)}`);
+  console.log(q, "→", r.texts.slice(0, 4).map((t: any) => `${t.score.toFixed(2)} ${t.project}/${t.locale} ${t.key}: ${t.value}`));
 }
-await app.stop(); await copyDatabase(pg, "t1", "t0"); lap("copy"); fakes.stop(); pg.stop(); lap("done");
+const t = await app.api("/api/projects/hofladen/texts/de-AT", "GET", undefined, "resi");
+const odd = t.texts.filter((x: any) => x.concern || x.rejected);
+console.log(odd.map((x: any) => `${x.key} | ${x.source} | ${x.value ?? "REJ " + x.rejected} | ${x.concern?.code} ${JSON.stringify(x.concern?.detail)} | ${x.checkedAt}`).join("\n"));
+const save = (messages: any) => app.api(`/api/projects/hofladen/catalogs/${t.catalog}/drafts/de-AT`, "PUT", { messages }, "resi");
+await save({ "farm.open": "Geöffnet" });
+show(await app.api("/api/projects/hofladen/texts/de-AT/history?key=farm.open"));
+show(await app.api("/api/projects/hofladen/texts/de-AT/undo", "POST", { key: "farm.open" }, "resi"));
+show((await app.api("/api/projects/hofladen/texts/de-AT")).texts.find((x: any) => x.key === "farm.open"));
+show(await app.api("/api/projects/hofladen/texts/de-AT/suggest", "POST", { key: "farm.open" }, "resi"));
+show(await app.api("/api/projects/hofladen/locales/de-AT-x-wien/preview", "POST", { instructions: "Strong Viennese", skip: 0 }, "resi"));
+await app.api("/api/projects/hofladen/locales/de-AT", "DELETE", undefined, "resi");
+console.log((await app.api("/api/workspace")).projects.find((p: any) => p.project === "hofladen").languages.map((l: any) => l.locale));
+await app.stop(); fakes.stop(); pg.stop();
+console.log(await Bun.file("/tmp/ux-try.log").text());

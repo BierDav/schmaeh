@@ -40,7 +40,8 @@ const server = Bun.serve({
     if (asset && await asset.exists()) {
       return new Response(asset, { headers: { "Cache-Control": "public, max-age=31536000, immutable" } });
     }
-    if (path === "/" && await index.exists()) {
+    // Every other address without a file name is a page of the app, which reads the address itself.
+    if (!/\.[a-zA-Z0-9]+$/.test(path) && !path.startsWith("/assets/") && await index.exists()) {
       return new Response(index, { headers: { "Cache-Control": "no-cache" } });
     }
     return new Response(null, { status: 404 });

@@ -1,0 +1,183 @@
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { matchSeen, needsLook, partName, partsOf, unseen, type Text } from "../../shared/texts";
+import { languageOf, loadTexts, projectOf, textsError, textsOf, unsentText } from "../data";
+import { Desk, type Outcome } from "../desk";
+import { t } from "../i18n";
+import { pushToast } from "../live";
+import { go, roundUrl, route, withQuery, type RoundOf } from "../router";
+import { checkText } from "../text-actions";
+import { Failed, Icon, Notice, Progress, Said, tn, Waiting, when } from "../ui";
+import { LanguageHead } from "./place";
+import { fetchTexts, translate } from "./today";
+
+const writes = { ownedWrite: true };
+type Filter = "all" | "look" | "unread" | "missing";
+export const matches: Record<Filter, (text: Text) => boolean> = {
+  all: () => true, look: needsLook, unread: unseen, missing: text => text.value === null,
+};
+export const isNarrow = () => matchMedia("(max-width: 860px)").matches;
+
+export function TextsPage(props: { project: string; locale: string }) {
+  const list = () => textsOf(props.project, props.locale);
+  const language = () => languageOf(props.project, props.locale);
+  const project = () => projectOf(props.project);
+  const filter = (): Filter => { const show = route().query.get("show"); return show === "look" || show === "unread" || show === "missing" ? show : "all"; };
+  const query = () => route().query.get("q") ?? "";
+  const [limit, setLimit] = createSignal(120, writes);
+  let sentinel: HTMLElement | undefined;
+  let scroller: HTMLElement | undefined;
+
+  createEffect(() => [props.project, props.locale] as const, ([name, locale]) => { void loadTexts(name, locale); });
+
+  // A text that has just been dealt with stays in sight until the filter changes; vanishing would look like losing it.
+  let session = "";
+  let stay = new Set<string>();
+  const shown = createMemo(() => {
+    const texts = list()?.texts ?? [];
+    const wanted = matches[filter()];
+    const search = query().trim();
+    const now = `${props.project} ${props.locale} ${filter()} ${search}`;
+    if (now !== session) { session = now; stay = new Set(); }
+    const found = texts.filter(text => {
+      if (stay.has(text.key)) return true;
+      const ok = wanted(text) && (!search || text.key.toLowerCase().includes(search.toLowerCase()) ||
+        Math.max(text.value ? matchSeen(text.kind, text.value, search) : 0, matchSeen(text.kind, text.source, search)) >= 0.5);
+      if (ok && filter() !== "all") stay.add(text.key);
+      return ok;
+    });
+    return found;
+  });
+  const parts = createMemo(() => partsOf((list()?.texts ?? []).map(text => text.key)));
+  const count = (which: Filter) => (list()?.texts ?? []).filter(matches[which]).length;
+  const oldest = () => (list()?.texts ?? []).filter(unseen).map(text => text.updatedAt ?? "").filter(Boolean).sort()[0];
+  const asked = () => route().query.get("text");
+  const selected = createMemo(() => {
+    const key = asked();
+    const texts = list()?.texts;
+    if (!texts) return undefined;
+    if (key) return texts.find(text => text.key === key);
+    return isNarrow() ? undefined : shown()[0];
+  });
+  const groups = createMemo(() => {
+    const result: { part: string; texts: Text[] }[] = [];
+    const at = shown().findIndex(text => text.key === selected()?.key);
+    for (const text of shown().slice(0, Math.max(limit(), at + 40))) {
+      const part = parts().get(text.key) ?? "";
+      if (result.at(-1)?.part !== part) result.push({ part, texts: [] });
+      result.at(-1)!.texts.push(text);
+    }
+    return result;
+  });
+
+  const open = (key: string, how: "push" | "replace" = isNarrow() ? "push" : "replace") => go(withQuery({ text: key }), { replace: how === "replace" });
+  const reveal = (key: string) => requestAnimationFrame(() => document.querySelector(`[data-text="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" }));
+  function step(by: number, from = selected()?.key): boolean {
+    const keys = shown().map(text => text.key);
+    const next = keys[keys.indexOf(from ?? "") + by];
+    if (!next) return false;
+    open(next, "replace");
+    reveal(next);
+    return true;
+  }
+  function done(how: Outcome, advance: boolean) {
+    if (!advance) return;
+    if (!step(1)) pushToast(how === "changed" ? t("lastSaved") : t("lastOne"), "success");
+  }
+  const show = (which: Filter) => go(withQuery({ show: which === "all" ? undefined : which, text: undefined, q: query() || undefined }), { replace: true });
+
+  async function readAll() {
+    const texts = shown().filter(unseen);
+    if (await checkText(props.project, props.locale, texts)) {
+      pushToast(tn("markedRead", texts.length), "success", { label: t("undo"), run: () => void checkText(props.project, props.locale, texts, false) });
+    }
+  }
+
+  onSettled(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if ((event.target as Element | null)?.closest?.("input, textarea, select, dialog, .menu")) return;
+      const by = event.key === "ArrowDown" || event.key === "j" ? 1 : event.key === "ArrowUp" || event.key === "k" ? -1 : 0;
+      if (by && step(by)) event.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    const more = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) setLimit(current => current + 120); }, { root: null, rootMargin: "600px" });
+    if (sentinel) more.observe(sentinel);
+    if (asked()) reveal(asked()!);
+    return () => { document.removeEventListener("keydown", onKey); more.disconnect(); };
+  });
+
+  const chip = (which: Filter, label: string) => (
+    <button type="button" class="chip" aria-pressed={filter() === which ? "true" : "false"} onClick={() => show(which)}>{label} <span>{count(which).toLocaleString()}</span></button>
+  );
+  const row = (text: Text) => {
+    const half = () => unsentText(props.project, props.locale, text.key);
+    const state = () => (text.value === null ? "missing" : needsLook(text) ? "look" : unseen(text) ? "unread" : "ok");
+    const label = () => (text.value === null ? t("missing") : needsLook(text) ? t("worthALook") : unseen(text) ? t("notRead") : "");
+    return (
+      <li>
+        <button type="button" class="row" data-text={text.key} data-state={state()} aria-current={selected()?.key === text.key ? "true" : undefined} onClick={() => open(text.key)}>
+          <span class="mark" aria-hidden="true" />
+          <span class="row-text">
+            <Show when={text.value !== null} fallback={<Said kind={text.kind} value={text.source} lang={list()!.sourceLocale} />}><Said kind={text.kind} value={text.value!} lang={props.locale} /></Show>
+            <span class="row-source">{half() !== undefined ? <em>{t("unfinished")}</em> : null}<Show when={text.value !== null}><Said kind={text.kind} value={text.source} lang={list()!.sourceLocale} /></Show></span>
+          </span>
+          <Show when={label()}><span class="row-state">{label()}</span></Show>
+        </button>
+      </li>
+    );
+  };
+
+  return (
+    <div class="texts" data-open={asked() ? "" : undefined}>
+      <LanguageHead project={props.project} locale={props.locale} />
+      <Show when={project()?.texts !== null} fallback={
+        <Notice title={t("fetchTitle")} action={<button type="button" class="primary" onClick={() => void fetchTexts(project()!)}>{t("fetchAction")}</button>}>{t("fetchText")}</Notice>
+      }>
+      <Show when={list()} fallback={<Show when={textsError(props.project, props.locale)} fallback={<div class="columns"><Waiting lines={9} /></div>}><Failed what={textsError(props.project, props.locale)} retry={() => void loadTexts(props.project, props.locale)} /></Show>}>
+        <Show when={language()?.run}>{run => <div class="working"><p><strong>{t("aiWriting")}</strong> {t("aiWritingDone", { done: run().done, total: run().total })}</p><Progress done={run().done} total={run().total} label={t("aiWriting")} /></div>}</Show>
+        <div class="columns">
+          <section class="list" aria-label={t("texts")} ref={el => { scroller = el; }}>
+            <div class="list-head">
+              <label class="find">
+                <Icon name="search" />
+                <input type="search" value={query()} placeholder={t("findHere")} aria-label={t("findHere")} onInput={event => go(withQuery({ q: event.currentTarget.value || undefined, text: undefined }), { replace: true })} />
+              </label>
+              <div class="chips" role="group" aria-label={t("showOnly")}>
+                {chip("all", t("all"))}
+                <Show when={count("look") || filter() === "look"}>{chip("look", t("worthALook"))}</Show>
+                <Show when={count("unread") || filter() === "unread"}>{chip("unread", t("notRead"))}</Show>
+                <Show when={count("missing") || filter() === "missing"}>{chip("missing", t("missing"))}</Show>
+              </div>
+              <Show when={filter() === "unread" && oldest()}><p class="hint">{t("unreadNote", { when: when(oldest()) })}</p></Show>
+              <Show when={filter() !== "all" && count(filter())}>
+                <div class="list-actions">
+                  <a class="button" href={roundUrl(props.project, props.locale, filter() as RoundOf)}>{t("oneByOne")}</a>
+                  <Show when={filter() === "unread"}><button type="button" onClick={() => void readAll()}>{tn("markAllRead", count("unread"))}</button></Show>
+                  <Show when={filter() === "missing" && language() && project()}>
+                    <button type="button" disabled={Boolean(language()!.run)} onClick={() => void translate([{ project: project()!, language: language()! }])}>{t("letAi")}</button>
+                  </Show>
+                </div>
+              </Show>
+            </div>
+            <For each={groups()} keyed={group => group.part} fallback={
+              <Notice title={query() ? t("nothingFound", { query: query() }) : filter() === "all" ? t("noTexts") : t("nothingLeft")} action={<button type="button" onClick={() => go(withQuery({ show: undefined, q: undefined, text: undefined }), { replace: true })}>{t("showAll")}</button>} />
+            }>{group => (
+              <section class="part">
+                <h2>{group().part ? partName(group().part) : t("otherTexts")}</h2>
+                <ul><For each={group().texts} keyed={text => text.key}>{text => <>{(() => { const current = createMemo(() => text()); return <Show when={current()} keyed>{item => row(item)}</Show>; })()}</>}</For></ul>
+              </section>
+            )}</For>
+            <span class="sentinel" ref={el => { sentinel = el; }} />
+          </section>
+          <section class="detail" aria-label={t("chosenText")}>
+            <Show when={asked()}><a class="back" href={withQuery({ text: undefined })}><Icon name="back" />{t("backToList")}</a></Show>
+            <Show when={selected()?.key} keyed fallback={<Show when={asked()} fallback={<p class="hint">{t("chooseText")}</p>}><Notice title={t("textGone")}>{t("textGoneText")}</Notice></Show>}>
+              {_key => <Show when={selected()}>{text => <Desk project={props.project} list={list()!} text={text()} onDone={done} onOpen={key => { open(key); reveal(key); }} />}</Show>}
+            </Show>
+          </section>
+        </div>
+      </Show>
+      </Show>
+    </div>
+  );
+}

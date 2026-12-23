@@ -99,3 +99,28 @@ the part of the app) and its voice.
 Risk: three kinds of screen (report, round, place) can feel like three apps; sentences are slower to scan than a table when there are
 twenty projects.
 Tasks: 1: 6, 2: 0, 3: 5, 4: 24, 5: 8, 6: 11, 7: 3, 8: 10, 9: 5, 10: 11. **About 83.**
+
+## The case against each
+
+One fresh subagent per structure argued against it. What hit:
+
+- **A** counts a dead service, a single judgement and 300 missing texts as if they were alike ("349 open" is "87 % done" again); mixes
+  judging with repairs, so the native speaker meets Git errors; voice, first start and settings fall outside it.
+- **B** invents evidence and then asks people to judge by it; when the guess fails nothing is left; every visit looks like the first; twelve
+  projects mean 24 walks to learn whether anything needs you.
+- **C** says "everything else is fine" although AI wrote 64 texts nobody has read; nothing can be set aside, so by the fiftieth visit the
+  report is wallpaper; one AI outage produces twelve identical sentences; on the phone the search field has no place; the sketch can be wrong.
+
+## Decision: C, with what the critics found
+
+C answers seven of the eight situations with its first screen or one step from it. A fails three of them, and B fails the most frequent one.
+B's window is the best idea of the three, but as the *surroundings of one text*, not as the way through the app. So the sketch goes into C.
+
+Changed because of the critique:
+- The report never says "fine". It says how many texts AI wrote that nobody has read.
+- Anything can be set aside. It comes back when it changes.
+- The same cause is one sentence, however many projects it hits.
+- "What did you see?" stands on top of the report on the phone, and as an icon everywhere else.
+- The sketch is labelled as a guess, and falls back to the neighbouring texts as a plain list when the keys say too little.
+- Missing texts offer both ways: let AI write them, or write them yourself.
+- The voice preview shows neighbouring texts of a real part of the app, not isolated sentences.

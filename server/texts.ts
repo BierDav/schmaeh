@@ -1,0 +1,353 @@
+/**
+ * Single texts: who wrote them, what looks odd, finding them by what people saw, checking and undoing.
+ * Every write to `drafts` that changes what an app shows goes through here, so that nothing is lost.
+ */
+import type { SQL } from "bun";
+import type { LocaleContext, TranslationInput } from "./ai";
+import type { Translator } from "./settings";
+import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Entry, type Messages } from "../packages/client/src/protocol";
+import { concernAbout, matchSeen, partsOf, placeOf, type Concern, type Origin, type Text } from "../shared/texts";
+
+export const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
+export type Writer = { origin: Origin; author: string | null; jobId?: string };
+export type Voice = { locale: string; name: string; parentLocale: string; instructions: string; glossary: Record<string, string> };
+
+export function entrySignature(catalog: Catalog, key: string) {
+  return sha(canonical({ key, sourceLocale: catalog.sourceLocale, entry: catalog.entries[key] }));
+}
+
+export function isValidText(input: unknown): input is string {
+  return typeof input === "string" && input.length <= 16_384 && !input.includes("\0") && wellFormed(input);
+}
+
+export function translationInput(key: string, entry: Entry): TranslationInput {
+  if (entry.kind === "local") throw new Error("Unexpected local entry");
+  return entry.kind === "icu"
+    ? { key, source: entry.source, format: "icu", args: entry.args }
+    : { key, source: entry.source, format: entry.kind, placeholders: placeholders(entry.source) };
+}
+
+export async function latestCatalogId(db: SQL, project: string): Promise<string | undefined> {
+  const [row] = await db`SELECT catalog FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
+  const [found] = row ? [row] : await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
+  return found?.catalog as string | undefined;
+}
+
+export async function loadCatalog(db: SQL, project: string, digest: string): Promise<Catalog | undefined> {
+  const [row] = await db`SELECT data FROM catalogs WHERE project = ${project} AND digest = ${digest}`;
+  return row?.data as Catalog | undefined;
+}
+
+export async function loadVoice(db: SQL, project: string, locale: string): Promise<Voice> {
+  const [row] = await db`SELECT name, parent_locale, instructions, glossary FROM project_locales WHERE project = ${project} AND locale = ${locale}`;
+  return {
+    locale, name: (row?.name as string) || locale, parentLocale: (row?.parent_locale as string) || "",
+    instructions: (row?.instructions as string) || "", glossary: (row?.glossary as Record<string, string>) ?? {},
+  };
+}
+
+export const contextOf = (voice: Voice): LocaleContext => ({
+  name: voice.name,
+  parentLocale: voice.parentLocale || undefined,
+  instructions: voice.instructions || undefined,
+  glossary: Object.keys(voice.glossary).length ? voice.glossary : undefined,
+});
+
+/** Publish all saved translations for a locale directly to the project's delivery channel. */
+export async function publishLocaleBundle(db: SQL, project: string, channel: string, catalogId: string, locale: string): Promise<number> {
+  const rows = await db`SELECT key, value FROM drafts
+    WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string; value: string }[];
+  const messages: Messages = Object.create(null);
+  for (const { key, value } of rows) messages[key] = value;
+  const bundle: Bundle = { v: 1, catalog: catalogId, locale, messages };
+  const serialized = canonical(bundle);
+  const bundleId = sha(serialized);
+  await db.begin(async tx => {
+    if (!rows.length) {
+      // Undoing the only translation must also take it out of the app.
+      await tx`DELETE FROM releases WHERE project = ${project} AND channel = ${channel} AND catalog = ${catalogId} AND locale = ${locale}`;
+      return;
+    }
+    await tx`INSERT INTO bundles (project, channel, catalog, locale, digest, body)
+      VALUES (${project}, ${channel}, ${catalogId}, ${locale}, ${bundleId}, ${serialized}) ON CONFLICT DO NOTHING`;
+    await tx`INSERT INTO releases (project, channel, catalog, locale, digest)
+      VALUES (${project}, ${channel}, ${catalogId}, ${locale}, ${bundleId})
+      ON CONFLICT (project, channel, catalog, locale) DO UPDATE SET digest = excluded.digest`;
+  });
+  return rows.length;
+}
+
+export async function channelOf(db: SQL, project: string): Promise<string> {
+  const [conn] = await db`SELECT default_channel FROM project_connections WHERE project = ${project}`;
+  return (conn?.default_channel as string) || "stable";
+}
+
+type Written = { value: string; reviewed: boolean; concern?: Concern | null };
+
+/** Stores translations over whatever was there, and remembers what that was. Does not publish. */
+export async function writeTexts(
+  db: SQL, at: { project: string; catalogId: string; catalog: Catalog; locale: string }, texts: Record<string, Written>, by: Writer,
+) {
+  const { project, catalogId, catalog, locale } = at;
+  const keys = Object.keys(texts);
+  if (!keys.length) return;
+  const now = new Date().toISOString();
+  const person = by.origin !== "ai";
+  await db.begin(async tx => {
+    const before = await tx`SELECT key, to_jsonb(drafts) - 'project' - 'catalog' - 'locale' - 'key' AS row, value FROM drafts
+      WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${tx(keys)} FOR UPDATE` as { key: string; row: unknown; value: string }[];
+    const earlier = new Map(before.map(item => [item.key, item]));
+    const rows = keys.map(key => ({
+      project, catalog: catalogId, locale, key, source_signature: entrySignature(catalog, key),
+      value: texts[key]!.value, reviewed: texts[key]!.reviewed, origin: by.origin, author: by.author, updated_at: now,
+      concern: texts[key]!.concern?.code ?? null,
+      concern_detail: texts[key]!.concern?.detail ?? null,
+      checked_at: person ? now : null, checked_by: person ? by.author : null,
+    }));
+    await tx`INSERT INTO drafts ${tx(rows)} ON CONFLICT (project, catalog, locale, key) DO UPDATE SET
+      value = excluded.value, reviewed = excluded.reviewed, origin = excluded.origin, author = excluded.author, updated_at = excluded.updated_at,
+      concern = excluded.concern, concern_detail = excluded.concern_detail, checked_at = excluded.checked_at, checked_by = excluded.checked_by`;
+    // A first translation by AI needs no history: there is nothing to go back to.
+    const changes = keys.filter(key => (person || earlier.has(key)) && earlier.get(key)?.value !== texts[key]!.value).map(key => ({
+      project, catalog: catalogId, locale, key, value: texts[key]!.value,
+      before: earlier.get(key)?.row ?? null,
+      origin: by.origin, author: by.author, job_id: by.jobId ?? null, changed_at: now,
+    }));
+    if (changes.length) await tx`INSERT INTO text_changes ${tx(changes)}`;
+    await tx`DELETE FROM rejected_texts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${tx(keys)}`;
+  });
+}
+
+const json = <T>(value: unknown): T | null => (typeof value === "string" ? JSON.parse(value) as T : (value as T) ?? null);
+
+/** Every text of the latest catalog in one language. */
+export async function listTexts(db: SQL, project: string, locale: string): Promise<{ catalog: string; sourceLocale: string; voice: Voice; texts: Text[] } | undefined> {
+  const catalogId = await latestCatalogId(db, project);
+  const catalog = catalogId && await loadCatalog(db, project, catalogId);
+  if (!catalogId || !catalog) return undefined;
+  const voice = await loadVoice(db, project, locale);
+  const [drafts, parents, rejected] = await Promise.all([
+    db`SELECT key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by FROM drafts
+      WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as Promise<Record<string, any>[]>,
+    voice.parentLocale ? db`SELECT key, value FROM drafts
+      WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${voice.parentLocale}` as Promise<{ key: string; value: string }[]> : [],
+    db`SELECT key, value FROM rejected_texts
+      WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as Promise<{ key: string; value: string }[]>,
+  ]);
+  const byKey = new Map(drafts.map(row => [row.key as string, row]));
+  const parentOf = new Map(parents.map(row => [row.key, row.value]));
+  const rejectedOf = new Map(rejected.map(row => [row.key, row.value]));
+  const texts = Object.entries(catalog.entries).flatMap(([key, entry]): Text[] => {
+    if (entry.kind === "local") return [];
+    const row = byKey.get(key);
+    return [{
+      key, kind: entry.kind, source: entry.source, ...(entry.kind === "icu" ? { args: [...entry.args] } : {}),
+      value: row?.value ?? null, origin: row?.origin ?? null, author: row?.author ?? null, updatedAt: row?.updated_at ?? null,
+      concern: row?.concern ? { code: row.concern, detail: json<Record<string, string>>(row.concern_detail) ?? {} } : null,
+      checkedAt: row?.checked_at ?? null, checkedBy: row?.checked_by ?? null,
+      rejected: row ? null : rejectedOf.get(key) ?? null, parentValue: parentOf.get(key) ?? null,
+    }];
+  });
+  texts.sort((a, b) => (a.key < b.key ? -1 : 1));
+  return { catalog: catalogId, sourceLocale: catalog.sourceLocale, voice, texts };
+}
+
+export type Found = { project: string; locale: string; language: string; key: string; kind: Text["kind"]; source: string; value: string | null; score: number };
+
+/** Finds texts by what somebody saw, in every project and language. */
+export async function searchTexts(db: SQL, query: string, limit = 12): Promise<Found[]> {
+  const words = [...new Set(query.match(/[\p{L}\p{N}]{3,}/gu) ?? (query.trim() ? [query.trim()] : []))].sort((a, b) => b.length - a.length).slice(0, 8);
+  if (!words.length) return [];
+  const like = words.map(word => `%${word.replace(/[\\%_]/g, "\\$&")}%`);
+  // The value itself may be all that is left of a word, so rank in JavaScript and only narrow down here.
+  const translated = await db`WITH latest AS (
+      SELECT DISTINCT ON (c.project) c.project, c.catalog FROM catalog_commits c JOIN project_connections p USING (project)
+      ORDER BY c.project, c.imported_at DESC
+    )
+    SELECT d.project, d.locale, d.key, d.value, d.catalog, COALESCE(l.name, d.locale) AS language
+    FROM drafts d JOIN latest USING (project, catalog) LEFT JOIN project_locales l ON l.project = d.project AND l.locale = d.locale
+    WHERE l.removed_at IS NULL AND d.value ILIKE ANY(${db.array(like, "TEXT")}) LIMIT 3000` as { project: string; locale: string; key: string; value: string; catalog: string; language: string }[];
+  const sources = await db`WITH latest AS (
+      SELECT DISTINCT ON (c.project) c.project, c.catalog FROM catalog_commits c JOIN project_connections p USING (project)
+      ORDER BY c.project, c.imported_at DESC
+    )
+    SELECT c.project, c.digest AS catalog, e.key, e.value->>'source' AS source FROM catalogs c
+    JOIN latest ON latest.project = c.project AND latest.catalog = c.digest, jsonb_each(c.data->'entries') e
+    WHERE e.value->>'kind' <> 'local' AND (e.value->>'source' ILIKE ANY(${db.array(like, "TEXT")}) OR e.key ILIKE ANY(${db.array(like, "TEXT")})) LIMIT 1000` as { project: string; catalog: string; key: string; source: string }[];
+
+  const guess = (value: string): Text["kind"] => (/\{\w+, (plural|select|selectordinal),/.test(value) ? "icu" : placeholders(value).length ? "template" : "text");
+  const scored = translated.map(row => ({ ...row, score: matchSeen(guess(row.value), row.value, query) }))
+    .filter(row => row.score >= 0.34).sort((a, b) => b.score - a.score || a.value.length - b.value.length).slice(0, limit);
+  const english = sources.map(row => ({ ...row, score: Math.max(matchSeen(guess(row.source), row.source, query), row.key.toLowerCase() === query.trim().toLowerCase() ? 1 : 0) * 0.95 }))
+    .filter(row => row.score >= 0.45).sort((a, b) => b.score - a.score || a.source.length - b.source.length).slice(0, limit);
+
+  const found = new Map<string, Found>();
+  const add = (item: Found) => {
+    const id = `${item.project} ${item.locale} ${item.key}`;
+    if ((found.get(id)?.score ?? -1) < item.score) found.set(id, item);
+  };
+  const sourceOf = new Map(sources.map(row => [`${row.project} ${row.key}`, row.source]));
+  const unknown = scored.filter(row => !sourceOf.has(`${row.project} ${row.key}`));
+  for (const project of new Set(unknown.map(row => row.project))) {
+    const rows = unknown.filter(row => row.project === project);
+    const entries = await db`SELECT key, data->'entries'->key->>'source' AS source FROM catalogs, unnest(${db.array(rows.map(row => row.key), "TEXT")}) AS key
+      WHERE project = ${project} AND digest = ${rows[0]!.catalog}` as { key: string; source: string }[];
+    for (const { key, source } of entries) sourceOf.set(`${project} ${key}`, source);
+  }
+  for (const { project, locale, key, value, language, score } of scored) {
+    const source = sourceOf.get(`${project} ${key}`) ?? "";
+    add({ project, locale, language, key, kind: guess(source || value), source, value, score });
+  }
+  if (english.length) {
+    const projects = [...new Set(english.map(row => row.project))];
+    const languages = await db`SELECT project, locale, name FROM project_locales WHERE removed_at IS NULL AND project IN ${db(projects)} ORDER BY locale` as { project: string; locale: string; name: string }[];
+    const values = await db`SELECT project, catalog, locale, key, value FROM drafts
+      WHERE project IN ${db(projects)} AND catalog IN ${db([...new Set(english.map(row => row.catalog))])} AND key IN ${db([...new Set(english.map(row => row.key))])}` as { project: string; locale: string; key: string; value: string }[];
+    const valueOf = new Map(values.map(row => [`${row.project} ${row.locale} ${row.key}`, row.value]));
+    for (const { project, key, source, score } of english) {
+      for (const { locale, name } of languages.filter(item => item.project === project)) {
+        add({ project, locale, language: name, key, kind: guess(source), source, value: valueOf.get(`${project} ${locale} ${key}`) ?? null, score });
+      }
+    }
+  }
+  const all = [...found.values()].sort((a, b) => b.score - a.score || (a.value ?? a.source).length - (b.value ?? b.source).length);
+  // When one is what they saw, similar ones are noise.
+  const exact = all.filter(item => item.score >= 0.95);
+  return (exact.length ? all.filter(item => item.score >= 0.75) : all).slice(0, limit);
+}
+
+/** Marks AI texts as looked at, or takes that back. */
+export async function checkTexts(db: SQL, project: string, locale: string, keys: string[], checked: boolean, author: string | null): Promise<number> {
+  const catalogId = await latestCatalogId(db, project);
+  if (!catalogId || !keys.length) return 0;
+  const rows = checked
+    ? await db`UPDATE drafts SET checked_at = now(), checked_by = ${author}
+        WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${db(keys)} AND checked_at IS NULL RETURNING key`
+    : await db`UPDATE drafts SET checked_at = NULL, checked_by = NULL
+        WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND key IN ${db(keys)} AND origin = 'ai' RETURNING key`;
+  return rows.length;
+}
+
+export type Change = { id: string; value: string; before: string | null; origin: Origin; author: string | null; at: string; undone: boolean };
+
+export async function textHistory(db: SQL, project: string, locale: string, key: string): Promise<Change[]> {
+  const rows = await db`SELECT id::text, value, before->>'value' AS before, origin, author, changed_at, undone_at FROM text_changes
+    WHERE project = ${project} AND locale = ${locale} AND key = ${key} ORDER BY id DESC LIMIT 20` as Record<string, any>[];
+  return rows.map(row => ({ id: row.id, value: row.value, before: row.before, origin: row.origin, author: row.author, at: row.changed_at, undone: Boolean(row.undone_at) }));
+}
+
+/** Takes back the last change of a text, or every change an agent made, and publishes. Returns the keys that changed. */
+export async function undo(db: SQL, project: string, what: { locale: string; key: string } | { jobId: string }): Promise<{ locale: string; keys: string[] } | undefined> {
+  const catalogId = await latestCatalogId(db, project);
+  if (!catalogId) return undefined;
+  const done = await db.begin(async tx => {
+    const changes = ("key" in what
+      ? await tx`SELECT id, locale, key, value, before FROM text_changes
+          WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${what.locale} AND key = ${what.key} AND undone_at IS NULL ORDER BY id DESC LIMIT 1`
+      : await tx`SELECT id, locale, key, value, before FROM text_changes
+          WHERE project = ${project} AND catalog = ${catalogId} AND job_id = ${what.jobId} AND undone_at IS NULL`) as Record<string, any>[];
+    const keys: string[] = [];
+    for (const change of changes) {
+      const at = tx`project = ${project} AND catalog = ${catalogId} AND locale = ${change.locale} AND key = ${change.key}`;
+      const [current] = await tx`SELECT value FROM drafts WHERE ${at} FOR UPDATE`;
+      // Somebody has changed it again since; their text stays.
+      if (current?.value !== change.value) continue;
+      const before = json<Record<string, any>>(change.before);
+      if (!before) await tx`DELETE FROM drafts WHERE ${at}`;
+      else {
+        await tx`UPDATE drafts SET value = ${before.value}, reviewed = ${before.reviewed}, origin = ${before.origin}, author = ${before.author},
+          updated_at = ${before.updated_at}, concern = ${before.concern}, concern_detail = ${before.concern_detail ? JSON.stringify(json(before.concern_detail)) : null}::text::jsonb,
+          checked_at = ${before.checked_at}, checked_by = ${before.checked_by} WHERE ${at}`;
+      }
+      await tx`UPDATE text_changes SET undone_at = now() WHERE id = ${change.id}`;
+      keys.push(change.key);
+    }
+    return changes.length ? { locale: changes[0]!.locale as string, keys } : undefined;
+  });
+  if (done?.keys.length) await publishLocaleBundle(db, project, await channelOf(db, project), catalogId, done.locale);
+  return done;
+}
+
+/** Checks what AI answered for [keys] and says why the unusable ones are unusable. */
+export function sortAnswers(catalog: Catalog, keys: string[], output: Record<string, unknown>, voice: Voice) {
+  const good: Record<string, { value: string; reviewed: boolean; concern: Concern | null }> = {};
+  const rejected: Record<string, string> = {};
+  for (const key of keys) {
+    const answer = output[key];
+    const entry = catalog.entries[key]!;
+    if (isValidText(answer) && compatible(entry, answer)) good[key] = { value: answer, reviewed: true, concern: concernAbout(key, entry, answer, voice) };
+    else if (isValidText(answer) && answer) rejected[key] = answer;
+  }
+  return { good, rejected };
+}
+
+/** Marks texts that replace a sentence a person wrote, because the English changed. */
+export async function markReplaced(db: SQL, project: string, locale: string, texts: Record<string, { concern: Concern | null }>) {
+  const keys = Object.keys(texts);
+  if (!keys.length) return;
+  const rows = await db`SELECT DISTINCT ON (key) key, value, catalog FROM drafts
+    WHERE project = ${project} AND locale = ${locale} AND key IN ${db(keys)} AND origin IN ('human', 'cli') ORDER BY key, updated_at DESC` as { key: string; value: string; catalog: string }[];
+  for (const catalogId of new Set(rows.map(row => row.catalog))) {
+    const old = await loadCatalog(db, project, catalogId);
+    for (const { key, value } of rows.filter(row => row.catalog === catalogId)) {
+      const entry = old?.entries[key];
+      texts[key]!.concern = { code: "replaced", detail: { before: value, source: entry && entry.kind !== "local" ? entry.source : "" } };
+    }
+  }
+}
+
+/** Other ways to say one text. Nothing is saved. */
+export async function suggest(translate: Translator, catalog: Catalog, key: string, voice: Voice, wish: string | undefined, neighbours: Record<string, string>): Promise<string[]> {
+  const entry = catalog.entries[key]!;
+  const output = await translate(catalog.sourceLocale, voice.locale, [translationInput(key, entry)], { ...contextOf(voice), variants: 4, wish, neighbours });
+  const answers = Array.isArray(output[key]) ? output[key] as unknown[] : [];
+  return [...new Set(answers.filter((answer): answer is string => isValidText(answer) && compatible(entry, answer)))].slice(0, 4);
+}
+
+export type Sample = { key: string; kind: Text["kind"]; source: string; now: string | null; then: string | null };
+
+/** Neighbouring texts from one part of the app that show a voice well: those with glossary terms first. */
+export function sampleKeys(catalog: Catalog, values: Map<string, string>, glossary: Record<string, string>, skip: number, size = 6): string[] {
+  const keys = Object.entries(catalog.entries).filter(([, entry]) => entry.kind !== "local").map(([key]) => key).sort();
+  const parts = partsOf(keys);
+  const terms = Object.keys(glossary).map(term => term.toLowerCase());
+  const places = new Map<string, { keys: string[]; score: number }>();
+  for (const key of keys) {
+    const entry = catalog.entries[key]!;
+    if (entry.kind === "local") continue;
+    const part = parts.get(key)!;
+    const place = places.get(part) ?? { keys: [], score: 0 };
+    const words = entry.source.split(/\s+/).length;
+    place.keys.push(key);
+    place.score += Math.min(words, 12) / 12 + (terms.some(term => entry.source.toLowerCase().includes(term)) ? 2 : 0) + (values.has(key) ? 3 : 0);
+    places.set(part, place);
+  }
+  const ranked = [...places.values()].filter(place => place.keys.length >= 2).sort((a, b) => b.score / b.keys.length - a.score / a.keys.length);
+  const place = ranked.length ? ranked[skip % ranked.length]! : { keys, score: 0 };
+  // Whole little scenes (title, sentence, button) tell more than single texts.
+  const scenes = new Map<string, string[]>();
+  for (const key of place.keys) scenes.set(placeOf(key), [...scenes.get(placeOf(key)) ?? [], key]);
+  return [...scenes.values()].sort((a, b) => b.length - a.length).flat().slice(0, size);
+}
+
+/** Real texts as they are and as a changed voice would say them. Nothing is saved. */
+export async function previewVoice(db: SQL, translate: Translator, project: string, voice: Voice, skip: number): Promise<{ part: string; samples: Sample[] } | undefined> {
+  const catalogId = await latestCatalogId(db, project);
+  const catalog = catalogId && await loadCatalog(db, project, catalogId);
+  if (!catalog) return undefined;
+  const read = async (locale: string) => new Map((locale ? await db`SELECT key, value FROM drafts
+    WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string; value: string }[] : []).map(row => [row.key, row.value]));
+  const [own, parent] = await Promise.all([read(voice.locale), read(voice.parentLocale)]);
+  const values = own.size ? own : parent;
+  const keys = sampleKeys(catalog, values, voice.glossary, skip);
+  const output = await translate(catalog.sourceLocale, voice.locale, keys.map(key => translationInput(key, catalog.entries[key]!)), contextOf(voice));
+  const { good } = sortAnswers(catalog, keys, output, voice);
+  const parts = partsOf(Object.keys(catalog.entries));
+  return {
+    part: parts.get(keys[0] ?? "") ?? "",
+    samples: keys.map(key => {
+      const entry = catalog.entries[key]!;
+      return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: values.get(key) ?? null, then: good[key]?.value ?? null };
+    }),
+  };
+}

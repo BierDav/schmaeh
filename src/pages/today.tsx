@@ -1,0 +1,283 @@
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { plain, type Text } from "../../shared/texts";
+import { actionUrl, callAction, pushToast } from "../live";
+import { auth, loadWorkspace, refreshWorkspace, unsentTexts, workspace, workspaceError, type Happening, type ProjectState } from "../data";
+import { reasonFor } from "../desk";
+import { t } from "../i18n";
+import { problemText } from "../problems";
+import { reportOf, type Item, type Place } from "../report";
+import { newLanguageUrl, roundUrl, settingsUrl, textsUrl } from "../router";
+import { sayError } from "../text-actions";
+import { Failed, Icon, Progress, projectName, Said, Sign, tn, Waiting, when } from "../ui";
+import { ConnectPage } from "./connect";
+
+const writes = { ownedWrite: true };
+const kindOf = (value: string): Text["kind"] => (/\{\w+, (plural|select)/.test(value) ? "icu" : /\{\{/.test(value) ? "template" : "text");
+
+export async function translate(places: Place[]) {
+  try {
+    await Promise.all(places.map(({ project, language }) => callAction("languages.translate", { project: project.project, locale: language.locale })));
+    pushToast(tn("aiStarted", places.reduce((sum, place) => sum + place.language.missing, 0)), "success");
+    // The agent takes a moment to appear.
+    setTimeout(refreshWorkspace, 400);
+  } catch (cause) { sayError(cause); }
+}
+
+export async function fetchTexts(project: ProjectState) {
+  try {
+    if (project.languages.length) await callAction("maintenance.run", { project: project.project });
+    else {
+      const { entries }: { entries: number } = await callAction("projects.sync", { project: project.project });
+      pushToast(tn("fetched", entries, { project: projectName(project.project) }), "success");
+    }
+    setTimeout(refreshWorkspace, 300);
+  } catch (cause) { refreshWorkspace(); sayError(cause); }
+}
+
+const putAside = async (item: Item, amount?: number) => {
+  try { await callAction("workspace.set-aside", { item: item.id, amount }); await loadWorkspace(); } catch (cause) { sayError(cause); }
+};
+
+export function Running(props: { place: Place; sign?: boolean }) {
+  const run = () => props.place.language.run!;
+  const stop = async () => {
+    try { await callAction("jobs.cancel", { project: props.place.project.project, job: run().id }); refreshWorkspace(); } catch (cause) { sayError(cause); }
+  };
+  return (
+    <li class="running">
+      <p class="where"><Show when={props.sign}><Sign project={props.place.project.project} link /></Show> {props.place.language.name}</p>
+      <p><strong>{t("aiWriting")}</strong> {t("aiWritingDone", { done: run().done, total: run().total })}</p>
+      <Progress done={run().done} total={run().total} label={t("aiWriting")} />
+      <button type="button" class="link" onClick={() => void stop()}>{t("stop")}</button>
+    </li>
+  );
+}
+
+function ItemRow(props: { item: Item; sign: boolean; aside?: boolean }) {
+  const [busy, setBusy] = createSignal(false, writes);
+  const act = (task: () => Promise<unknown>) => { setBusy(true); void task().finally(() => setBusy(false)); };
+  const later = () => (
+    <button type="button" class="plain later" onClick={() => void putAside(props.item, props.aside ? undefined : props.item.amount)}>{props.aside ? t("bringBack") : t("notNow")}</button>
+  );
+  const heading = (project: string, language?: string) => (
+    <p class="where"><Show when={props.sign}><Sign project={project} link /></Show> {language}</p>
+  );
+  const item = props.item;
+  switch (item.kind) {
+    case "ai": {
+      const why = problemText(item.trouble.code);
+      return (
+        <li class="item" data-kind="trouble">
+          <div class="wheres"><For each={item.places}>{place => heading(place.project.project, place.language.name)}</For></div>
+          <h3>{tn("aiTrouble", item.amount)}</h3>
+          <p>{why.what} {t("happenedAt", { when: when(item.trouble.at) })} {why.todo}</p>
+          <div class="actions">
+            <Show when={why.help === "account"} fallback={<button type="button" class="primary" disabled={busy()} onClick={() => act(() => translate(item.places))}>{t("tryAgain")}</button>}>
+              <a class="button primary" href="/account#ai">{t("openAiSettings")}</a>
+              <button type="button" disabled={busy()} onClick={() => act(() => translate(item.places))}>{t("tryAgain")}</button>
+            </Show>
+            <Show when={item.places.length === 1}><a class="button" href={roundUrl(item.places[0]!.project.project, item.places[0]!.language.locale, "missing")}>{t("writeYourself")}</a></Show>
+            {later()}
+          </div>
+        </li>
+      );
+    }
+    case "git": {
+      const why = problemText(item.trouble.code, { repo: `${item.project.owner}/${item.project.repo}` });
+      return (
+        <li class="item" data-kind="trouble">
+          {heading(item.project.project)}
+          <h3>{t("gitTrouble")}</h3>
+          <p>{why.what} {t("happenedAt", { when: when(item.trouble.at) })} {why.todo}</p>
+          <div class="actions">
+            <Show when={why.help === "signin"}><a class="button primary" href={actionUrl("auth.login")}>{t("signInAgain")}</a></Show>
+            <Show when={why.help === "settings"}><a class="button primary" href={settingsUrl(item.project.project)}>{t("openProjectSettings")}</a></Show>
+            <button type="button" class={why.help === "retry" ? "primary" : ""} disabled={busy()} onClick={() => act(() => fetchTexts(item.project))}>{t("tryAgain")}</button>
+            {later()}
+          </div>
+        </li>
+      );
+    }
+    case "look": {
+      const { project, language } = item.place;
+      return (
+        <li class="item" data-kind="look">
+          {heading(project.project, language.name)}
+          <h3>{tn("lookTitle", item.amount)}</h3>
+          <Show when={language.rejected}><p>{tn("lookMissing", language.rejected)}</p></Show>
+          <Show when={language.examples.length}>
+            <ul class="examples">
+              <For each={language.examples}>{example => (
+                <li>
+                  <a href={roundUrl(project.project, language.locale, "look", example.key)}>
+                    <Said kind={kindOf(example.value)} value={example.value} lang={language.locale} quote />
+                    <span>{reasonFor(example.concern)}</span>
+                  </a>
+                </li>
+              )}</For>
+            </ul>
+          </Show>
+          <div class="actions">
+            <a class="button primary" href={roundUrl(project.project, language.locale, "look")}>{tn("lookAction", item.amount)}</a>
+            {later()}
+          </div>
+        </li>
+      );
+    }
+    case "empty":
+      return (
+        <li class="item" data-kind="start">
+          {heading(item.project.project)}
+          <h3>{t("fetchTitle")}</h3>
+          <p>{t("fetchText")}</p>
+          <div class="actions"><button type="button" class="primary" disabled={busy()} onClick={() => act(() => fetchTexts(item.project))}>{busy() ? t("fetching") : t("fetchAction")}</button>{later()}</div>
+        </li>
+      );
+    case "language":
+      return (
+        <li class="item" data-kind="start">
+          {heading(item.project.project)}
+          <h3>{t("noLanguageTitle")}</h3>
+          <p>{tn("noLanguageText", item.project.texts ?? 0)}</p>
+          <div class="actions"><a class="button primary" href={newLanguageUrl(item.project.project)}>{t("addLanguage")}</a>{later()}</div>
+        </li>
+      );
+    case "missing": {
+      const { project, language } = item.place;
+      const parent = project.languages.find(other => other.locale === language.parentLocale);
+      return (
+        <li class="item" data-kind="missing">
+          {heading(project.project, language.name)}
+          <h3>{tn("missingTitle", item.amount, { language: language.name })}</h3>
+          <p>{parent ? t("seeInstead", { language: parent.name }) : t("seeEnglish")}</p>
+          <div class="actions">
+            <button type="button" class="primary" disabled={busy()} onClick={() => act(() => translate([item.place]))}>{t("letAi")}</button>
+            <a class="button" href={roundUrl(project.project, language.locale, "missing")}>{t("writeYourself")}</a>
+            {later()}
+          </div>
+        </li>
+      );
+    }
+  }
+}
+
+export function Items(props: { items: Item[]; sign: boolean; aside?: boolean }) {
+  return <ul class="items"><For each={props.items} keyed={item => `${item.id} ${item.amount}`}>{item => <>{ItemRow({ item: item(), sign: props.sign, aside: props.aside })}</>}</For></ul>;
+}
+
+export function Lately(props: { items: Happening[]; sign?: boolean }) {
+  const takeBack = async (item: Happening) => {
+    try {
+      if (item.what === "run") await callAction("jobs.undo", { project: item.project, job: item.id });
+      else await callAction("texts.undo", { project: item.project, locale: item.locale, key: item.key });
+      pushToast(t("undone", { project: projectName(item.project) }), "success");
+      refreshWorkspace();
+    } catch (cause) { sayError(cause); }
+  };
+  const latestOf = (item: Happening) => item.what === "text" && props.items.find(other => other.what === "text" && other.project === item.project && other.locale === item.locale && other.key === item.key) === item;
+  return (
+    <ol class="lately">
+      <For each={props.items} fallback={<li class="hint">{t("latelyEmpty")}</li>}>{item => (
+        <li>
+          <p>
+            {item.what === "run"
+              ? item.status === "error" ? tn("ranFailed", item.failed) : item.status === "cancelled" ? tn("ranStopped", item.written) : item.written ? tn("ranWrote", item.written) : t("ranCarried")
+              : <a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind={kindOf(item.value)} value={item.value} lang={item.locale} quote /></a>}
+          </p>
+          <p class="hint">
+            {t(item.what === "text" ? (item.author ? "latelyBy" : "latelyIn") : "latelyIn", { name: item.what === "text" ? item.author ?? "" : "", place: props.sign ? `${projectName(item.project)}, ${item.language}` : item.language, when: when(item.at) })}
+            <Show when={item.what === "run" ? item.undoable : latestOf(item)}> <button type="button" class="link" onClick={() => void takeBack(item)}>{t("undo")}</button></Show>
+          </p>
+        </li>
+      )}</For>
+    </ol>
+  );
+}
+
+function headline(count: number, running: number): string {
+  if (count) return tn("headline", count);
+  return running ? t("headlineRunning") : t("headlineNothing");
+}
+
+export function TodayPage() {
+  const report = createMemo(() => { const data = workspace(); return data && reportOf(data); });
+  const quiet = createMemo(() => {
+    const data = workspace(), now = report();
+    if (!data || !now) return [];
+    const busy = new Set([...now.needsYou, ...now.setAside].flatMap(item => (item.kind === "ai" ? item.places.map(place => place.project.project) : "place" in item ? [item.place.project.project] : [item.project.project])));
+    return data.projects.filter(project => !busy.has(project.project) && !project.languages.some(language => language.run || language.unseen));
+  });
+  const firstName = () => (auth()?.user?.name ?? auth()?.user?.username ?? "").split(" ")[0];
+  return (
+    <Show when={workspace()} fallback={<Show when={workspaceError()} fallback={<div class="page"><Waiting /></div>}><div class="page"><Failed what={workspaceError()} retry={() => void loadWorkspace()} /></div></Show>}>
+      {data => (
+        <Show when={data().projects.length} fallback={<ConnectPage first />}>
+          <div class="page today">
+            <div class="report">
+              <h1 class="headline"><span>{firstName() ? t("hello", { name: firstName()! }) : t("helloAll")}.</span> {headline(report()!.needsYou.length, report()!.running.length)}.</h1>
+
+              <Show when={unsentTexts().length}>
+                <section class="unfinished">
+                  <h2>{t("unfinishedTitle")}</h2>
+                  <ul>
+                    <For each={unsentTexts().slice(0, 3)}>{item => (
+                      <li><a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind="text" value={plain(kindOf(item.value), item.value)} lang={item.locale} quote /><span>{projectName(item.project)}</span></a></li>
+                    )}</For>
+                  </ul>
+                </section>
+              </Show>
+
+              <Show when={report()!.running.length}>
+                <ul class="items"><For each={report()!.running} keyed={place => place.language.run!.id}>{place => <Running place={place()} sign />}</For></ul>
+              </Show>
+
+              <Items items={report()!.needsYou} sign />
+
+              <Show when={report()!.unread.length}>
+                <section class="calm">
+                  <h2>{t("unreadTitle")}</h2>
+                  <p class="hint">{t("unreadText")}</p>
+                  <ul class="plain-rows">
+                    <For each={report()!.unread}>{place => (
+                      <li>
+                        <p class="where"><Sign project={place.project.project} link /> {place.language.name}</p>
+                        <p>{tn("unreadCount", place.language.unseen)}, {t("lastWritten", { when: when(place.language.lastWrittenAt) })}</p>
+                        <a class="button" href={textsUrl(place.project.project, place.language.locale, { show: "unread" })}>{t("readThem")}</a>
+                      </li>
+                    )}</For>
+                  </ul>
+                </section>
+              </Show>
+
+              <Show when={quiet().length}>
+                <section class="calm">
+                  <h2>{t("quietTitle")}</h2>
+                  <ul class="plain-rows">
+                    <For each={quiet()}>{project => (
+                      <li>
+                        <p class="where"><Sign project={project.project} link /></p>
+                        <p>{tn("quietText", project.texts ?? 0, { languages: project.languages.map(language => language.name).join(", ") })}</p>
+                      </li>
+                    )}</For>
+                  </ul>
+                </section>
+              </Show>
+
+              <Show when={report()!.setAside.length}>
+                <details class="aside">
+                  <summary>{tn("asideTitle", report()!.setAside.length)} <Icon name="down" size={12} /></summary>
+                  <Items items={report()!.setAside} sign aside />
+                </details>
+              </Show>
+            </div>
+
+            <aside class="side" aria-label={t("latelyTitle")}>
+              <h2>{t("latelyTitle")}</h2>
+              <Lately items={data().lately.slice(0, 8)} sign />
+            </aside>
+          </div>
+        </Show>
+      )}
+    </Show>
+  );
+}

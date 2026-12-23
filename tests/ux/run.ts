@@ -3,7 +3,7 @@ import { SQL } from "bun";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Impossible, launchBrowser, User } from "./browser";
+import { Impossible, launchBrowser, quiet, User, watch } from "./browser";
 import { startFakes } from "./fakes";
 import { seed } from "./seed";
 import { addSession, admin, build, cookieFor, copyDatabase, migrate, repoRoot, startApp, startPostgres } from "./stack";
@@ -55,7 +55,7 @@ async function runTask(id: number): Promise<Result> {
   const user = new User(page, paths.screenOf);
   const world: World = {
     user, app, db, control: fakes.control,
-    newTab: async url => { const tab = await context.newPage(); await tab.goto(url); await tab.waitForLoadState("networkidle").catch(() => {}); return tab; },
+    newTab: async url => { const tab = await context.newPage(); watch(tab); await tab.goto(url); await quiet(tab); return tab; },
     live: async (project, locale, key) => {
       const { catalog } = await app.api(`/api/projects/${project}/latest`);
       const base = `${app.url}/v1/projects/${project}/channels/stable/catalogs/${catalog}`;

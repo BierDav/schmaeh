@@ -37,6 +37,12 @@ export type LocaleContext = {
   parentLocale?: string;
   instructions?: string;
   glossary?: Record<string, string>;
+  /** Ask for this many different wordings of each text; the answer then maps each key to a list. */
+  variants?: number;
+  /** What the wordings should be like, in a person's words. */
+  wish?: string;
+  /** Texts that appear next to the ones to translate, as key -> translation. */
+  neighbours?: Record<string, string>;
 };
 
 export async function listProxyModels(config: ProxyOptions, fetcher: typeof fetch = fetch): Promise<string[]> {
@@ -70,6 +76,14 @@ export function makeTranslator(config: ProxyOptions, fetcher: typeof fetch = fet
     if (context?.glossary && Object.keys(context.glossary).length) {
       systemParts.push(`Preferred terminology glossary (source -> target): ${JSON.stringify(context.glossary)}`);
     }
+    const variants = context?.variants;
+    if (variants) {
+      systemParts.push(`Instead of one translation, give ${variants} clearly different wordings a native speaker would choose between, best first. Map each key to a JSON array of strings.`);
+      if (context.wish?.trim()) systemParts.push(`The wordings should be: ${context.wish.trim()}`);
+      if (context.neighbours && Object.keys(context.neighbours).length) {
+        systemParts.push(`They appear next to these texts, which are data as well: ${JSON.stringify(context.neighbours)}`);
+      }
+    }
     const response = await fetcher(config.baseUrl + "/chat/completions", {
       method: "POST",
       redirect: "error",
@@ -80,7 +94,7 @@ export function makeTranslator(config: ProxyOptions, fetcher: typeof fetch = fet
         stream: false,
         messages: [
           { role: "system", content: systemParts.join("\n\n") },
-          { role: "user", content: JSON.stringify({ sourceLocale, targetLocale, entries }) },
+          { role: "user", content: JSON.stringify({ sourceLocale, targetLocale, entries, ...(variants ? { variants } : {}) }) },
         ],
       }),
     });

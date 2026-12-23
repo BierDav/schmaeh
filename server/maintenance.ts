@@ -1,14 +1,20 @@
 import type { SQL } from "bun";
-import type { LocaleContext, makeTranslator, TranslationInput } from "./ai";
+import type { makeTranslator } from "./ai";
 import { getFederatedAccessToken, latestSession, maintainLogins, type GitProvider, type OAuthProviderConfig, type SessionRecord } from "./auth";
 import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
-import { canonical, compatible, placeholders, wellFormed, type Bundle, type Catalog, type Messages } from "../packages/client/src/protocol";
+import { aiProblem, NO_AI, problemOf, type Problem } from "./problems";
+import { contextOf, entrySignature, isValidText, markReplaced, publishLocaleBundle, sha, sortAnswers, translationInput, writeTexts, type Voice } from "./texts";
+import { canonical, compatible, type Catalog } from "../packages/client/src/protocol";
 import { createCatalog, channel as selfChannel, project as selfProject } from "../src/i18n/catalog";
 import selfEnglish from "../src/i18n/en.json";
 
-const sha = (input: string) => new Bun.CryptoHasher("sha256").update(input).digest("hex");
 const activeJobControllers = new Map<string, AbortController>();
+/** `project locale` pairs an agent of this server is working on; a second one would do the same work twice. */
+const busyLanguages = new Set<string>();
+
+/** Longer than any AI request takes. An agent that has not moved for this long died with its server. */
+export const STALE_MINUTES = 5;
 
 export async function cancelTranslationJob(db: SQL, project: string, jobId: string): Promise<boolean> {
   const controller = activeJobControllers.get(jobId);
@@ -49,14 +55,6 @@ async function appendJobLog(
   }
 }
 
-function entrySignature(catalog: Catalog, key: string) {
-  return sha(canonical({ key, sourceLocale: catalog.sourceLocale, entry: catalog.entries[key] }));
-}
-
-function isValidText(input: unknown): input is string {
-  return typeof input === "string" && input.length <= 16_384 && !input.includes("\0") && wellFormed(input);
-}
-
 /** Group keys by top-level namespace into chunks of up to 50 keys and 18k chars. */
 function chunkByNamespace(catalog: Catalog, keys: string[]): string[][] {
   const byNs = new Map<string, string[]>();
@@ -87,31 +85,7 @@ function chunkByNamespace(catalog: Catalog, keys: string[]): string[][] {
   return chunks;
 }
 
-/** Publish all saved translations for a locale directly to the project's delivery channel. */
-export async function publishLocaleBundle(
-  db: SQL,
-  project: string,
-  channel: string,
-  catalogId: string,
-  locale: string,
-): Promise<number> {
-  const rows = await db`SELECT key, value FROM drafts
-    WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string; value: string }[];
-  if (!rows.length) return 0;
-  const messages: Messages = Object.create(null);
-  for (const { key, value } of rows) messages[key] = value;
-  const bundle: Bundle = { v: 1, catalog: catalogId, locale, messages };
-  const serialized = canonical(bundle);
-  const bundleId = sha(serialized);
-  await db.begin(async tx => {
-    await tx`INSERT INTO bundles (project, channel, catalog, locale, digest, body)
-      VALUES (${project}, ${channel}, ${catalogId}, ${locale}, ${bundleId}, ${serialized}) ON CONFLICT DO NOTHING`;
-    await tx`INSERT INTO releases (project, channel, catalog, locale, digest)
-      VALUES (${project}, ${channel}, ${catalogId}, ${locale}, ${bundleId})
-      ON CONFLICT (project, channel, catalog, locale) DO UPDATE SET digest = excluded.digest`;
-  });
-  return rows.length;
-}
+type LocaleRow = { locale: string; name: string; parent_locale: string; instructions: string; glossary: Record<string, string> };
 
 async function translateSingleLocale(
   db: SQL,
@@ -119,20 +93,42 @@ async function translateSingleLocale(
   channel: string,
   catalog: Catalog,
   catalogId: string,
-  loc: { locale: string; name: string; parent_locale: string; instructions: string; glossary: Record<string, string> },
+  loc: LocaleRow,
   translate: ReturnType<typeof makeTranslator> | undefined,
   onProgress?: (summary: string) => Promise<void>,
-): Promise<{ drafted: number; reused: number }> {
+  /** Write AI's own texts again instead of the missing ones, after the voice changed. */
+  rewrite = false,
+): Promise<{ drafted: number; reused: number; problem?: Problem }> {
   if (loc.locale === catalog.sourceLocale) return { drafted: 0, reused: 0 };
+  const busyKey = `${project} ${loc.locale}`;
+  if (busyLanguages.has(busyKey)) return { drafted: 0, reused: 0 };
+  busyLanguages.add(busyKey);
+  try {
+    return await translateLocale(db, project, channel, catalog, catalogId, loc, translate, onProgress, rewrite);
+  } finally {
+    busyLanguages.delete(busyKey);
+  }
+}
 
+async function translateLocale(
+  db: SQL,
+  project: string,
+  channel: string,
+  catalog: Catalog,
+  catalogId: string,
+  loc: LocaleRow,
+  translate: ReturnType<typeof makeTranslator> | undefined,
+  onProgress: ((summary: string) => Promise<void>) | undefined,
+  rewrite: boolean,
+): Promise<{ drafted: number; reused: number; problem?: Problem }> {
   const translatableKeys = Object.entries(catalog.entries)
     .filter(([, entry]) => entry.kind !== "local")
     .map(([key]) => key);
 
-  const existingRows = await db`SELECT key FROM drafts
-    WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale}` as { key: string }[];
-  const existing = new Set(existingRows.map(r => r.key));
-  const missing = translatableKeys.filter(k => !existing.has(k));
+  const existingRows = await db`SELECT key, origin FROM drafts
+    WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale}` as { key: string; origin: string | null }[];
+  const existing = new Map(existingRows.map(r => [r.key, r.origin]));
+  const missing = translatableKeys.filter(k => (rewrite ? existing.get(k) === "ai" : !existing.has(k)));
   if (!missing.length) return { drafted: 0, reused: 0 };
 
   const jobId = crypto.randomUUID();
@@ -140,39 +136,42 @@ async function translateSingleLocale(
   activeJobControllers.set(jobId, controller);
   await db`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, failed_keys, current_chunk, total_chunks, message, logs)
     VALUES (${jobId}, ${project}, ${loc.locale}, ${loc.name}, 'running', ${missing.length}, 0, 0, 0, 0, ${`Preparing ${missing.length.toLocaleString()} keys…`}, '[]'::jsonb)`;
-  await appendJobLog(db, project, jobId, { level: "info", msg: `Started agent for ${loc.name} (${loc.locale}) — ${missing.length.toLocaleString()} missing keys.` });
+  await appendJobLog(db, project, jobId, { level: "info", msg: `Started agent for ${loc.name} (${loc.locale}) — ${missing.length.toLocaleString()} ${rewrite ? "texts to rewrite" : "missing keys"}.` });
   emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
 
+  const at = { project, catalogId, catalog, locale: loc.locale };
+  const voice: Voice = { locale: loc.locale, name: loc.name, parentLocale: loc.parent_locale || "", instructions: loc.instructions || "", glossary: loc.glossary ?? {} };
   let reused = 0;
   let drafted = 0;
   let failed = 0;
+  let problem: Problem | undefined;
 
   try {
-    // 1. Reuse translation memory first
-    const signatures = missing.map(k => entrySignature(catalog, k));
-    const memory = await db`SELECT DISTINCT ON (key) key, value FROM drafts
-      WHERE project = ${project} AND locale = ${loc.locale} AND source_signature = ANY(${signatures}::text[])
-      ORDER BY key, catalog` as { key: string; value: string }[];
-    const reusedMap: Messages = Object.fromEntries(memory.map(r => [r.key, r.value]));
-    const reusedRows = Object.entries(reusedMap)
-      .filter(([k, v]) => isValidText(v) && compatible(catalog.entries[k]!, v))
-      .map(([k, v]) => ({
-        project,
-        catalog: catalogId,
-        locale: loc.locale,
-        key: k,
-        source_signature: entrySignature(catalog, k),
-        value: v,
-        reviewed: true,
-      }));
-    if (reusedRows.length) {
-      await db`INSERT INTO drafts ${db(reusedRows)} ON CONFLICT DO NOTHING`;
-      reused = reusedRows.length;
+    // 1. Reuse translation memory first, with everything known about each text
+    const known = new Set<string>();
+    if (!rewrite) {
+      const signatures = missing.map(k => entrySignature(catalog, k));
+      const memory = await db`SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by FROM drafts
+        WHERE project = ${project} AND locale = ${loc.locale} AND source_signature = ANY(${signatures}::text[])
+        ORDER BY key, updated_at DESC NULLS LAST, catalog` as ({ key: string; value: string } & Record<string, unknown>)[];
+      const reusedRows = memory
+        .filter(({ key, value }) => isValidText(value) && compatible(catalog.entries[key]!, value))
+        .map(row => ({ ...row, project, catalog: catalogId, locale: loc.locale, source_signature: entrySignature(catalog, row.key), reviewed: true }));
+      if (reusedRows.length) {
+        await db`INSERT INTO drafts ${db(reusedRows)} ON CONFLICT DO NOTHING`;
+        reused = reusedRows.length;
+        for (const { key } of memory) known.add(key);
+      }
     }
 
     // 2. Chunked AI translation for novel missing keys
-    const novel = missing.filter(k => !Object.hasOwn(reusedMap, k));
+    const novel = missing.filter(k => !known.has(k));
     const chunks = novel.length && translate ? chunkByNamespace(catalog, novel) : [];
+    if (novel.length && !translate) {
+      failed = novel.length;
+      problem = "ai_missing";
+      await appendJobLog(db, project, jobId, { level: "error", msg: NO_AI });
+    }
     await db`UPDATE translation_jobs
       SET completed_keys = ${reused}, total_chunks = ${chunks.length},
           message = ${chunks.length ? `Running ${chunks.length} chunks…` : "Reused from translation memory"},
@@ -180,12 +179,6 @@ async function translateSingleLocale(
       WHERE id = ${jobId}`;
 
     if (novel.length && translate) {
-      const localeContext: LocaleContext = {
-        name: loc.name,
-        parentLocale: loc.parent_locale || undefined,
-        instructions: loc.instructions || undefined,
-        glossary: loc.glossary && Object.keys(loc.glossary).length ? loc.glossary : undefined,
-      };
       for (let i = 0; i < chunks.length; i++) {
         if (controller.signal.aborted) break;
         const chunkKeys = chunks[i]!;
@@ -196,35 +189,34 @@ async function translateSingleLocale(
           WHERE id = ${jobId} AND status = 'running'`;
         if (onProgress) await onProgress(`${loc.name} (${loc.locale}): ${msg}`);
 
-        const inputs: TranslationInput[] = chunkKeys.map(key => {
-          const entry = catalog.entries[key]!;
-          if (entry.kind === "local") throw new Error("Unexpected local entry");
-          return entry.kind === "icu"
-            ? { key, source: entry.source, format: "icu" as const, args: entry.args }
-            : { key, source: entry.source, format: entry.kind, placeholders: placeholders(entry.source) };
-        });
         try {
-          const output = await translate(catalog.sourceLocale, loc.locale, inputs, localeContext);
+          const output = await translate(catalog.sourceLocale, loc.locale, chunkKeys.map(key => translationInput(key, catalog.entries[key]!)), contextOf(voice));
           if (controller.signal.aborted) break;
-          const rows = chunkKeys.flatMap(key => {
-            const candidate = output[key];
-            return isValidText(candidate) && compatible(catalog.entries[key]!, candidate)
-              ? [{ project, catalog: catalogId, locale: loc.locale, key, source_signature: entrySignature(catalog, key), value: candidate, reviewed: true }]
-              : [];
-          });
-          if (rows.length) {
-            await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING`;
-            drafted += rows.length;
+          const { good, rejected } = sortAnswers(catalog, chunkKeys, output, voice);
+          if (!rewrite) await markReplaced(db, project, loc.locale, good);
+          // Somebody may have written one of them in the meantime. Their text stays.
+          const now = await db`SELECT key, origin FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${loc.locale} AND key IN ${db(chunkKeys)}` as { key: string; origin: string | null }[];
+          for (const { key, origin } of now) if (!rewrite || origin !== "ai") delete good[key];
+          const kept = now.filter(row => !rewrite || row.origin !== "ai").length;
+          await writeTexts(db, at, good, { origin: "ai", author: null, jobId });
+          if (!rewrite) {
+            for (const [key, value] of Object.entries(rejected)) {
+              await db`INSERT INTO rejected_texts (project, catalog, locale, key, value) VALUES (${project}, ${catalogId}, ${loc.locale}, ${key}, ${value})
+                ON CONFLICT (project, catalog, locale, key) DO UPDATE SET value = excluded.value, rejected_at = now()`;
+            }
           }
-          const chunkFailed = chunkKeys.length - rows.length;
+          const saved = Object.keys(good).length;
+          drafted += saved + kept;
+          const chunkFailed = chunkKeys.length - saved - kept;
           failed += chunkFailed;
           await appendJobLog(db, project, jobId, {
             level: chunkFailed ? "warn" : "info",
-            msg: `Chunk ${i + 1}/${chunks.length} (${ns}): saved ${rows.length}/${chunkKeys.length}${chunkFailed ? `, ${chunkFailed} rejected` : ""}.`,
+            msg: `Chunk ${i + 1}/${chunks.length} (${ns}): saved ${saved}/${chunkKeys.length}${chunkFailed ? `, ${chunkFailed} rejected` : ""}.`,
           });
         } catch (chunkErr) {
           if (controller.signal.aborted) break;
           failed += chunkKeys.length;
+          problem = aiProblem(chunkErr);
           await appendJobLog(db, project, jobId, {
             level: "error",
             msg: `Chunk ${i + 1}/${chunks.length} (${ns}) failed: ${chunkErr instanceof Error ? chunkErr.message : "error"}`,
@@ -242,20 +234,25 @@ async function translateSingleLocale(
       await appendJobLog(db, project, jobId, { level: "info", msg: `Published bundle to channel '${channel}'.` });
     }
     if (controller.signal.aborted) {
+      emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
       return { drafted, reused };
     }
-    const doneMsg = `Completed: ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused${failed ? ` (${failed} failed)` : ""}`;
+    // An agent that translated nothing has not completed anything.
+    const status = failed && problem && drafted + reused === 0 ? "error" : "completed";
+    const doneMsg = status === "error"
+      ? `Failed: none of ${failed.toLocaleString()} texts could be translated`
+      : `Completed: ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused${failed ? ` (${failed} failed)` : ""}`;
     await db`UPDATE translation_jobs
-      SET status = 'completed', completed_keys = ${reused + drafted}, failed_keys = ${failed},
+      SET status = ${status}, completed_keys = ${reused + drafted}, failed_keys = ${failed}, reused_keys = ${reused}, problem = ${problem ?? null},
           message = ${doneMsg}, updated_at = now(), finished_at = now()
       WHERE id = ${jobId} AND status = 'running'`;
-    await appendJobLog(db, project, jobId, { level: "info", msg: doneMsg });
+    await appendJobLog(db, project, jobId, { level: status === "error" ? "error" : "info", msg: doneMsg });
     emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
-    return { drafted, reused };
+    return { drafted, reused, problem };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : "Translation failed";
     await db`UPDATE translation_jobs
-      SET status = 'error', message = ${errMsg.slice(0, 400)}, updated_at = now(), finished_at = now()
+      SET status = 'error', message = ${errMsg.slice(0, 400)}, problem = 'unknown', updated_at = now(), finished_at = now()
       WHERE id = ${jobId} AND status = 'running'`;
     await appendJobLog(db, project, jobId, { level: "error", msg: errMsg });
     emitProjectEvent(project, { type: "overview", locale: loc.locale, jobId });
@@ -270,7 +267,7 @@ export async function translateLocaleRemaining(
   db: SQL,
   project: string,
   targetLocale: string,
-  options: { translate?: ReturnType<typeof makeTranslator> },
+  options: { translate?: ReturnType<typeof makeTranslator>; rewrite?: boolean },
 ): Promise<{ ok: boolean; summary: string }> {
   const [conn] = await db`SELECT project, default_channel FROM project_connections WHERE project = ${project}`;
   if (!conn) return { ok: false, summary: "Project not found" };
@@ -296,20 +293,12 @@ export async function translateLocaleRemaining(
       }
     : { locale: targetLocale, name: targetLocale, parent_locale: "", instructions: "", glossary: {} };
 
-  if (!options.translate) {
-    const msg = "Configure an AI proxy and model in your account settings (or CLIPROXY_* on the server) to run AI translation";
-    await db`UPDATE project_connections
-      SET last_maintenance_at = now(), last_maintenance_status = 'error', last_maintenance_summary = ${msg}
-      WHERE project = ${project}`;
-    return { ok: false, summary: msg };
-  }
-
   await db`UPDATE project_connections
     SET last_maintenance_status = 'running', last_maintenance_summary = ${`Starting translation for ${loc.name} (${loc.locale})…`}
     WHERE project = ${project}`;
 
   try {
-    const { drafted, reused } = await translateSingleLocale(
+    const { drafted, reused, problem } = await translateSingleLocale(
       db,
       project,
       conn.default_channel as string,
@@ -320,12 +309,14 @@ export async function translateLocaleRemaining(
       async summary => {
         await db`UPDATE project_connections SET last_maintenance_summary = ${summary} WHERE project = ${project}`;
       },
+      options.rewrite,
     );
-    const summary = `Translated ${loc.name} (${loc.locale}): ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused`;
+    const ok = !problem;
+    const summary = problem === "ai_missing" && !drafted ? NO_AI : `Translated ${loc.name} (${loc.locale}): ${drafted.toLocaleString()} AI + ${reused.toLocaleString()} reused`;
     await db`UPDATE project_connections
-      SET last_maintenance_at = now(), last_maintenance_status = 'ok', last_maintenance_summary = ${summary}
+      SET last_maintenance_at = now(), last_maintenance_status = ${ok ? "ok" : "error"}, last_maintenance_summary = ${summary}
       WHERE project = ${project}`;
-    return { ok: true, summary };
+    return { ok, summary };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Translation failed";
     await db`UPDATE project_connections
@@ -354,7 +345,9 @@ export async function runProjectMaintenance(
   await db`UPDATE project_connections
     SET last_maintenance_status = 'running', last_maintenance_summary = 'Syncing repository…'
     WHERE project = ${project}`;
+  emitProjectEvent(project, { type: "overview" });
 
+  let synced = false;
   try {
     const provider = conn.provider as GitProvider;
     const session = options.session ?? await latestSession(db, conn.created_by as string | null);
@@ -386,15 +379,20 @@ export async function runProjectMaintenance(
         ON CONFLICT DO NOTHING`;
     });
 
+    await db`UPDATE project_connections SET synced_at = now(), problem = NULL WHERE project = ${project}`;
+    synced = true;
+    emitProjectEvent(project, { type: "overview" });
+
     const shouldTranslate = Boolean(options.forceTranslate || conn.auto_translate_enabled);
     let totalDrafted = 0;
     let totalReused = 0;
     let localesProcessed = 0;
+    let problem: Problem | undefined;
 
     if (shouldTranslate) {
       const translate = await options.translatorFor?.(options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined);
       const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
-        FROM project_locales WHERE project = ${project} ORDER BY locale ASC` as {
+        FROM project_locales WHERE project = ${project} AND removed_at IS NULL ORDER BY locale ASC` as {
           locale: string;
           name: string;
           parent_locale: string;
@@ -405,7 +403,7 @@ export async function runProjectMaintenance(
       for (const loc of locales) {
         if (loc.locale === catalog.sourceLocale) continue;
         localesProcessed++;
-        const { drafted, reused } = await translateSingleLocale(
+        const { drafted, reused, problem: failure } = await translateSingleLocale(
           db,
           project,
           conn.default_channel as string,
@@ -419,6 +417,7 @@ export async function runProjectMaintenance(
         );
         totalDrafted += drafted;
         totalReused += reused;
+        problem ??= failure;
       }
     }
 
@@ -428,16 +427,29 @@ export async function runProjectMaintenance(
     }
     const summary = parts.join(" · ");
     await db`UPDATE project_connections
-      SET last_maintenance_at = now(), last_maintenance_status = 'ok', last_maintenance_summary = ${summary}
+      SET last_maintenance_at = now(), last_maintenance_status = ${problem ? "error" : "ok"}, last_maintenance_summary = ${summary}
       WHERE project = ${project}`;
-    return { ok: true, summary };
+    emitProjectEvent(project, { type: "overview" });
+    return { ok: !problem, summary };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Maintenance failed";
     await db`UPDATE project_connections
-      SET last_maintenance_at = now(), last_maintenance_status = 'error', last_maintenance_summary = ${message.slice(0, 500)}
+      SET last_maintenance_at = now(), last_maintenance_status = 'error', last_maintenance_summary = ${message.slice(0, 500)},
+          problem = ${synced ? null : problemOf(err)}
       WHERE project = ${project}`;
+    emitProjectEvent(project, { type: "overview" });
     return { ok: false, summary: message };
   }
+}
+
+/** Agents die with their server. Without this they would look busy forever and block the schedule. */
+export async function endStaleRuns(db: SQL) {
+  const ended = await db`UPDATE translation_jobs SET status = 'error', problem = 'interrupted', message = 'Interrupted by a server restart', finished_at = updated_at
+    WHERE status = 'running' AND updated_at < now() - make_interval(mins => ${STALE_MINUTES}) RETURNING project` as { project: string }[];
+  await db`UPDATE project_connections p SET last_maintenance_status = 'error', last_maintenance_summary = 'Interrupted by a server restart'
+    WHERE last_maintenance_status = 'running' AND NOT EXISTS (SELECT 1 FROM translation_jobs j WHERE j.project = p.project AND j.status = 'running')
+      AND EXISTS (SELECT 1 FROM translation_jobs j WHERE j.project = p.project AND j.problem = 'interrupted')`;
+  for (const { project } of ended) emitProjectEvent(project, { type: "overview" });
 }
 
 export function startMaintenanceScheduler(
@@ -457,6 +469,7 @@ export function startMaintenanceScheduler(
         await maintainLogins(db, options.auth).catch(err =>
           console.error("Could not maintain logins:", err instanceof Error ? err.message : err));
       }
+      await endStaleRuns(db);
       const due = await db`SELECT project FROM project_connections
         WHERE auto_sync_enabled = true
           AND COALESCE(last_maintenance_status, '') <> 'running'
@@ -500,7 +513,7 @@ export async function syncSelfCatalog(
     }
 
     const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
-      FROM project_locales WHERE project = ${selfProject} ORDER BY locale ASC` as {
+      FROM project_locales WHERE project = ${selfProject} AND removed_at IS NULL ORDER BY locale ASC` as {
         locale: string;
         name: string;
         parent_locale: string;
@@ -508,7 +521,8 @@ export async function syncSelfCatalog(
         glossary: Record<string, string>;
       }[];
 
-    const draftLocales = await db`SELECT DISTINCT locale FROM drafts WHERE project = ${selfProject}` as { locale: string }[];
+    const draftLocales = await db`SELECT DISTINCT locale FROM drafts WHERE project = ${selfProject}
+      AND locale NOT IN (SELECT locale FROM project_locales WHERE project = ${selfProject} AND removed_at IS NOT NULL)` as { locale: string }[];
     const allLocales = new Map(locales.map(l => [l.locale, l]));
     for (const row of draftLocales) {
       if (!allLocales.has(row.locale)) {

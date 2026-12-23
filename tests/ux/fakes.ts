@@ -91,7 +91,7 @@ const soft: [RegExp, string][] = [[/\bnicht\b/g, "ned"], [/\bNicht\b/g, "Ned"], 
 const broad: [RegExp, string][] = [
   ...soft,
   [/\beinen\b/g, "an"], [/\beine\b/g, "a"], [/\bein\b/g, "a"], [/\bEin\b/g, "A"], [/\bEine\b/g, "A"],
-  [/\b[Dd]as\b/g, "des"], [/\bich\b/g, "i"], [/\bIch\b/g, "I"], [/\bwir\b/g, "ma"], [/\bWir\b/g, "Mia"],
+  [/\bdas\b/g, "des"], [/\bDas\b/g, "Des"], [/\bich\b/g, "i"], [/\bIch\b/g, "I"], [/\bwir\b/g, "ma"], [/\bWir\b/g, "Mia"],
   [/\bheute\b/g, "heit"], [/\bHeute\b/g, "Heit"], [/\bnoch\b/g, "no"], [/\bNoch\b/g, "No"], [/\bNochmal\b/g, "No amoi"], [/\bnochmal\b/g, "no amoi"],
   [/\bschon\b/g, "scho"], [/\bwieder\b/g, "wieda"], [/\bwas\b/g, "wos"], [/\bWas\b/g, "Wos"], [/\bhat\b/g, "hot"], [/\bhaben\b/g, "ham"],
   [/\bdein\b/g, "dei"], [/\bDein\b/g, "Dei"], [/\bKorb\b/g, "Kurb"], [/\bKiste\b/g, "Kistl"], [/\bKisten\b/g, "Kistln"], [/\bauf\b/g, "auf"],
@@ -114,7 +114,9 @@ export function imitate(source: string, locale: string, voice: string, glossary:
   const text = everything.get(source);
   if (!locale.startsWith("de")) return `[${locale}] ${source}`;
   if (!text) return source;
-  let out = (slips && text.slip) || text.de;
+  // A model that slips has usually ignored the glossary as well.
+  const slipped = slips && text.slip;
+  let out = slipped || text.de;
   const wanted = voice.toLowerCase();
   if (/formal "?sie|per sie|höflich/.test(wanted)) for (const [from, to] of formal) out = out.replace(from, to);
   if (locale.includes("-x-") || /mundart|dialect|wien/.test(wanted)) {
@@ -122,7 +124,7 @@ export function imitate(source: string, locale: string, voice: string, glossary:
     // Placeholders and the plural syntax are not words.
     out = out.split(/(\{\{\s*\w+\s*\}\}|\{\w+, plural,)/).map((part, i) => (i % 2 ? part : rules.reduce((s, [from, to]) => s.replace(from, to), part))).join("");
   }
-  for (const [term, target] of Object.entries(glossary)) {
+  for (const [term, target] of slipped ? [] : Object.entries(glossary)) {
     const german = germanFor[term.toLowerCase()];
     if (german && source.toLowerCase().includes(term.toLowerCase())) out = out.replace(german, target);
   }
@@ -153,8 +155,8 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
         const warmer = /[.!?}]$/.test(plain) ? plain : `${plain}!`;
         answer[key] = [plain, warmer, shorter, `${plain.replace(/[.!]$/, "")}, gell?`];
       } else {
-        // Asking for a preview of a voice should not repeat an earlier mistake.
-        answer[key] = imitate(source, input.targetLocale, voice, glossary, control.aiSlips && !system.includes("PREVIEW"));
+        // With a handful of texts a model takes its time; slips happen in long batches.
+        answer[key] = imitate(source, input.targetLocale, voice, glossary, control.aiSlips && input.entries.length > 6);
       }
     }
     return json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
