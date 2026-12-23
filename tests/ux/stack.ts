@@ -47,7 +47,8 @@ export async function startPostgres(options: { dir?: string; port?: number } = {
     mkdirSync(dir, { recursive: true });
     run([join(bin, "initdb"), "-D", data, "-U", "ux", "--auth=trust", "--encoding=UTF8", "--locale=C", "--no-sync"]);
   }
-  run([join(bin, "pg_ctl"), "-D", data, "-w", "-l", join(dir, "pg.log"), "-o",
+  const up = existsSync(join(data, "postmaster.pid")) && Bun.spawnSync([join(bin, "pg_ctl"), "-D", data, "status"], { stdout: "ignore", stderr: "ignore" }).success;
+  if (!up) run([join(bin, "pg_ctl"), "-D", data, "-w", "-l", join(dir, "pg.log"), "-o",
     `-p ${port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off -c max_connections=200`, "start"]);
   let running = true;
   const stop = () => {

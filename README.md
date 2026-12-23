@@ -4,6 +4,18 @@ Schmäh reads translation dictionaries from Git and serves published translation
 
 Schmäh uses Solid.js 2.0, Bun, and PostgreSQL. It is licensed under the [Apache License, Version 2.0](LICENSE).
 
+## Use it
+
+- **Today** reports on all your apps at once: what AI could not write and why, which texts are worth a look, what is missing, and what AI wrote that nobody has read. "Not now" puts an item off until there is more of it.
+- **Search** finds a text by what somebody saw in an app, with real values in it, in every app and language (⌘K or `/`). It also jumps to apps and languages.
+- **A text** shows roughly where it appears, who wrote it and when, whether it is live, and what it said before. Type values as you see them ("12,50 €"); Schmäh puts the placeholder there.
+- **One by one** goes through the texts that are worth a look, unread or missing. It can be done with the keyboard alone: `↵` sounds right, `E` change it, `S` skip, `⌘↵` save and go on.
+- **Voice** holds the tone instructions and the glossary of a language. Try a change on real texts before you save it; then AI can rewrite its own texts. Texts written by people stay.
+
+Saving a text puts it live at once, and so does an AI run when it finishes. Every change can be taken back. Schmäh marks AI's texts as worth a look when they break the glossary, use "Sie" where the voice says "du", are much too long for a button, are still English, may have picked the wrong meaning of a word such as "Open", or replace a sentence a person wrote.
+
+To try it with sample data, fake AI and a fake Git host (needs Nix): `bun tests/ux/demo.ts start`.
+
 ## Develop
 
 With Bun 1.4 and PostgreSQL running:
@@ -26,17 +38,17 @@ umask 077
 bun run extract:heller --repo ../heller --ref HEAD --functions src/i18n/functions.json > /tmp/heller-catalog.json
 ```
 
-Open the Schmäh workspace, import the generated file, and choose a target locale. Save a translation as a draft or approve it. The publish action makes approved entries available to the application. Keep the catalog file private. The extractor reads the specified Git commit rather than uncommitted changes and does not execute code from the repository.
+Import the generated file with `schmaeh catalogs import heller --git-commit <commit> --catalog @/tmp/heller-catalog.json`, or connect the repository in the workspace and let Schmäh read its texts itself. Keep the catalog file private. The extractor reads the specified Git commit rather than uncommitted changes and does not execute code from the repository.
 
 Common positional function messages, including plural branches, become ICU patterns automatically. For an app-specific function, commit a portable ICU pattern and map its arguments or rich output in the app. See [function bindings](packages/client/README.md#function-messages).
 
 The [npm client workspace](packages/client/README.md) explains how to consume published translations while keeping Heller's existing `t`, `tx`, and design-system locale signal. The [draft protocol](docs/protocol.md) defines client and admin APIs so future Kotlin and Rust SDKs can use the same data. The [Kotlin Multiplatform SDK](packages/kotlin/README.md) consumes the same data on Android, the JVM and Compose Multiplatform, and its Gradle plugin builds catalogs from Compose `strings.xml`.
 
-## AI drafts
+## AI
 
-Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to generate drafts. [CLIProxyAPI's management key](https://help.router-for.me/management/apiv8) grants administrative access; use it in CLIProxyAPI to provision a client key. Schmäh sends the client key only to the configured inference endpoint. With no inference configuration you can still import, edit, review and publish manually.
+Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to let AI translate. [CLIProxyAPI's management key](https://help.router-for.me/management/apiv8) grants administrative access; use it in CLIProxyAPI to provision a client key. Schmäh sends the client key only to the configured inference endpoint. Without AI, people can still write every text themselves.
 
-Each signed-in user can override this under **Account settings** in the profile menu. They can
+Each signed-in user can override this under **Account** in the profile menu. They can
 enter their own proxy URL (HTTPS only), API key and model, or change only the model. Agents a
 user starts, and scheduled syncs of projects that user connected, use that user's settings. Admin
 API calls and Schmäh's own catalog use the `CLIPROXY_*` defaults. The server never sends its own
@@ -47,7 +59,7 @@ order. Set `SCHMAEH_SECRETS_KEY` to a random value of at least 16 characters. Ch
 saved keys unreadable, and users have to enter them again. The account page also stores the
 interface language and shows the user's profile and linked Git accounts.
 
-Generate drafts for the current page to reuse matching reviewed translations from earlier catalog revisions first. Schmäh sends only missing entries to the configured model in a bounded batch. It rejects unknown keys and proposals that change placeholders. A person must approve generated drafts before publication.
+An AI run first carries over the translations of texts that did not change since the last revision, then sends only what is missing to the model, in bounded batches. It rejects answers that change placeholders; those texts stay missing and show up under "worth a look". The rest goes live when the run finishes, and Schmäh remembers that AI wrote it and whether a person has read it. A run that could not translate anything counts as failed and says why.
 
 ## Command line and agents
 
@@ -59,7 +71,7 @@ nix run github:BierDav/schmaeh -- projects list
 nix run github:BierDav/schmaeh -- translations list my-app de-AT --missing
 ```
 
-`schmaeh --help` lists every command. Create the token under **Account settings → API tokens** in the profile menu. It acts as you until it expires or you revoke it, also after you sign out or lose access at the sign-in provider. It cannot create more tokens. Private repositories are read with the Git accounts linked to your latest sign-in.
+`schmaeh --help` lists every command. Create the token under **Account → Access for the command line** in the profile menu. It acts as you until it expires or you revoke it, also after you sign out or lose access at the sign-in provider. It cannot create more tokens. Private repositories are read with the Git accounts linked to your latest sign-in.
 
 That login does not depend on the browser session. While you have an API token or a connected project, the server renews it every day, also after you sign out. It ends when the sign-in provider ends it (Logto: 180 days after you signed in), and signing in again starts a new one. If it has ended, syncs of private repositories say so; `SCHMAEH_GIT_TOKEN` works for `projects sync` and `repos list` in the meantime. To end it yourself, revoke your API tokens, disconnect your projects and sign out. The provider must allow the `offline_access` scope.
 
@@ -67,15 +79,15 @@ Every operation is defined once, in [`shared/actions.ts`](shared/actions.ts). Th
 
 ## Translate Schmäh
 
-The workspace ships English and loads translations for its exact build from its own delivery API. Use the language selector to switch to Austrian German after publishing that locale. The workspace locale and the catalog's target locale are independent.
+The workspace ships English and loads translations for its exact build from its own delivery API. Choose the language in the profile menu; it says so when there are no texts in that language yet. The service image imports its own texts as the project `schmaeh` when it starts.
 
-Export and import the catalog under the project `schmaeh` and channel `stable`, using the running image's source commit:
+To do that by hand, import the catalog under the project `schmaeh`, using the running image's source commit:
 
 ```sh
 bun scripts/self-catalog.ts --ref "$revision" > schmaeh-catalog.json
 ```
 
-For the initial German publication, `bun scripts/self-catalog.ts --ref "$revision" --format de-AT` emits the reviewed messages for `PUT /api/projects/schmaeh/catalogs/<digest>/drafts/de-AT`. Then publish from the workspace. Subsequent edits can go through Schmäh's regular review and publish flow. Enter `schmaeh` as the project and leave the digest blank to reopen the imported catalog for the current build.
+For the initial German publication, `bun scripts/self-catalog.ts --ref "$revision" --format de-AT` emits the reviewed messages for `PUT /api/projects/schmaeh/catalogs/<digest>/drafts/de-AT`. Saving them puts them live.
 
 ## Service image
 
