@@ -113,6 +113,9 @@ the old voice, "means more than one thing" does not say what. Looks: red for fai
 The reviewers get the titles of the last commits from their tool, although nothing points them there, and d2 mentions one about the fake AI. From now on
 the titles say nothing about reviews or scores.
 
+Blind comparison of old and new, d2: prefers the new one (sure 5 of 5). The old one does better: the voice of each language and its progress on the app's
+page, fixed tabs, a page of its own for AI runs, several texts editable at once.
+
 ## Rounds
 
 | Round | Cause | Change | Cost | Result |

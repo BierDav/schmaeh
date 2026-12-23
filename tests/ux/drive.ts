@@ -66,7 +66,7 @@ async function serve(out: string, sessions: string[]) {
         case "click": await page.getByRole(a, { name: b }).nth(nth(c)).click(); break;
         case "click-text": await page.getByText(a).nth(nth(b)).click(); break;
         case "click-at": await page.mouse.click(Number(a), Number(b)); break;
-        case "select": await page.getByLabel(a).first().selectOption({ label: b }); break;
+        case "select": await page.getByLabel(a).filter({ visible: true }).first().selectOption({ label: b }); break;
         case "fill": {
           const labelled = page.getByLabel(a), placed = page.getByPlaceholder(a);
           await (await labelled.count() ? labelled : placed).first().fill(b);
