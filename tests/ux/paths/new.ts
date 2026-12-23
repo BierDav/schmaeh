@@ -5,12 +5,15 @@ import { byHand, corrections, place, styrian, wrong, type Paths, type World } fr
 const editor = (page: any) => page.locator(".desk textarea").first();
 const english = async (page: any) => (await page.locator(".desk .sources dd").first().innerText()).trim();
 const language = (page: any, project: string, name: string) => page.locator(`.rail-level:not([hidden]) a[href^="/p/${project}/"]`, { hasText: name });
-/** The menu shows all apps or one app with its languages, so another app is one level up and down again. */
+/** The menu shows all apps or one app with its languages. From one app to another it goes by the name of the app, which lists the others. */
 async function open(user: User, project: string, name: string) {
   const { page } = user, app = page.locator(`.rail-level:not([hidden]) a[href="/p/${project}"]`);
   if (!await language(page, project, name).count()) {
-    if (!await app.count()) await user.click(page.locator(".rail-level:not([hidden]) .rail-head"), "out of the app");
-    await user.click(app, project);
+    if (await app.count()) await user.click(app, project);
+    else {
+      await user.click(page.locator(".rail-app button"), "another app");
+      await user.click(page.locator(".found button", { hasText: new RegExp(project, "i") }).first(), project);
+    }
   }
   await user.click(language(page, project, name), name);
 }
@@ -55,6 +58,7 @@ const paths: Paths = {
     },
     async 3(world) {
       const { user } = world, { page } = user;
+      await user.click(page.locator(".rail-find"), "Search");
       await user.fill(page.getByRole("combobox"), wrong.seen, "search");
       await page.waitForTimeout(250);
       await user.click(page.locator(".found button").first(), "the text");
@@ -136,6 +140,7 @@ const paths: Paths = {
     },
     async 9(world) {
       const { user } = world, { page } = user;
+      await user.click(page.locator(".rail-find"), "Search");
       await user.fill(page.getByRole("combobox"), place.english, "search");
       await page.waitForTimeout(250);
       await user.click(page.locator(".found button", { hasText: place.german }).first(), "the text");

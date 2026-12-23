@@ -1,11 +1,12 @@
 /** Every app in one place. The menu only names them; here is what each of them speaks and how it is doing. */
 import { createMemo, For, Show } from "solid-js";
 import { loosely } from "../../shared/texts";
+import { AppName } from "../app-parts";
 import { loadWorkspace, workspace, workspaceError, type ProjectState } from "../data";
 import { t } from "../i18n";
 import { toLook } from "../report";
 import { go, projectUrl, route, withQuery } from "../router";
-import { Failed, Icon, projectName, Sign, tn, Waiting } from "../ui";
+import { Failed, Icon, projectName, tn, Waiting } from "../ui";
 import { ConnectPage } from "./connect";
 import { spoken } from "./today";
 
@@ -48,7 +49,7 @@ export function AppsPage() {
           <ul class="app-rows">
             <For each={shown()} keyed={project => project.project} fallback={<li class="hint">{t("nothingFound", { query: query() })}</li>}>{project => (
               <li><a href={projectUrl(project().project)}>
-                <span><Sign project={project().project} /></span>
+                <span><AppName project={project().project} /></span>
                 <span class="app-speaks">{spoken(project().languages)}<Show when={project().texts !== null}><small>{tn("unreadCount", project().texts!)}</small></Show></span>
                 <span class="app-facts"><For each={factsOf(project()).slice(0, 2)}>{fact => <span data-kind={fact.kind}>{fact.text}</span>}</For></span>
                 <Icon name="chevron" />

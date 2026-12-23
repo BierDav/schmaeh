@@ -2,7 +2,7 @@
 export type Problem =
   | "ai_missing" | "ai_key" | "ai_limit" | "ai_down" | "ai_failed"
   | "git_login" | "git_missing" | "git_file" | "git_down"
-  | "interrupted" | "unknown";
+  | "icon_unreadable" | "interrupted" | "unknown";
 
 /** An error whose cause is known where it happens. */
 export class ProblemError extends Error {

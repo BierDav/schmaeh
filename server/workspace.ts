@@ -42,6 +42,8 @@ export type ProjectState = {
   owner: string;
   repo: string;
   branch: string;
+  /** Known by the hash of its file, with a blur hash to show until it has loaded. */
+  icon: { blob: string; blurhash: string } | null;
   /** How many texts the app has; null before they were fetched for the first time. */
   texts: number | null;
   sourceLocale: string;
@@ -100,8 +102,8 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     ORDER BY c.project, c.imported_at DESC
   )`;
   const [connections, catalogs, languages, stats, examples, rejected, jobs, aside, changes, runs, fetches, voices, gone] = await Promise.all([
-    db`SELECT project, provider, host, owner, repo, branch, auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
-      last_maintenance_at, last_maintenance_status, last_maintenance_summary, problem, synced_at FROM project_connections ORDER BY project`,
+    db`SELECT project, i.blob, i.blurhash, provider, host, owner, repo, branch, auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
+      last_maintenance_at, last_maintenance_status, last_maintenance_summary, problem, synced_at FROM project_connections LEFT JOIN project_icons i USING (project) ORDER BY project`,
     db`WITH ${latest} SELECT * FROM latest`,
     db`SELECT project, locale, name, parent_locale, instructions, glossary, removed_at FROM project_locales ORDER BY parent_locale <> '', name, locale`,
     db`WITH ${latest} SELECT d.project, d.locale, count(*)::int AS stored, max(d.updated_at) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL) AS last_at,
@@ -188,6 +190,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     const busy = conn.last_maintenance_status === "running";
     return {
       project, provider: conn.provider, host: conn.host, owner: conn.owner, repo: conn.repo, branch: conn.branch,
+      icon: conn.blob ? { blob: conn.blob, blurhash: conn.blurhash } : null,
       texts: size?.texts ?? null, sourceLocale: size?.sourceLocale ?? "en",
       fetchedAt: conn.synced_at ?? catalog?.imported_at ?? null,
       fetching: busy && /^Syncing/.test(conn.last_maintenance_summary ?? ""),

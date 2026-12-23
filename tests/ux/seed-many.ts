@@ -4,13 +4,14 @@
  */
 import { SQL } from "bun";
 import { latestCatalogId, publishLocaleBundle } from "../../server/texts";
+import { manyApps as names } from "./sample/icons";
+import type { App } from "./stack";
 
-const names = ["almanach", "backstube", "bergfunk", "dorfladen", "eisstock", "fahrplan", "heuriger", "imkerei", "jausenbox", "liftkarte", "marktplatz", "nachtzug", "postkutsche", "rodelbahn", "skischule", "wanderkarte"];
 const tags = ["ar", "bg", "bs", "ca", "cs", "da", "de", "de-CH", "el", "en-GB", "es", "et", "eu", "fa", "fi", "fr", "gl", "he", "hr", "hu", "id", "is", "it", "ja", "ko", "lt", "lv", "nb", "nl", "pl", "pt", "ro", "sk", "sl", "sq", "sr", "sv", "tr"];
 const english = new Intl.DisplayNames(["en"], { type: "language" });
 
-export async function seedMany(databaseUrl: string) {
-  const db = new SQL({ url: databaseUrl, max: 2 });
+export async function seedMany(app: App) {
+  const db = new SQL({ url: app.databaseUrl, max: 2 });
   try {
     /** Copies the summit book's German; [gap] texts are left out, as after a release nobody has translated yet. */
     const speak = async (project: string, locale: string, gap: number) => {
@@ -33,6 +34,7 @@ export async function seedMany(databaseUrl: string) {
     for (const { project, locale } of await db`SELECT DISTINCT project, locale FROM drafts WHERE project IN ${db([...names, "gipfelbuch"])}`) {
       await publishLocaleBundle(db, project, "stable", (await latestCatalogId(db, project))!, locale);
     }
+    for (const project of names) await app.api(`/api/projects/${project}/icons`, "PUT", { path: "" }, "resi");
     await db`UPDATE project_connections SET problem = 'git_login', last_maintenance_status = 'error' WHERE project = 'liftkarte'`;
   } finally { await db.close(); }
 }

@@ -107,6 +107,47 @@ export async function listRepositories(options: {
   });
 }
 
+/** A repository, and a login for it if there is one. */
+export type RepoAccess = { provider: GitProvider; host: string; owner: string; repo: string; token?: string; fetcher?: typeof fetch };
+
+/** Reads from the API of a repository's host. GitHub and Gitea agree on everything we ask for. */
+function repoApi({ provider, host, owner, repo, token, fetcher = fetch }: RepoAccess) {
+  const parsed = validHost(host);
+  if (!parsed) throw new Error("Invalid Git host URL");
+  const base = provider === "gitea" ? `${parsed.origin}/api/v1` : parsed.hostname === "github.com" ? "https://api.github.com" : `${parsed.origin}/api/v3`;
+  const headers: Record<string, string> = { "User-Agent": "schmaeh", Accept: provider === "github" ? "application/vnd.github+json" : "application/json" };
+  if (token?.trim()) headers.Authorization = `Bearer ${token.trim()}`;
+  return { host: parsed.host, get: (path: string) => fetcher(`${base}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${path}`, { headers }) };
+}
+
+async function readRepo(access: RepoAccess, path: string): Promise<Record<string, unknown>> {
+  const { host, get } = repoApi(access);
+  const response = await get(path).catch(() => { throw new ProblemError("git_down", `Could not reach ${host}`); });
+  if (response.ok) return await response.json() as Record<string, unknown>;
+  throw new ProblemError(response.status >= 500 ? "git_down" : access.token ? "git_missing" : "git_login", `${host} answered HTTP ${response.status}`);
+}
+
+export type GitFile = { path: string; blob: string; size: number };
+
+/** Every file of a branch. `blob` is the hash of what is in it. */
+export async function listRepoFiles(access: RepoAccess, branch: string): Promise<GitFile[]> {
+  const files: GitFile[] = [];
+  // Gitea answers in pages, GitHub with everything at once.
+  for (let page = 1; page <= 50; page++) {
+    const answer = await readRepo(access, `git/trees/${encodeURIComponent(branch)}?recursive=1${access.provider === "gitea" ? `&per_page=1000&page=${page}` : ""}`);
+    const tree = Array.isArray(answer.tree) ? answer.tree as Record<string, unknown>[] : [];
+    for (const { type, path, sha, size } of tree) if (type === "blob" && typeof path === "string" && typeof sha === "string") files.push({ path, blob: sha, size: Number(size ?? 0) });
+    if (access.provider !== "gitea" || !answer.truncated || !tree.length) break;
+  }
+  return files;
+}
+
+export async function readRepoBlob(access: RepoAccess, blob: string, largest = Infinity): Promise<Uint8Array> {
+  const { content, size } = await readRepo(access, `git/blobs/${encodeURIComponent(blob)}`);
+  if (typeof content !== "string" || Number(size ?? 0) > largest) throw new ProblemError("git_missing", "Cannot read this file");
+  return Buffer.from(content, "base64");
+}
+
 function flattenDictionary(obj: Record<string, unknown>, prefix = "", out: Record<string, string> = {}): Record<string, string> {
   for (const [k, v] of Object.entries(obj)) {
     if (!safePart(k)) continue;
@@ -146,10 +187,7 @@ export async function fetchRepoCatalog(options: {
   token?: string;
   fetcher?: typeof fetch;
 }): Promise<{ catalog: Catalog; commit: string; path: string }> {
-  const fetcher = options.fetcher ?? fetch;
-  const parsedHost = validHost(options.host);
-  if (!parsedHost) throw new Error("Invalid Git host URL");
-
+  const { host, get } = repoApi(options);
   const token = options.token?.trim();
   const candidates = options.catalogPath?.trim()
     ? [options.catalogPath.trim().replace(/^\/+/, "")]
@@ -163,23 +201,9 @@ export async function fetchRepoCatalog(options: {
         "i18n/en.json",
       ];
 
-  const headers: Record<string, string> = { "User-Agent": "schmaeh" };
-  if (options.provider === "github") {
-    headers.Accept = "application/vnd.github+json";
-    if (token) headers.Authorization = `Bearer ${token}`;
-  } else {
-    headers.Accept = "application/json";
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
-
-  const apiBase = options.provider === "github"
-    ? (parsedHost.hostname === "github.com" ? "https://api.github.com" : `${parsedHost.origin}/api/v3`)
-    : `${parsedHost.origin}/api/v1`;
-
   async function readRepoText(filePath: string): Promise<string | undefined> {
     const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    const fileUrl = `${apiBase}/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(options.branch)}`;
-    const res = await fetcher(fileUrl, { headers });
+    const res = await get(`contents/${encodedPath}?ref=${encodeURIComponent(options.branch)}`);
     if (!res.ok) return undefined;
     const fileData = (await res.json()) as { content?: string; encoding?: string };
     if (!fileData.content) return undefined;
@@ -190,11 +214,8 @@ export async function fetchRepoCatalog(options: {
 
   // Fetch branch HEAD commit SHA
   let commit = "0".repeat(40);
-  const branchUrl = `${apiBase}/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/branches/${encodeURIComponent(options.branch)}`;
-  const branchRes = await fetcher(branchUrl, { headers }).catch(() => {
-    throw new ProblemError("git_down", `Could not reach ${parsedHost.host}`);
-  });
-  if (branchRes.status >= 500) throw new ProblemError("git_down", `${parsedHost.host} answered HTTP ${branchRes.status}`);
+  const branchRes = await get(`branches/${encodeURIComponent(options.branch)}`).catch(() => { throw new ProblemError("git_down", `Could not reach ${host}`); });
+  if (branchRes.status >= 500) throw new ProblemError("git_down", `${host} answered HTTP ${branchRes.status}`);
   if (branchRes.ok) {
     const branchData = (await branchRes.json()) as { commit?: { sha?: string; id?: string } };
     const sha = branchData.commit?.sha ?? branchData.commit?.id;

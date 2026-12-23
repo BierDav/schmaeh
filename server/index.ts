@@ -2,6 +2,7 @@ import { SQL } from "bun";
 import { createApi } from "./api";
 import { proxyOptions } from "./ai";
 import { oauthConfig } from "./auth";
+import { bucket, Icons } from "./icons";
 import { startMaintenanceScheduler, syncSelfCatalog } from "./maintenance";
 import { AccountSettings, SecretBox } from "./settings";
 
@@ -14,8 +15,9 @@ const auth = oauthConfig(Bun.env);
 // Each user's AI proxy, key and model come from their account settings; CLIPROXY_* is the default.
 const account = new AccountSettings(db, proxy, SecretBox.fromEnv(Bun.env));
 const translatorFor = (subject: string | undefined) => account.translatorFor(subject);
-const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, account, auth, account);
-startMaintenanceScheduler(db, { auth, translatorFor });
+const icons = db && new Icons(db, bucket(Bun.env), auth);
+const api = createApi(db, Bun.env.SCHMAEH_ADMIN_TOKEN, account, auth, account, icons);
+startMaintenanceScheduler(db, { auth, icons, translatorFor });
 void account.translatorFor(undefined).then(translate => syncSelfCatalog(db, translate, Bun.env.SCHMAEH_COMMIT));
 
 const server = Bun.serve({

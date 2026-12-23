@@ -14,17 +14,15 @@ const screens: Screens = {
   failedapp: async (_, goto) => goto("/p/werkstatt"),
   fineapp: async (_, goto) => goto("/p/gipfelbuch"),
   apps: async (_, goto) => goto("/apps"),
-  menu: async (page, goto) => { await goto("/p/gipfelbuch/pl"); if (await page.locator(".top .only-phone").first().isVisible()) await page.locator(".top .only-phone").first().click(); await page.waitForTimeout(300); },
+  menu: async (page, goto) => { await goto("/p/gipfelbuch/pl"); if (await page.locator(".top").isVisible()) await page.locator(".top > button").first().click(); await page.waitForTimeout(300); },
   runs: async (page, goto) => { await goto("/p/werkstatt"); await page.getByText("Every AI run").click(); await page.waitForTimeout(250); },
   settings: async (_, goto) => goto("/p/hofladen/settings"),
   connect: async (page, goto) => { await goto("/connect"); await page.locator("button.repo").first().click(); },
   account: async (_, goto) => goto("/account"),
-  search: async (page, goto) => {
-    await goto("/");
-    const open = page.locator(".find-open");
-    if (await open.isVisible()) await open.click();
-    await page.getByRole("combobox").fill("Dein Warenkorb ist unbefüllt");
-    await page.waitForTimeout(500);
-  },
+  search: async (page, goto) => { await goto("/"); await page.keyboard.press("ControlOrMeta+k"); await page.getByRole("combobox").fill("Dein Warenkorb ist unbefüllt"); await page.waitForTimeout(500); },
+  palette: async (page, goto) => { await goto("/p/hofladen/de-AT"); await goto("/p/werkstatt"); await goto("/p/gipfelbuch"); await page.keyboard.press("ControlOrMeta+k"); await page.waitForTimeout(200); },
+  german: async (page, goto) => { await goto("/p/hofladen"); await page.keyboard.press("ControlOrMeta+k"); await page.getByRole("combobox").fill("german"); await page.waitForTimeout(500); },
+  switch: async (page, goto) => { await goto("/apps"); if (await page.locator(".top").isVisible()) await page.locator(".top > button").first().click(); await page.waitForTimeout(250); await page.locator(".rail-level:not([hidden]) .rail-label button").click(); await page.waitForTimeout(200); },
+  icon: async (page, goto) => { await goto("/p/hofladen/settings"); await page.getByRole("button", { name: "Choose an image" }).click(); await page.waitForTimeout(600); },
 };
 export default screens;

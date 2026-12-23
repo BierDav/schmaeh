@@ -1,13 +1,14 @@
 /** A handful of texts, one at a time, one question each. */
 import { unseen } from "../../shared/texts";
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import { AppName } from "../app-parts";
 import { languageOf, loadTexts, textsError, textsOf } from "../data";
 import { Desk, type Outcome } from "../desk";
 import { t } from "../i18n";
 import { showKeys } from "../keys";
 import mark from "../assets/mark.svg";
 import { go, roundUrl, route, textsUrl, type RoundOf } from "../router";
-import { Failed, Icon, Kbd, Notice, Sign, tn, Waiting } from "../ui";
+import { Failed, Icon, Kbd, Notice, tn, Waiting } from "../ui";
 import { sayWhatIsKept } from "../text-actions";
 import { matches } from "./texts";
 
@@ -67,7 +68,7 @@ export function RoundPage(props: { project: string; locale: string }) {
     <div class="round">
       <header class="round-head">
         <a class="button plain" href={list_()} aria-label={t("endRound")}><Icon name="close" /><span>{t("endRound")}</span></a>
-        <p><Sign project={props.project} link /> <span>{language()?.name ?? props.locale}</span></p>
+        <p><AppName project={props.project} link /> <span>{language()?.name ?? props.locale}</span></p>
         <Show when={queue().length}>
           <p class="round-count">
             <button type="button" class="plain" disabled={!over() && at() === 0} aria-label={t("previousText")} onClick={back}><Icon name="back" /></button>

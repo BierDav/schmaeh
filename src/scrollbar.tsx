@@ -6,17 +6,17 @@ import { onSettled } from "solid-js";
 
 const SHORTEST = 36, WIDTH = 14, LINGERS = 900;
 
-/** What scrolls here, which is the page if nothing closer does. A dialog lies above everything, also above this thumb, and keeps the browser's own. */
+/** What scrolls here, which is the page if nothing closer does. Behind an open dialog nothing should move. */
 function areaOf(from: Element | null) {
   for (let el = from; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
-    if (el.tagName === "DIALOG") return undefined;
     if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
+    if (el.tagName === "DIALOG") return undefined;
   }
   return document.documentElement;
 }
 
 export function Scrollbar() {
-  let bar!: HTMLDivElement;
+  let bar!: HTMLDivElement, home: Element;
   let area: Element | undefined, over: Element | undefined, held: { y: number; top: number } | undefined;
   let frame = 0, timer = 0;
 
@@ -34,6 +34,9 @@ export function Scrollbar() {
     const shown = Boolean(at && at.hidden > 0 && at.travel > 0);
     bar.toggleAttribute("data-shown", shown);
     if (!at || !shown) return;
+    // A dialog lies above everything else, so the thumb has to be in it.
+    const layer = area!.closest("dialog") ?? home;
+    if (bar.parentElement !== layer) layer.append(bar);
     bar.style.height = `${at.length}px`;
     bar.style.zIndex = area!.closest(".top, .rail") ? "55" : "";
     bar.style.translate = `${at.right - WIDTH}px ${at.top + at.travel * Math.min(1, Math.max(0, area!.scrollTop / at.hidden))}px`;
@@ -52,6 +55,7 @@ export function Scrollbar() {
   };
 
   onSettled(() => {
+    home = bar.parentElement!;
     const onOver = (event: PointerEvent) => { if (!held && event.target !== bar && event.pointerType !== "touch") show(over = areaOf(event.target as Element)); };
     const onLeave = () => { if (!held) show(over = undefined); };
     const onScroll = (event: Event) => { if (!held) show(areaOf(event.target === document ? document.documentElement : event.target as Element)); else later(); };

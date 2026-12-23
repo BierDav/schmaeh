@@ -133,6 +133,16 @@ export const actions = {
   "projects.events": { help: "Stream live changes, one JSON object per line, until interrupted", method: "GET", path: "/api/projects/{project}/events", stream: true },
   "projects.cleanup": { help: "Delete stored translations of keys the latest catalog no longer has", method: "POST", path: "/api/projects/{project}/cleanup" },
 
+  "icons.list": { help: "List the images in a project's repository, the likeliest icons first, with the one in use", method: "GET", path: "/api/projects/{project}/icons" },
+  "icons.set": {
+    help: "Choose a project's icon by its path in the repository", method: "PUT", path: "/api/projects/{project}/icons",
+    params: { path: { type: "string", required: true, help: "Path of the image, e.g. public/icon.svg; empty lets Schmäh choose" } },
+  },
+  "icons.picture": {
+    help: "Write a small WebP copy of an image in a project's repository to standard output", method: "GET", path: "/api/projects/{project}/icons/{blob}",
+    params: { path: { type: "string", help: "Path of the image, unless it is the project's icon" } },
+  },
+
   "languages.list": { help: "List a project's target languages", method: "GET", path: "/api/projects/{project}/locales" },
   "languages.set": {
     help: "Add or change a target language; omitted fields stay as they are. Starts an agent for missing translations",

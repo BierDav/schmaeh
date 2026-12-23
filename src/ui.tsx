@@ -1,9 +1,8 @@
-/** Small shared pieces. A blue sign is a place, serif is what an app says, red is what needs a person. */
+/** Small shared pieces. Serif is what an app says, red is what needs a person. */
 import type { JSX } from "@solidjs/web";
 import { createMemo, For, onSettled, Show } from "solid-js";
 import { readable, type Text } from "../shared/texts";
 import { spoken, region, t, type Key } from "./i18n";
-import { projectUrl } from "./router";
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const mod = isMac ? "⌘" : "Ctrl";
@@ -24,6 +23,9 @@ const icons = {
   edit: "M3 13l.7-2.9L10.8 3l2.2 2.2-7.1 7.1L3 13Z",
   settings: "M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5M9.5 3v4M6.5 9v4",
   today: "M2.5 3.5h11v9h-11zM2.5 6.5h11M5.5 9.5h5",
+  person: "M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8ZM2.75 13.5c.6-2.3 2.6-3.5 5.25-3.5s4.65 1.2 5.25 3.5",
+  keys: "M1.75 4.5h12.5v7.5H1.75zM4.5 7h.01M7 7h.01M9.5 7h.01M11.75 7h.01M5 9.5h6",
+  switch: "M5 6.25L8 3.25l3 3M5 9.75l3 3 3-3",
 } as const;
 
 export function Icon(props: { name: keyof typeof icons; size?: number }) {
@@ -36,15 +38,6 @@ export function Icon(props: { name: keyof typeof icons; size?: number }) {
 
 /** Project names are slugs; people read them as names. */
 export const projectName = (project: string) => project.split("-").map(word => word.slice(0, 1).toUpperCase() + word.slice(1)).join(" ");
-
-/** The enamel sign that says which app something belongs to. */
-export function Sign(props: { project: string; link?: boolean; large?: boolean }) {
-  return (
-    <Show when={props.link} fallback={<span class={["sign", { large: Boolean(props.large) }]}>{projectName(props.project)}</span>}>
-      <a class={["sign", { large: Boolean(props.large) }]} href={projectUrl(props.project)}>{projectName(props.project)}</a>
-    </Show>
-  );
-}
 
 /** A text as people read it, with believable values where the app fills some in. */
 /** Quotation marks belong to the sentence around a text, so they follow the interface. */

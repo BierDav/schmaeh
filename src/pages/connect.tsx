@@ -1,13 +1,14 @@
 /** From a repository to an app that speaks another language, in one go. */
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { GitProvider, GitRepo } from "../connect-types";
+import { AppName } from "../app-parts";
 import { auth, languageOf, loadWorkspace, projectOf, refreshWorkspace, workspace } from "../data";
 import { t } from "../i18n";
 import { suggestions, type Suggestion } from "../languages";
 import { callAction, pushToast, RequestError } from "../live";
 import { problemText } from "../problems";
 import { go, projectUrl } from "../router";
-import { Icon, projectName, Sign, tn, Waiting } from "../ui";
+import { Icon, projectName, tn, Waiting } from "../ui";
 import { reconnect } from "./today";
 
 const writes = { ownedWrite: true };
@@ -215,7 +216,7 @@ export function ConnectPage(props: { first?: boolean }) {
                   <span class="hint">{before(repo()) ? t("connectedBefore") : `${serviceName(repo().source.provider)}${repo().isPrivate ? `, ${t("private")}` : ""}`}</span>
                 </button>
               }>
-                {project => <div class="repo known"><strong>{repo().name}</strong><span>{t("alreadyConnected")}</span><Sign project={project().project} link /></div>}
+                {project => <div class="repo known"><strong>{repo().name}</strong><span>{t("alreadyConnected")}</span><AppName project={project().project} link /></div>}
               </Show>
               <Show when={chosen()?.htmlUrl === repo().htmlUrl}>
                 <Show when={before(repo())} fallback={form()}>

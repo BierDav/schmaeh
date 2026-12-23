@@ -1,11 +1,14 @@
 /** What is set once for an app: where its texts come from, when to look again, and how to let go of it. */
 import { createSignal, onSettled, Show } from "solid-js";
+import type { GitFile } from "../../server/git";
+import { AppIcon } from "../app-parts";
 import { loadWorkspace, refreshWorkspace } from "../data";
 import { t, tx } from "../i18n";
-import { callAction, pushToast } from "../live";
+import { actionUrl, callAction, pushToast } from "../live";
+import { openPalette } from "../palette";
 import { go } from "../router";
 import { sayError } from "../text-actions";
-import { Choice, Dialog, Failed, projectName, tn, Waiting, when } from "../ui";
+import { Choice, Dialog, Failed, Icon, projectName, tn, Waiting, when } from "../ui";
 import { reconnect } from "./today";
 
 const writes = { ownedWrite: true };
@@ -13,10 +16,13 @@ type Connection = {
   provider: "gitea" | "github"; host: string; owner: string; repo: string; branch: string; catalog_path: string; default_channel: string; default_locale: string; linked_username: string | null;
   auto_sync_enabled: boolean; auto_sync_interval_minutes: number; auto_translate_enabled: boolean; synced_at: string | null;
 };
+/** The icon somebody chose and the one in use, as paths in the repository. */
+type IconState = { on: boolean; chosen: string | null; used: string | null };
 const intervals: [number, string][] = [[60, "everyHour"], [360, "everySixHours"], [1440, "everyDay"], [10080, "everyWeek"]];
 
 export function SettingsPage(props: { project: string }) {
   const [conn, setConn] = createSignal<Connection | undefined>(undefined, writes);
+  const [icon, setIcon] = createSignal<IconState>({ on: true, chosen: null, used: null }, writes);
   const [unused, setUnused] = createSignal<string[]>([], writes);
   const [error, setError] = createSignal("", writes);
   const [form, setForm] = createSignal({ owner: "", repo: "", branch: "", file: "", channel: "" }, writes);
@@ -27,9 +33,10 @@ export function SettingsPage(props: { project: string }) {
   async function load() {
     setError("");
     try {
-      const data: { connection: Connection; unusedKeys?: string[] } = await callAction("projects.overview", { project: props.project });
+      const data: { connection: Connection; unusedKeys?: string[]; icon: IconState } = await callAction("projects.overview", { project: props.project });
       setConn(data.connection);
       setUnused(data.unusedKeys ?? []);
+      setIcon(data.icon);
       setForm({ owner: data.connection.owner, repo: data.connection.repo, branch: data.connection.branch, file: data.connection.catalog_path ?? "", channel: data.connection.default_channel });
     } catch (cause) { setError(cause instanceof Error ? cause.message : t("unexpectedError")); }
   }
@@ -57,6 +64,27 @@ export function SettingsPage(props: { project: string }) {
       onChoose={value => void schedule({ autoTranslateEnabled: value === "ai" })}
     />
   );
+
+  const file = (path: string) => { const { host, owner, repo, branch, provider } = conn()!; return <a href={`${host.replace(/\/+$/, "")}/${owner}/${repo}/${provider === "github" ? "blob" : "src/branch"}/${branch}/${path}`} target="_blank" rel="noreferrer">{path}</a>; };
+  const useIcon = (path: string) => work(async () => {
+    await callAction("icons.set", { project: props.project, path });
+    await load();
+    refreshWorkspace();
+    pushToast(t("settingsSaved"), "success");
+  });
+  const chooseIcon = () => work(async () => {
+    const { project } = props, { images }: { images: GitFile[] } = await callAction("icons.list", { project });
+    openPalette({
+      name: t("iconTitle"), placeholder: t("iconFind"),
+      rows: () => [
+        { id: "", name: t("iconAuto"), lead: () => <Icon name="search" />, mark: icon().chosen ? undefined : () => <Icon name="check" />, run: () => void useIcon("") },
+        ...images.map(({ path, blob }) => ({
+          id: path, name: path.slice(path.lastIndexOf("/") + 1), detail: path.slice(0, Math.max(0, path.lastIndexOf("/"))),
+          lead: () => <img class="thumb" src={actionUrl("icons.picture", { project, blob, path })} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} />, mark: path === icon().chosen ? () => <Icon name="check" /> : undefined, run: () => void useIcon(path),
+        })),
+      ],
+    });
+  });
 
   async function disconnect() {
     const { project } = props;
@@ -120,6 +148,21 @@ export function SettingsPage(props: { project: string }) {
                   </div>
                 </form>
               </Show>
+            </section>
+
+            <section class="setting">
+              <h2>{t("iconTitle")}</h2>
+              <div class="icon-setting">
+                <AppIcon project={props.project} />
+                <div>
+                  <Show when={icon().on} fallback={<p>{t("iconOff")}</p>}>
+                    <Show when={icon().chosen && icon().chosen !== icon().used}><p>{tx("iconGone", { file: <strong>{icon().chosen}</strong> })}</p></Show>
+                    <p>{!icon().used ? t("iconNone") : tx(icon().chosen === icon().used ? "iconChosen" : "iconFound", { file: file(icon().used!) })}</p>
+                    <p class="hint">{t("iconHint")}</p>
+                  </Show>
+                </div>
+              </div>
+              <Show when={icon().on}><div class="actions"><button type="button" disabled={busy()} onClick={() => void chooseIcon()}>{t("iconChange")}</button></div></Show>
             </section>
 
             <Show when={unused().length}>
