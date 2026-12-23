@@ -41,6 +41,12 @@ export function gather(places: Place[], always: (project: string) => boolean = (
   return [...apps.values()].flatMap(group => (group.languages.length > APART || always(group.project.project) ? [group] : group.languages.map(language => ({ project: group.project, languages: [language] }))));
 }
 
+/**
+ * How far something goes that is put off: up to this many texts, and failures of AI up to the last one so far, in seconds since 2026.
+ * So the next failure is news, and one language less is not.
+ */
+export const extentOf = (item: Item) => (item.kind === "ai" ? Math.max(0, ...item.places.map(place => Math.floor((Date.parse(place.language.problem!.at ?? "") - Date.UTC(2026, 0)) / 1000) || 0)) : item.amount);
+
 const lookId = (project: string, locale: string) => `look:${project}:${locale}`;
 
 export function reportOf(workspace: Workspace, only?: string): Report {
@@ -54,9 +60,7 @@ export function reportOf(workspace: Workspace, only?: string): Report {
     if (code) failed.set(code, [...failed.get(code) ?? [], place]);
   }
   for (const [code, hit] of failed) {
-    // Named after the last run that failed, so that another failure is news and one language less is not.
-    const last = hit.map(item => item.language.problem!).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0]!;
-    items.push({ kind: "ai", id: `ai:${code}:${last.jobId}`, amount: hit.reduce((sum, item) => sum + item.language.missing, 0), trouble: hit[0]!.language.problem!, places: hit });
+    items.push({ kind: "ai", id: `ai:${code}`, amount: hit.reduce((sum, item) => sum + item.language.missing, 0), trouble: hit[0]!.language.problem!, places: hit });
   }
   for (const project of projects) {
     if (project.problem) items.push({ kind: "git", id: `git:${project.project}:${project.problem.at}`, amount: 1, trouble: project.problem, project });
@@ -72,7 +76,7 @@ export function reportOf(workspace: Workspace, only?: string): Report {
     if (amount && !place.language.run) items.push({ kind: "look", id: lookId(place.project.project, place.language.locale), amount, place });
   }
   // Something put off comes back when there is more of it than there was.
-  const off = (item: Pick<Item, "id" | "amount">) => item.amount <= (workspace.setAside[item.id] ?? -1);
+  const off = (item: Item) => extentOf(item) <= (workspace.setAside[item.id] ?? -1);
   const lacking: Place[] = [];
   for (const place of places) {
     const amount = untouched(place.language), item = { kind: "missing" as const, id: `missing:${place.project.project}:${place.language.locale}`, amount, place };

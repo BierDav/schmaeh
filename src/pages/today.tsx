@@ -7,7 +7,7 @@ import { reasonFor } from "../desk";
 import { t } from "../i18n";
 import { shownName } from "../languages";
 import { problemText } from "../problems";
-import { gather, reportOf, untouched, type Group, type Item, type Place } from "../report";
+import { extentOf, gather, reportOf, untouched, type Group, type Item, type Place } from "../report";
 import { go, newLanguageUrl, projectUrl, roundUrl, settingsUrl, textsUrl, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
 import { Dialog, Failed, Icon, Progress, projectName, Said, tn, Waiting, when } from "../ui";
@@ -118,7 +118,7 @@ function ItemRow(props: { item: Item; named: boolean; aside?: boolean; /** Somet
   const [busy, setBusy] = createSignal(false, writes);
   const act = (task: () => Promise<unknown>) => { setBusy(true); void task().finally(() => setBusy(false)); };
   const later = () => (
-    <button type="button" class="plain later" onClick={() => void putAside(props.item, props.aside ? undefined : props.item.amount)}>{props.aside ? t("bringBack") : t("notNow")}</button>
+    <button type="button" class="plain later" onClick={() => void putAside(props.item, props.aside ? undefined : extentOf(props.item))}>{props.aside ? t("bringBack") : t("notNow")}</button>
   );
   const heading = (project: string, language?: string) => (
     <p class="where"><Show when={props.named}><AppName project={project} link /></Show> {language}</p>
