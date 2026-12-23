@@ -4,7 +4,8 @@ import type { GitProvider, GitRepo } from "../connect-types";
 import { AppName } from "../app-parts";
 import { auth, languageOf, loadWorkspace, projectOf, refreshWorkspace, workspace } from "../data";
 import { t } from "../i18n";
-import { suggestions, type Suggestion } from "../languages";
+import { nameOf, parentOf } from "../languages";
+import { loadPresets } from "../presets";
 import { callAction, pushToast, RequestError } from "../live";
 import { problemText } from "../problems";
 import { go, projectUrl } from "../router";
@@ -84,8 +85,8 @@ export function ConnectPage(props: { first?: boolean }) {
     requestAnimationFrame(() => document.querySelector(".connect-form")?.scrollIntoView({ block: "nearest" }));
   }
 
-  const offers = suggestions([]);
-  const picked = (): Suggestion[] => offers.filter(item => wanted().includes(item.locale));
+  /** The first languages of most apps. All others are a step away once the app is there. */
+  const offers = ["de-AT", "de-AT-x-wien", "de-AT-x-mundart", "de", "fr", "it", "es"];
   const toggle = (locale: string) => setWanted(all => (all.includes(locale) ? all.filter(item => item !== locale) : [...all, locale]));
 
   async function connect() {
@@ -96,6 +97,8 @@ export function ConnectPage(props: { first?: boolean }) {
     setFailed("");
     setDoing(t("doingFetch"));
     try {
+      const presets = wanted().length ? await loadPresets() : [];
+      const picked = offers.filter(locale => wanted().includes(locale)).flatMap(locale => presets.find(preset => !preset.own && preset.locale === locale) ?? []);
       await callAction("projects.connect", {
         project, provider: repo.source.provider, host: repo.source.host, owner: repo.owner, repo: repo.name, branch: branch().trim() || "main",
         catalogPath: file().trim(), defaultChannel: channel().trim() || "stable", defaultLocale: wanted()[0] ?? "de-AT", linkedUsername: repo.source.username,
@@ -116,14 +119,14 @@ export function ConnectPage(props: { first?: boolean }) {
       setDoing(t("doingLanguages"));
       await loadWorkspace();
       // An app that was connected before still has its languages, and the voice somebody gave them.
-      for (const { locale, ...voice } of picked()) {
+      for (const { locale, name, instructions, glossary } of picked) {
         if (languageOf(project, locale)) await callAction("languages.translate", { project, locale });
-        else await callAction("languages.set", { project, locale, ...voice, parentLocale: voice.parentLocale || (locale.startsWith("de-AT-x-") && wanted().includes("de-AT") ? "de-AT" : "") });
+        else await callAction("languages.set", { project, locale, name, instructions, glossary, parentLocale: parentOf(locale, wanted()) });
       }
       await loadWorkspace();
       setTimeout(refreshWorkspace, 400);
       // Languages the app had before may need nothing.
-      const writes = picked().reduce((sum, { locale }) => sum + (languageOf(project, locale)?.missing ?? 0), 0);
+      const writes = picked.reduce((sum, { locale }) => sum + (languageOf(project, locale)?.missing ?? 0), 0);
       pushToast(writes ? tn("connectedTranslating", writes, { project: projectName(project) }) : tn("connected", entries, { project: projectName(project) }), "success");
       go(projectUrl(project));
     } catch (cause) { setFailed(why(cause, repo.fullName)); } finally { setDoing(""); }
@@ -167,7 +170,7 @@ export function ConnectPage(props: { first?: boolean }) {
       </Show>
       <div>
         <p class="label">{t("intoWhich")}</p>
-        <div class="chips"><For each={offers}>{item => <button type="button" class="chip" aria-pressed={wanted().includes(item.locale) ? "true" : "false"} onClick={() => toggle(item.locale)}>{item.name}</button>}</For></div>
+        <div class="chips"><For each={offers}>{locale => <button type="button" class="chip" aria-pressed={wanted().includes(locale) ? "true" : "false"} onClick={() => toggle(locale)}>{nameOf(locale)}</button>}</For></div>
       </div>
       <Show when={failed()}><p class="trouble" role="alert">{failed()}</p></Show>
       <div class="actions">

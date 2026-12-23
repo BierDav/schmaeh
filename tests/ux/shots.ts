@@ -35,7 +35,7 @@ await Promise.all(values.modes.split(",").map(async mode => {
   await Promise.all(Object.entries(screens).map(async ([screen, go]) => {
     if (values.only && !values.only.split(",").includes(screen)) return;
     const context = await browser.newContext({
-      viewport: size === "phone" ? { width: 390, height: 844 } : size === "wide" ? { width: 1760, height: 1000 } : { width: 1280, height: 800 },
+      viewport: size === "phone" ? { width: 390, height: 844 } : size === "wide" ? { width: 1760, height: 1000 } : size === "tablet" ? { width: 768, height: 1024 } : size === "small" ? { width: 1000, height: 760 } : { width: 1280, height: 800 },
       deviceScaleFactor: size === "phone" ? 2 : 1.5, colorScheme: theme, locale: "en-GB",
     });
     context.setDefaultTimeout(2500);

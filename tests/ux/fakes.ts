@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import type { Catalog, Entry } from "../../packages/client/src/protocol";
 import { placeholders } from "../../packages/client/src/protocol";
+import { sampleTexts } from "../../shared/presets";
 import { iconOf, manyApps, otherPictures } from "./sample/icons";
 import { gipfelbuch, hofladen, kellerkino, parse, werkstatt, type SampleText } from "./sample/texts";
 
@@ -95,7 +96,10 @@ function filesOf(repo: Repo): { path: string; sha: string; content: string }[] {
   return Object.entries(files).map(([path, content]) => ({ path, content, sha: new Bun.CryptoHasher("sha1").update(`blob ${Buffer.byteLength(content)}\0${content}`).digest("hex") }));
 }
 
-const everything = new Map<string, SampleText>();
+/** What the examples of a preset are written from. */
+const examples = sampleTexts.map((en, i): SampleText => ({ key: `example.${i}`, en, de: ["Willkommen zurück, Anna!", "Dein Korb ist noch leer. Schau dich um!", "Änderungen speichern", "Das hat nicht geklappt. Bitte probier es noch einmal."][i]! }));
+
+const everything = new Map<string, SampleText>(examples.map(text => [text.en, text]));
 for (const text of [...stammtisch, ...kellerkino, ...werkstatt, ...gipfelbuch, ...farmShop(3)]) everything.set(text.en, text);
 
 const soft: [RegExp, string][] = [[/\bnicht\b/g, "ned"], [/\bNicht\b/g, "Ned"], [/\bnichts\b/g, "nix"], [/\bNichts\b/g, "Nix"], [/\bist\b/g, "is"]];

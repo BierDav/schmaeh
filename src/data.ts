@@ -99,8 +99,11 @@ export const unsentText = (project: string, locale: string, key: string): string
 /** What somebody was writing. An emptied field has nothing left to go back to. */
 export const unsentTexts = () => Object.values(unsent()).filter(item => item.value.trim()).sort((a, b) => b.at - a.at);
 
-/** A voice as somebody was describing it; `locale` is empty while the language does not exist yet. */
-export type UnsentVoice = { project: string; locale: string; tag: string; name: string; parentLocale: string; instructions: string; glossary: Record<string, string>; at: number };
+/**
+ * A voice as somebody was describing it. For an existing language, `locale` is its tag. For new languages it is
+ * @ and the preset id, for the preset dialog + and its starting id. Older drafts used an empty string.
+ */
+export type UnsentVoice = { project: string; locale: string; tag: string; name: string; parentLocale: string; instructions: string; glossary: Record<string, string>; preset?: string; everybody?: boolean; at: number };
 const UNSENT_VOICES = "schmaeh.unsentVoices";
 const readVoices = (): Record<string, UnsentVoice> => { try { return JSON.parse(localStorage.getItem(UNSENT_VOICES) ?? "{}"); } catch { return {}; } };
 const [voices, setVoices] = createSignal<Record<string, UnsentVoice>>(readVoices(), writes);

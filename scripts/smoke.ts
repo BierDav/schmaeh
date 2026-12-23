@@ -42,7 +42,7 @@ async function request(path: string, method = "GET", value?: unknown, authentica
   return api(new Request(origin + path, {
     method, headers: { "Content-Type": "application/json", ...(authenticated ? { Authorization: `Bearer ${token}` } : {}) },
     body: value === undefined ? undefined : JSON.stringify(value),
-  }), path);
+  }), path.split("?")[0]!);
 }
 
 async function expectStatus(response: Response, status: number) {
@@ -94,6 +94,39 @@ try {
   assert.equal(inherited.inherited, 3);
   const kept = await (await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "stable" }), 201)).json();
   assert.equal(kept.bundle, inherited.bundle);
+  // Presets: those Schmäh comes with stay, one's own can be changed, and examples are only kept while they are true.
+  {
+    const presets = async (ui = "en") => (await (await expectStatus(await request(`/api/presets?in=${ui}`), 200)).json()).presets as Record<string, any>[];
+    const before = await presets();
+    assert.ok(before.length > 150 && before.every(preset => preset.samples.length === 4));
+    assert.deepEqual([before.find(preset => preset.id === "viennese")!.name, (await presets("de-AT")).find(preset => preset.id === "viennese")!.name], ["Viennese", "Wienerisch"]);
+    await expectStatus(await request("/api/presets", "GET", undefined, false), 401);
+    await expectStatus(await request("/api/presets", "POST", { name: "Oma" }), 400);
+    await expectStatus(await request("/api/presets", "POST", { name: "Oma", locale: "not a tag" }), 400);
+    await expectStatus(await request("/api/presets", "POST", { name: "Oma", locale: "de-AT-x-oma", samples: ["only one"] }), 400);
+    const samples = ["Servus, Anna!", "Dei Korb is no leer.", "Speichern", "Des war nix."];
+    const { preset } = await (await expectStatus(await request("/api/presets", "POST", { name: " Oma ", locale: "de-at-x-oma", instructions: "Say du.", glossary: { basket: "Korb", " ": "x" }, samples }), 201)).json();
+    assert.deepEqual([preset.name, preset.locale, preset.glossary, preset.samples, preset.own], ["Oma", "de-AT-x-oma", { basket: "Korb" }, samples, true]);
+    const change = async (value: unknown, id = preset.id, status = 200) => (await (await expectStatus(await request(`/api/presets/${id}`, "PUT", value), status)).json()).preset;
+    assert.deepEqual((await change({ name: "Omi" })).samples, samples);
+    const changed = await change({ instructions: "Say Sie." });
+    assert.deepEqual([changed.name, changed.glossary, changed.samples], ["Omi", { basket: "Korb" }, []]);
+    assert.ok(preset.revision && preset.revision !== changed.revision);
+    await change({ samples, ifRevision: preset.revision }, preset.id, 409);
+    assert.deepEqual((await change({ samples, ifRevision: changed.revision })).samples, samples);
+    assert.equal((await presets())[0]!.id, preset.id);
+    await change({ name: "Mine" }, "viennese", 404);
+    await expectStatus(await request("/api/presets/viennese", "DELETE"), 404);
+    await expectStatus(await request(`/api/presets/${preset.id}`, "DELETE"), 200);
+    await expectStatus(await request(`/api/presets/${preset.id}`, "DELETE"), 404);
+    assert.equal((await presets()).length, before.length);
+    let heard: any;
+    const presetApi = createApi(db, token, { translatorFor: async () => async (_source, locale, entries, context) => { heard = { locale, context }; return Object.fromEntries(entries.map((entry, i) => [entry.key, samples[i]])); } });
+    const tried = await presetApi(new Request(`${origin}/api/presets/try`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ name: "Oma", locale: "de-AT-x-oma", instructions: "Say du." }) }), "/api/presets/try");
+    assert.deepEqual([await tried.json(), heard.locale, heard.context.instructions], [{ samples }, "de-AT-x-oma", "Say du."]);
+    assert.equal((await presets()).length, before.length);
+  }
+
   await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "preview" }), 409);
   await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", {
     channel: "preview", inheritFrom: catalog,

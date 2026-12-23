@@ -10,12 +10,22 @@ Schmäh uses Solid.js 2.0, Bun, and PostgreSQL. It is licensed under the [Apache
 - **Search** (⌘K or `/`) goes to any app, language or page by its name, and finds a text by what somebody saw in an app, with real values in it. Before you type, it offers where you were last.
 - **A text** shows roughly where it appears, who wrote it and when, whether it is live, and what it said before. Type values as you see them ("12,50 €"); Schmäh puts the placeholder there.
 - **One by one** goes through the texts that are worth a look, unread or missing. It can be done with the keyboard alone: `↵` sounds right, `E` change it, `W` other wordings, `S` skip, `⌘↵` save and go on; while typing, `⌥↓` skips and `⌥W` asks for other wordings. The same keys work in the list, and `?` shows all of them.
+- **Add a language** opens the [preset library](#language-presets). Compare examples first, then try one on your app before adding it.
 - **Voice** holds the tone instructions and the glossary of a language. The page opens with sentences of the app. Try a change on real texts before you save it; then AI can rewrite its own texts. Texts written by people stay, and Schmäh asks about those that no longer fit.
 - **An app's page** lists its languages with their voice, progress and next step. It also has the texts the app itself has, what happened lately, and settings: how often to look for new texts, whether AI writes what is missing, and which image of the repository is its [icon](#app-icons).
 
 Saving a text puts it live at once, and so does an AI run when it finishes. A saved text, a changed voice, an AI run, a removed language and a disconnected app can be taken back, and every earlier wording of a text can be used again. Schmäh marks AI's texts as worth a look when they break the glossary, use "Sie" where the voice says "du" or the other way round, are much too long for a button, are still English, may have picked the wrong meaning of a word such as "Open", or replace a sentence a person wrote.
 
 To try it with sample data, fake AI and a fake Git host (needs Nix): `bun tests/ux/demo.ts start`.
+
+## Language presets
+
+1. Open **Add a language** and search by language, region, tag or form of address. Each built-in preset shows the same greeting, empty basket, button and error in its own style. Browsing them uses no AI or app texts.
+2. Choose **Try it on** your app to preview up to 12 real texts with AI, drawn as the dialogs, forms, emails and notifications they probably belong to. Switch the whole screen between the new voice, the language it falls back to and the original, select a text to compare its wordings, find any other text of the app, or check a narrow screen, sample values and plurals. Texts worth a look are marked. A language you already have offers the same on its **Voice** page. Adjust the tone, glossary and fallback for this app. Only the final **Add** action creates a language. You can also add it without running a translation job.
+
+Select **New preset** or **Make your own from this** to save a reusable voice. AI can generate the four examples from the sample sentences alone. If AI is unavailable, you can still save the preset. Everyone in the workspace can manage custom presets in **Settings → Presets for languages**. Each new language gets a copy, so edits and deletions leave existing apps unchanged. The command line exposes the same actions under `schmaeh presets`.
+
+The examples and instructions are written for Schmäh. The [Mozilla localization community’s style guides](https://github.com/mozilla-l10n/styleguides) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) informed the forms of address. The approximate speaker counts and selected regions come from [Unicode CLDR 47 territory data](https://github.com/unicode-org/cldr-json/blob/47.0.0/cldr-json/cldr-core/supplemental/territoryInfo.json) under the [Unicode License](docs/UNICODE-LICENSE.txt). Run `bun scripts/speakers.ts` to refresh them. The browser formats numbers and dates using its locale data.
 
 ## Develop
 

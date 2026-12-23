@@ -31,7 +31,7 @@ const paths: Paths = {
     return await page.evaluate(() => {
       const path = decodeURIComponent(location.pathname);
       const base = document.querySelector(".signin") ? "sign-in" : path === "/" && document.querySelector(".connect") ? "/connect" : path;
-      return base + (document.querySelector("dialog[open]") ? " + dialog" : "") + (document.querySelector(".round .notice") ? " + end" : "");
+      return base + (document.querySelector(".voice.fresh") ? " + try" : "") + (document.querySelector("dialog[open]") ? " + dialog" : "") + (document.querySelector(".round .notice") ? " + end" : "");
     });
   },
   tasks: {
@@ -101,8 +101,11 @@ const paths: Paths = {
       const { page } = user;
       await user.click(page.locator(".rail-level:not([hidden]) a", { hasText: "Hofladen" }), "Hofladen");
       await user.click(page.locator(".rail-level:not([hidden])").getByRole("link", { name: "Add a language" }), "Add a language");
+      await user.fill(page.getByLabel("Language or country"), "styrian", "search");
+      if (!/Griaß di, Anna/.test(await page.locator(".preset").innerText())) throw new Error("Nothing shows how Styrian sounds");
+      await user.press("Enter", "try it on Hofladen");
+      if (!await page.locator(".trial .scene .sk").count()) throw new Error("Nothing shows how Hofladen sounds in Styrian");
       const form = page.locator(".voice-form");
-      await user.fill(form.getByLabel("Language or dialect"), styrian.name, "name");
       await user.fill(form.getByLabel("How it sounds"), styrian.instructions, "instructions");
       for (const [i, [from, to]] of Object.entries(styrian.glossary).entries()) {
         await user.fill(form.getByLabel(`English word ${i + 1}`), from, "word");

@@ -21,6 +21,7 @@ import {
   channelOf, checkTexts, contextOf, entrySignature, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, previewVoice, publishLocaleBundle, recheckTexts,
   searchTexts, sha, sortAnswers, stampVoice, suggest, textHistory, translationInput, undo, writeTexts, type Voice, type Writer,
 } from "./texts";
+import { createPreset, listPresets, readSamples, removePreset, updatePreset, writeSamples, type PresetInput } from "./presets";
 import { noteLanguage, putAside, readWorkspace } from "./workspace";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { placeOf } from "../shared/texts";
@@ -274,6 +275,44 @@ export function createApi(
         if (amount !== null && !Number.isInteger(amount)) return fail("Expected a whole number");
         await putAside(db, subject, value.item, amount);
         return data({ item: value.item, amount });
+      }
+
+      const presetMatch = /^\/api\/presets(?:\/([^/]+))?$/.exec(path);
+      if (presetMatch) {
+        const id = presetMatch[1], trying = id === "try";
+        if (!(id ? trying ? ["POST"] : ["PUT", "DELETE"] : ["GET", "POST"]).includes(request.method)) return fail("Method not allowed", 405);
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        if (request.method === "GET") return data({ presets: await listPresets(db, new URL(request.url).searchParams.get("in")?.startsWith("de") ? "de" : "en") });
+        if (request.method === "DELETE") return await removePreset(db, id!) ? data({ deleted: id }) : notFound();
+
+        const value = await body(request);
+        if (!record(value)) return fail("Expected a preset");
+        const given: PresetInput = {};
+        if (typeof value.name === "string") given.name = value.name.trim().slice(0, 120);
+        if (value.locale !== undefined && !(given.locale = tag(value.locale))) return fail("Use a valid BCP-47 locale tag (e.g. de-AT or de-AT-x-oma)");
+        if (typeof value.instructions === "string") given.instructions = value.instructions.trim().slice(0, 4000);
+        if (value.glossary !== undefined && !record(value.glossary)) return fail("Glossary must map source terms to target terms");
+        if (record(value.glossary)) given.glossary = readGlossary(value.glossary);
+        if (value.samples !== undefined && !(given.samples = readSamples(value.samples))) return fail("Send every example, in the order `presets try` returns them");
+        const { name, locale } = given;
+        if (name === "" || (request.method === "POST" && (!name || !locale))) return fail("A preset needs a name and a locale tag");
+        if (request.method === "PUT") {
+          if (value.ifRevision !== undefined && typeof value.ifRevision !== "string") return fail("Expected a preset revision");
+          const saved = await updatePreset(db, id!, given, value.ifRevision);
+          if (saved === "changed") return fail("The preset has changed. Load it again.", 409);
+          return saved ? data({ preset: saved }) : notFound();
+        }
+        if (!trying) return data({ preset: await createPreset(db, { ...given, name: name!, locale: locale! }, writerOf(access).author) }, 201);
+        const translate = await translatorFor(access.user?.sub);
+        if (!translate) return data({ error: NO_AI, problem: "ai_missing" }, 409);
+        try {
+          const samples = await writeSamples(translate, { name: name!, locale: locale!, parentLocale: "", instructions: given.instructions ?? "", glossary: given.glossary ?? {} });
+          return samples ? data({ samples }) : data({ error: "AI could not write the examples", problem: "ai_failed" }, 502);
+        } catch (err) {
+          return data({ error: "AI could not write the examples", problem: aiProblem(err) }, 502);
+        }
       }
 
       const textsMatch = /^\/api\/projects\/([^/]+)\/texts\/([^/]+)(?:\/(check|undo|suggest|history))?$/.exec(path);
@@ -759,10 +798,12 @@ export function createApi(
             instructions: typeof value.instructions === "string" ? value.instructions.trim().slice(0, 4000) : saved.instructions,
             glossary: record(value.glossary) ? readGlossary(value.glossary) : saved.glossary,
           };
+          if (value.focus !== undefined && (typeof value.focus !== "string" || !value.focus)) return fail("Expected a text key");
           try {
-            const preview = await previewVoice(db, translate, project, voice, Math.max(0, Math.floor(Number(value.skip) || 0)));
+            const preview = await previewVoice(db, translate, project, voice, Math.max(0, Math.floor(Number(value.skip) || 0)), value.focus);
             return preview ? data(preview) : fail("No catalog synced yet", 409);
           } catch (err) {
+            if (err instanceof RangeError && err.message === "Unknown preview text") return notFound();
             return data({ error: "AI could not write a preview", problem: aiProblem(err) }, 502);
           }
         }

@@ -62,6 +62,13 @@ test("every other action is a CLI command that can send every input the UI can",
   }
 });
 
+test("preset examples keep spaces and punctuation on the command line", async () => {
+  const samples = ["Servus, Anna!", "Dein Korb ist leer.", "Änderungen speichern", "Bitte noch einmal."];
+  const saved = await run(["presets", "update", "own-1", "--samples", JSON.stringify(samples)], () => Response.json({}));
+  expect(saved.code).toBe(0);
+  expect(await saved.requests[0]!.json()).toEqual({ samples });
+});
+
 test("every action has a server route that accepts its method", async () => {
   const empty = Object.assign(async () => [], { begin: async () => [] }) as unknown as SQL;
   for (const [name, spec] of all) {
