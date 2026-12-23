@@ -346,6 +346,7 @@
   "alsoReadOne": "Darunter ist 1 Text, den schon jemand gelesen hat.",
   "alsoReadOther": "Darunter sind {{ count }} Texte, die schon jemand gelesen hat.",
   "waitsAgain": "„{{ text }}“ gilt wieder als ungelesen.",
+  "draftKept": "Was du geschrieben hast, ist noch nicht gespeichert. Du findest es unter „Heute“ bei „Du warst am Schreiben“.",
   "endRound": "Fertig für jetzt",
   "previousText": "Voriger Text",
   "roundDone": "Fertig",

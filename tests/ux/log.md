@@ -146,6 +146,7 @@ remaining (1)" says how much, open fields side by side, a page of its own for AI
 | 7 | An app's page repeats Today's large items and pushes its languages below the fold; three reviewers missed the voice and the progress of each language there. | The page is a list of its languages: how each sounds, how far it is, what is worth a look, and the one or two things to do about it. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 | 8 | Red means both "failed" and "worth a look", so a routine check looks as serious as a failure. | Yellow is worth a look, red has failed, green is live. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
 | 9 | The voice page is a form that opens with an empty box, although people come because of how the app's sentences sound. | It opens with sentences of the app; what AI is told stands beside them, the trial comes before saving, and name and fallback are one plain sentence each. | 89 → 89 | kept, blind pair: new one preferred (sure 4 of 5) |
+| 10 | Today gives a missing language the same large item as a failure, so four things shout equally. | Failures and texts worth a look stay large, the rest becomes one compact row each under "Also open". | 89 → 89 | reverted, blind pair: the old one preferred (sure 3 of 5) |
 
 The fake AI made its slips in every batch of more than 6 texts, so also in the preview of a voice that rules them out. Now it makes them only
 in batches from one part of the app, which is what a run sends. What the seed writes, and so every start state, is the same as for the baseline.
@@ -193,3 +194,7 @@ only when somebody stays on a text.
 
 The fake AI got more dialect words for voices that ask for thick dialect, so that a trial shows a difference like a real model would. The seed does not use
 such a voice, so every start state is the same.
+
+The reviewer of round 10 found that the smaller rows hid two of the "4 things" the headline counts, and that a failure and a check are already marked apart. What they
+missed in both: "Go through them" lies below the first screen, and four equally heavy buttons. Kept from the attempt, as bug fixes: the quotation marks around an
+app's texts follow the language of the interface. Also fixed: leaving a round with a half-typed text says that it is kept, and where.
