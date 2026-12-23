@@ -12,6 +12,8 @@ export type LanguageState = {
   locale: string;
   name: string;
   parentLocale: string;
+  /** The instructions AI follows in this language. */
+  voice: string;
   missing: number;
   /** Missing texts that AI tried and got wrong. */
   rejected: number;
@@ -93,7 +95,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     db`SELECT project, provider, host, owner, repo, branch, auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
       last_maintenance_at, last_maintenance_status, last_maintenance_summary, problem, synced_at FROM project_connections ORDER BY project`,
     db`WITH ${latest} SELECT * FROM latest`,
-    db`SELECT project, locale, name, parent_locale, removed_at FROM project_locales ORDER BY parent_locale <> '', name, locale`,
+    db`SELECT project, locale, name, parent_locale, instructions, removed_at FROM project_locales ORDER BY parent_locale <> '', name, locale`,
     db`WITH ${latest} SELECT d.project, d.locale, count(*)::int AS stored, max(d.updated_at) FILTER (WHERE d.origin = 'ai' AND d.checked_at IS NULL) AS last_at,
         count(*) FILTER (WHERE d.origin = 'ai' AND d.updated_at < l.voice_changed_at)::int AS old_voice,
         count(*) FILTER (WHERE d.origin = 'ai')::int AS by_ai, count(*) FILTER (WHERE d.origin IN ('human', 'cli'))::int AS by_people,
@@ -144,14 +146,14 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     const configured = languages!.filter(row => row.project === project);
     // Texts saved through the command line may be in a language nobody configured.
     const others = stats!.filter(row => row.project === project && !configured.some(item => item.locale === row.locale));
-    const states = [...configured.filter(row => !row.removed_at), ...others.map(row => ({ project, locale: row.locale, name: row.locale, parent_locale: "" }))].map((row): LanguageState => {
+    const states = [...configured.filter(row => !row.removed_at), ...others.map(row => ({ project, locale: row.locale, name: row.locale, parent_locale: "", instructions: "" }))].map((row): LanguageState => {
       const stat = statOf.get(id(row));
       const job = jobOf.get(id(row));
       const missing = Math.max(0, (size?.texts ?? 0) - Number(stat?.stored ?? 0));
       const running = job?.status === "running" && !job.stale;
       const failedRun = job && !running && missing > 0 && (job.status === "error" || job.status === "running" || job.problem);
       return {
-        locale: row.locale, name: row.name, parentLocale: row.parent_locale || "",
+        locale: row.locale, name: row.name, parentLocale: row.parent_locale || "", voice: row.instructions ?? "",
         missing, rejected: rejectedOf.get(id(row)) ?? 0,
         unseen: Number(stat?.unseen ?? 0), odd: Number(stat?.odd ?? 0),
         examples: examples!.filter(item => id(item) === id(row)).map(item => ({

@@ -1,31 +1,18 @@
 /** One app: what it needs, which languages it speaks, what happened. */
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { loadWorkspace, projectOf, workspace, workspaceError, type LanguageState, type ProjectState } from "../data";
+import { loadWorkspace, projectOf, refreshWorkspace, workspace, workspaceError, type LanguageState, type ProjectState } from "../data";
 import { languageName, region, t } from "../i18n";
 import { callAction } from "../live";
 import { problemText } from "../problems";
 import { reportOf, toLook, untouched } from "../report";
-import { lastPlace, newLanguageUrl, settingsUrl, sourceUrl, voiceUrl } from "../router";
-import { Failed, Icon, Notice, projectName, Sign, tn, Waiting, when } from "../ui";
+import { lastPlace, newLanguageUrl, roundUrl, settingsUrl, sourceUrl, textsUrl, voiceUrl } from "../router";
+import { sayError } from "../text-actions";
+import { Failed, Icon, Notice, Progress, projectName, Sign, tn, Waiting, when } from "../ui";
 import { bringBack } from "./place";
-import { fetchTexts, Items, Lately, Running } from "./today";
+import { fetchTexts, Items, Lately, translate } from "./today";
 
 const writes = { ownedWrite: true };
 type Job = { id: string; reused_keys: number; rewrites: boolean; locale: string; locale_name: string; status: string; total_keys: number; completed_keys: number; failed_keys: number; problem?: string | null; started_at: string; logs?: { ts: string; level: string; msg: string }[] };
-
-export function LanguageStatus(props: { language: LanguageState }) {
-  const parts = () => {
-    const { language } = props;
-    const result: string[] = [];
-    if (language.run) return t("statusWriting", { done: language.run.done, total: language.run.total });
-    if (toLook(language)) result.push(tn("statusLook", toLook(language)));
-    if (untouched(language)) result.push(tn("statusMissing", untouched(language)));
-    if (language.unseen) result.push(tn("statusUnread", language.unseen));
-    if (language.oldVoice) result.push(tn("statusOldVoice", language.oldVoice));
-    return result.join(", ") || t("statusFine");
-  };
-  return <>{parts()}</>;
-}
 
 /** What AI did, run by run, for whoever wants to know exactly. */
 function Runs(props: { project: string }) {
@@ -63,28 +50,78 @@ function Runs(props: { project: string }) {
   );
 }
 
+/** One language: how it sounds, how far it is, and the one or two things to do about it. */
+function LanguageRow(props: { project: ProjectState; language: LanguageState }) {
+  const [busy, setBusy] = createSignal(false, writes);
+  const place = () => ({ project: props.project, language: props.language });
+  const at = () => [props.project.project, props.language.locale] as const;
+  const total = () => props.project.texts ?? 0;
+  const done = () => Math.max(0, total() - props.language.missing);
+  const why = () => (props.language.problem && !props.language.run ? problemText(props.language.problem.code) : undefined);
+  const start = () => { setBusy(true); void translate([place()]).finally(() => setBusy(false)); };
+  const stop = async () => { try { await callAction("jobs.cancel", { project: props.project.project, job: props.language.run!.id }); refreshWorkspace(); } catch (cause) { sayError(cause); } };
+  const facts = createMemo((): { text: string; to: string; look?: boolean }[] => {
+    const { language } = props, [project, locale] = at();
+    return [
+      ...(toLook(language) ? [{ text: tn("statusLook", toLook(language)), to: textsUrl(project, locale, { show: "look" }), look: true }] : []),
+      ...(language.missing ? [{ text: tn("statusMissing", language.missing), to: textsUrl(project, locale, { show: "missing" }) }] : []),
+      ...(language.unseen ? [{ text: tn("statusUnread", language.unseen), to: textsUrl(project, locale, { show: "unread" }) }] : []),
+      ...(language.oldVoice ? [{ text: tn("statusOldVoice", language.oldVoice), to: voiceUrl(project, locale) }] : []),
+    ];
+  });
+  return (
+    <li class="tongue">
+      <div class="tongue-what">
+        <h3><a href={lastPlace(...at())}>{props.language.name}</a></h3>
+        <a class="tongue-voice" href={voiceUrl(...at())} title={t("voice")}>{props.language.voice || t("voiceNone")}</a>
+        <Show when={props.language.run} fallback={
+          <>
+            <div class="tongue-state">
+              <span class="coverage" role="img" aria-label={t("coverage", { done: done(), total: total() })}><span style={{ width: `${total() ? (done() / total()) * 100 : 0}%` }} /></span>
+              <p>
+                <Show when={facts().length} fallback={t("statusFine")}>
+                  <For each={facts()}>{fact => <a href={fact.to} data-look={fact.look ? "" : undefined}>{fact.text}</a>}</For>
+                </Show>
+              </p>
+            </div>
+            <Show when={why()}>{reason => <p class="trouble">{tn("aiTrouble", props.language.missing)}. {reason().what} {t("happenedAt", { when: when(props.language.problem!.at) })} {reason().todo}</p>}</Show>
+          </>
+        }>
+          {run => (
+            <div class="tongue-state">
+              <Progress done={run().done} total={run().total} label={t("aiWriting")} />
+              <p><span><strong>{t("aiWriting")}</strong> {t("aiWritingDone", { done: run().done, total: run().total })}</span></p>
+            </div>
+          )}
+        </Show>
+      </div>
+      <div class="actions">
+        <Show when={!props.language.run} fallback={<button type="button" onClick={() => void stop()}>{t("stop")}</button>}>
+          <Show when={toLook(props.language)}>{amount => <a class="button primary" href={roundUrl(...at(), "look")}>{tn("lookHere", amount())}</a>}</Show>
+          <Show when={why()?.help === "account"}><a class="button primary" href="/account#ai">{t("openAiSettings")}</a></Show>
+          <Show when={untouched(props.language)}>
+            <button type="button" class={toLook(props.language) || why()?.help === "account" ? "" : "primary"} disabled={busy()} onClick={start}>{why() ? t("tryAgain") : t("letAi")}</button>
+            <a class="button plain" href={roundUrl(...at(), "missing")}>{t("writeYourself")}</a>
+          </Show>
+        </Show>
+      </div>
+    </li>
+  );
+}
+
 function Languages(props: { project: ProjectState }) {
   return (
     <section class="languages">
-      <header><h2>{t("languages")}</h2><Show when={props.project.texts !== null}><a class="button" href={newLanguageUrl(props.project.project)}><Icon name="plus" size={13} />{t("addLanguage")}</a></Show></header>
-      <ul class="language-rows">
+      <ul class="tongues">
+        <For each={props.project.languages} keyed={language => language.locale} fallback={<li class="hint">{props.project.texts === null ? t("languagesLater") : t("languagesNone")}</li>}>
+          {language => <LanguageRow project={props.project} language={language()} />}
+        </For>
         <Show when={props.project.texts !== null}>
-          <li>
-            <a class="language" href={sourceUrl(props.project.project)}><strong>{languageName(props.project.sourceLocale)}</strong><span>{t("sourceRow")}</span></a>
+          <li class="tongue">
+            <div class="tongue-what"><h3><a href={sourceUrl(props.project.project)}>{languageName(props.project.sourceLocale)}</a></h3><p class="tongue-voice">{t("sourceRow")}</p></div>
+            <div class="actions"><a class="button" href={newLanguageUrl(props.project.project)}><Icon name="plus" size={13} />{t("addLanguage")}</a></div>
           </li>
         </Show>
-        <For each={props.project.languages} fallback={<li class="hint">{props.project.texts === null ? t("languagesLater") : t("languagesNone")}</li>}>{language => (
-          <li>
-            <a class="language" href={lastPlace(props.project.project, language.locale)}>
-              <strong>{language.name}</strong>
-              <span data-look={toLook(language) && !language.run ? "" : undefined}><LanguageStatus language={language} /></span>
-            </a>
-            <span class="coverage" role="img" aria-label={t("coverage", { done: (props.project.texts ?? 0) - language.missing, total: props.project.texts ?? 0 })}>
-              <span style={{ width: `${props.project.texts ? ((props.project.texts - language.missing) / props.project.texts) * 100 : 0}%` }} />
-            </span>
-            <a class="button plain" href={voiceUrl(props.project.project, language.locale)}>{t("voice")}</a>
-          </li>
-        )}</For>
         <For each={props.project.removed}>{language => (
           <li class="removed"><span>{t("removedNote", { name: language.name })}</span><button type="button" class="link" onClick={() => void bringBack(props.project.project, language.locale, language.name)}>{t("bringBack")}</button></li>
         )}</For>
@@ -97,7 +134,8 @@ export function ProjectPage(props: { project: string }) {
   const project = () => projectOf(props.project);
   const report = createMemo(() => { const data = workspace(); return data && reportOf(data, props.project); });
   const [fetching, setFetching] = createSignal(false, writes);
-  const nothing = () => report() && !report()!.needsYou.length && !report()!.running.length && project()!.languages.length > 0;
+  /** Whatever belongs to one language is said there; only what concerns the whole app comes first. */
+  const whole = createMemo(() => report()?.needsYou.filter(item => item.kind === "git" || item.kind === "empty") ?? []);
   const repoUrl = () => `${project()!.host.replace(/\/+$/, "")}/${project()!.owner}/${project()!.repo}`;
   return (
     <Show when={workspace()} fallback={<Show when={workspaceError()} fallback={<div class="page"><Waiting /></div>}><div class="page"><Failed what={workspaceError()} retry={() => void loadWorkspace()} /></div></Show>}>
@@ -120,13 +158,9 @@ export function ProjectPage(props: { project: string }) {
                   <a class="button" href={settingsUrl(props.project)}><Icon name="settings" />{t("settings")}</a>
                 </div>
               </header>
-              <Show when={report()!.running.length}><ul class="items"><For each={report()!.running} keyed={place => place.language.run!.id}>{place => <Running place={place()} />}</For></ul></Show>
-              <Items items={report()!.needsYou} sign={false} />
-              <Show when={nothing()}><p class="all-fine"><Icon name="check" />{t("projectFine")}</p></Show>
+              <Items items={whole()} sign={false} />
+              <Show when={item().languages.length && !report()!.needsYou.length && !report()!.setAside.length && !report()!.running.length}><p class="all-fine"><Icon name="check" />{t("projectFine")}</p></Show>
               <Languages project={item()} />
-              <Show when={report()!.setAside.length}>
-                <details class="aside"><summary>{tn("asideTitle", report()!.setAside.length)} <Icon name="down" size={12} /></summary><Items items={report()!.setAside} sign={false} aside /></details>
-              </Show>
             </div>
             <aside class="side" aria-label={t("latelyTitle")}>
               <h2>{t("latelyTitle")}</h2>
