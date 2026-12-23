@@ -1,11 +1,11 @@
 /** What is set once for an app: where its texts come from, when to look again, and how to let go of it. */
-import { createSignal, For, onSettled, Show } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
 import { loadWorkspace, refreshWorkspace } from "../data";
-import { t } from "../i18n";
+import { t, tx } from "../i18n";
 import { callAction, pushToast } from "../live";
 import { go, projectUrl } from "../router";
 import { sayError } from "../text-actions";
-import { Dialog, Failed, projectName, Sign, tn, Waiting, when } from "../ui";
+import { Choice, Dialog, Failed, projectName, Sign, tn, Waiting, when } from "../ui";
 
 const writes = { ownedWrite: true };
 type Connection = {
@@ -21,6 +21,7 @@ export function SettingsPage(props: { project: string }) {
   const [form, setForm] = createSignal({ owner: "", repo: "", branch: "", file: "", channel: "" }, writes);
   const [asking, setAsking] = createSignal<"" | "cleanup" | "disconnect">("", writes);
   const [busy, setBusy] = createSignal(false, writes);
+  const [editing, setEditing] = createSignal(false, writes);
 
   async function load() {
     setError("");
@@ -42,6 +43,19 @@ export function SettingsPage(props: { project: string }) {
     refreshWorkspace();
     pushToast(t("settingsSaved"), "success");
   });
+
+  const often = () => {
+    const minutes = String(conn()!.auto_sync_interval_minutes);
+    const options: [string, string][] = [...intervals.map(([amount, key]): [string, string] => [String(amount), t(key as "everyDay")]), ["", t("onlyWhenAsked")]];
+    if (!options.some(([value]) => value === minutes)) options.unshift([minutes, t("everyMinutes", { minutes })]);
+    return <Choice label={t("scheduleEvery")} value={conn()!.auto_sync_enabled ? minutes : ""} options={options} disabled={busy()} onChoose={value => void schedule(value ? { autoSyncEnabled: true, autoSyncIntervalMinutes: Number(value) } : { autoSyncEnabled: false })} />;
+  };
+  const missing = () => (
+    <Choice
+      label={t("scheduleMissing")} value={conn()!.auto_translate_enabled ? "ai" : "you"} options={[["ai", t("missingToAi")], ["you", t("missingToYou")]]} disabled={busy()}
+      onChoose={value => void schedule({ autoTranslateEnabled: value === "ai" })}
+    />
+  );
 
   async function disconnect() {
     const was = conn()!, project = props.project;
@@ -78,41 +92,44 @@ export function SettingsPage(props: { project: string }) {
           <>
             <section class="setting">
               <h2>{t("scheduleTitle")}</h2>
-              <p class="hint">{t("scheduleText")}</p>
-              <label class="check"><input type="checkbox" checked={current().auto_sync_enabled} disabled={busy()} onChange={event => void schedule({ autoSyncEnabled: event.currentTarget.checked })} /><span>{t("scheduleOn")}</span></label>
-              <Show when={current().auto_sync_enabled}>
-                <label class="inline">{t("scheduleEvery")}
-                  <select value={String(current().auto_sync_interval_minutes)} disabled={busy()} onChange={event => void schedule({ autoSyncIntervalMinutes: Number(event.currentTarget.value) })}>
-                    <For each={intervals}>{([minutes, key]) => <option value={String(minutes)} selected={minutes === current().auto_sync_interval_minutes}>{t(key as "everyDay")}</option>}</For>
-                    <Show when={!intervals.some(([minutes]) => minutes === current().auto_sync_interval_minutes)}><option value={String(current().auto_sync_interval_minutes)} selected>{t("everyMinutes", { minutes: current().auto_sync_interval_minutes })}</option></Show>
-                  </select>
-                </label>
-                <label class="check"><input type="checkbox" checked={current().auto_translate_enabled} disabled={busy()} onChange={event => void schedule({ autoTranslateEnabled: event.currentTarget.checked })} /><span>{t("scheduleTranslate")}</span></label>
-                <Show when={current().synced_at}><p class="hint">{t("scheduleLast", { when: when(current().synced_at) })}</p></Show>
-              </Show>
+              <p class="sentence">
+                {current().auto_sync_enabled
+                  ? tx("scheduleSentence", { often: often(), missing: missing() })
+                  : tx("scheduleNever", { often: often() })}
+              </p>
+              <p class="hint">
+                {t("scheduleText")} {!current().auto_sync_enabled ? "" : current().auto_translate_enabled ? t("scheduleLive") : t("scheduleCould")} <Show when={current().synced_at}>{t("scheduleLast", { when: when(current().synced_at) })}</Show>
+              </p>
             </section>
 
             <section class="setting">
               <h2>{t("sourceTitle")}</h2>
-              <p class="hint">{t("sourceText", { service: current().provider === "github" ? "GitHub" : "Gitea", host: current().host.replace(/^https?:\/\//, "") })}</p>
-              <form onSubmit={event => { event.preventDefault(); void work(async () => {
-                await callAction("projects.connect", { project: props.project, owner: form().owner.trim(), repo: form().repo.trim(), branch: form().branch.trim() || "main", catalogPath: form().file.trim(), defaultChannel: form().channel.trim() || "stable" });
-                await load();
-                refreshWorkspace();
-                pushToast(t("settingsSaved"), "success");
-              }); }}>
-                <div class="pair">
-                  <label>{t("repoOwner")}<input value={form().owner} onInput={event => field("owner", event.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
-                  <label>{t("repoName")}<input value={form().repo} onInput={event => field("repo", event.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
-                </div>
-                <div class="pair">
-                  <label>{t("branch")}<input value={form().branch} onInput={event => field("branch", event.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
-                  <label>{t("fileLabelOptional")}<input value={form().file} onInput={event => field("file", event.currentTarget.value)} placeholder={t("fileFinds")} autocomplete="off" spellcheck={false} /></label>
-                </div>
-                <label>{t("channel")}<input value={form().channel} onInput={event => field("channel", event.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
-                <p class="hint">{t("channelHint")}</p>
-                <div class="actions"><button type="submit" class="primary" disabled={busy() || !changed()}>{t("save")}</button></div>
-              </form>
+              <p class="sentence">{tx("sourceSentence", { repo: <a href={`${current().host.replace(/\/+$/, "")}/${current().owner}/${current().repo}`} target="_blank" rel="noreferrer">{current().owner}/{current().repo}</a>, service: current().provider === "github" ? "GitHub" : "Gitea" })}</p>
+              <p class="hint">{t("sourceDetails", { branch: current().branch, host: current().host.replace(/^https?:\/\//, ""), channel: current().default_channel })}</p>
+              <Show when={editing()} fallback={<div class="actions"><button type="button" onClick={() => setEditing(true)}>{t("sourceChange")}</button></div>}>
+                <form onSubmit={event => { event.preventDefault(); void work(async () => {
+                  await callAction("projects.connect", { project: props.project, owner: form().owner.trim(), repo: form().repo.trim(), branch: form().branch.trim() || "main", catalogPath: form().file.trim(), defaultChannel: form().channel.trim() || "stable" });
+                  await load();
+                  setEditing(false);
+                  refreshWorkspace();
+                  pushToast(t("settingsSaved"), "success");
+                }); }}>
+                  <div class="pair">
+                    <label>{t("repoOwner")}<input value={form().owner} onInput={event => field("owner", event.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
+                    <label>{t("repoName")}<input value={form().repo} onInput={event => field("repo", event.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
+                  </div>
+                  <div class="pair">
+                    <label>{t("branch")}<input value={form().branch} onInput={event => field("branch", event.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
+                    <label>{t("fileLabelOptional")}<input value={form().file} onInput={event => field("file", event.currentTarget.value)} placeholder={t("fileFinds")} autocomplete="off" spellcheck={false} /></label>
+                  </div>
+                  <label>{t("channel")}<input value={form().channel} onInput={event => field("channel", event.currentTarget.value)} required autocomplete="off" spellcheck={false} /></label>
+                  <p class="hint">{t("channelHint")}</p>
+                  <div class="actions">
+                    <button type="submit" class="primary" disabled={busy() || !changed()}>{t("save")}</button>
+                    <button type="button" onClick={() => { setEditing(false); void load(); }}>{t("cancel")}</button>
+                  </div>
+                </form>
+              </Show>
             </section>
 
             <Show when={unused().length}>

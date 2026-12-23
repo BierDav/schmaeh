@@ -3,10 +3,10 @@ import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { ActionInput } from "../shared/actions";
 import type { AuthUser, GitProvider } from "./connect-types";
 import { auth } from "./data";
-import { languages, locale, region, setLocale, t } from "./i18n";
+import { languages, locale, region, setLocale, t, tx } from "./i18n";
 import { callAction, pushToast } from "./live";
 import { sayError } from "./text-actions";
-import { Dialog, Failed, Waiting } from "./ui";
+import { Choice, Dialog, Failed, Waiting } from "./ui";
 
 type AccountView = {
   user: AuthUser;
@@ -44,6 +44,7 @@ function ApiTokens() {
   const [created, setCreated] = createSignal<{ id: string; token: string } | undefined>(undefined, writes);
   const [ending, setEnding] = createSignal<ApiToken | undefined>(undefined, writes);
   const [busy, setBusy] = createSignal(false, writes);
+  const [making, setMaking] = createSignal(false, writes);
 
   async function run(task: () => Promise<void>) {
     if (busy()) return;
@@ -59,6 +60,7 @@ function ApiTokens() {
       const result: { token: string; apiToken: ApiToken } = await callAction("tokens.create", { name: name().trim(), expiresInDays: expiry() ? Number(expiry()) : undefined });
       setCreated({ id: result.apiToken.id, token: result.token });
       setName("");
+      setMaking(false);
     });
   };
   const revoke = () => {
@@ -97,6 +99,7 @@ function ApiTokens() {
           )}</For>
         </ul>
       </Show>
+      <Show when={making()} fallback={<div class="actions"><button type="button" onClick={() => setMaking(true)}>{t("tokensCreate")}</button></div>}>
       <form onSubmit={create}>
         <div class="pair">
           <label>{t("tokensName")}<input value={name()} onInput={event => setName(event.currentTarget.value)} maxlength={80} placeholder={t("tokensNameExample")} required autocomplete="off" /></label>
@@ -107,8 +110,9 @@ function ApiTokens() {
             </select>
           </label>
         </div>
-        <div class="actions"><button type="submit" disabled={busy() || !name().trim()}>{t("tokensCreate")}</button></div>
+        <div class="actions"><button type="submit" class="primary" disabled={busy() || !name().trim()}>{t("tokensCreate")}</button><button type="button" onClick={() => setMaking(false)}>{t("cancel")}</button></div>
       </form>
+      </Show>
       <Dialog open={Boolean(ending())} title={t("tokensRevokeTitle", { name: ending()?.name ?? "" })} confirm={t("tokensRevoke")} danger onConfirm={revoke} onClose={() => setEnding(undefined)}><p>{t("tokensRevokeText")}</p></Dialog>
     </section>
   );
@@ -122,6 +126,7 @@ export function AccountPage() {
   const [model, setModel] = createSignal("", writes);
   const [models, setModels] = createSignal<string[]>([], writes);
   const [saving, setSaving] = createSignal(false, writes);
+  const [editing, setEditing] = createSignal(false, writes);
   const provider = () => auth()?.providerName ?? "Quickme";
 
   function apply(next: AccountView) {
@@ -129,6 +134,7 @@ export function AccountPage() {
     setBaseUrl(next.ai.baseUrl);
     setApiKey("");
     setModel(next.ai.model);
+    setEditing(false);
     setModels([]);
     // Only a help for typing the name: any model can be entered without it.
     if (next.ai.source !== "none") void callAction("account.models").then(answer => setModels(answer.models ?? []), () => {});
@@ -164,21 +170,18 @@ export function AccountPage() {
                   <p class="hint">{current().user.email} {t("signedInWith", { provider: provider() })}</p>
                 </div>
               </div>
-              <label class="inline">{t("language")}
-                <select value={locale()} onChange={event => chooseUiLocale(event.currentTarget.value, true)}>
-                  <For each={Object.entries(languages())}>{([tag, name]) => <option value={tag} selected={tag === locale()}>{name}</option>}</For>
-                </select>
-              </label>
+              <p class="sentence">{tx("speaks", { language: <Choice label={t("language")} value={locale()} options={Object.entries(languages())} onChoose={tag => chooseUiLocale(tag, true)} /> })}</p>
             </section>
 
             <section class="setting" id="ai">
               <h2>{t("aiTitle")}</h2>
-              <p>
+              <p class="sentence">
                 <Show when={current().ai.source === "account"}>{t("aiOwn", { host: host(current().ai.baseUrl), model: current().ai.effectiveModel })}</Show>
                 <Show when={current().ai.source === "server"}>{t("aiServer", { host: current().ai.server.host, model: current().ai.effectiveModel })}</Show>
                 <Show when={current().ai.source === "none"}>{t("aiNone")}</Show>
               </p>
               <Show when={current().ai.baseUrl && !current().ai.hasApiKey}><p class="trouble">{t("aiKeyMissing")}</p></Show>
+              <Show when={editing() || current().ai.baseUrl || current().ai.hasApiKey || current().ai.model || current().ai.source === "none"} fallback={<div class="actions"><button type="button" onClick={() => setEditing(true)}>{t("aiUseOwn")}</button></div>}>
               <form onSubmit={event => {
                 event.preventDefault();
                 void save({ aiBaseUrl: baseUrl().trim(), aiModel: model().trim(), ...(apiKey().trim() ? { aiApiKey: apiKey().trim() } : {}) });
@@ -206,6 +209,7 @@ export function AccountPage() {
                   <Show when={current().ai.baseUrl || current().ai.model || current().ai.hasApiKey}><button type="button" disabled={saving()} onClick={() => void save({ aiBaseUrl: "", aiApiKey: "", aiModel: "" })}>{t("aiUseServer")}</button></Show>
                 </div>
               </form>
+              </Show>
             </section>
 
             <section class="setting">
