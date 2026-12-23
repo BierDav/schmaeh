@@ -52,9 +52,14 @@ const server = Bun.serve({
 
 console.log(`Schmaeh listening on ${server.url}`);
 
-// A new version replaces this one (Kubernetes waits 30 seconds). Requests under way finish; an open event stream would never.
+// A new version replaces this one. Kubernetes waits 30 seconds, and all this takes 21 at most. Requests under way finish; an open event stream would never.
 process.once("SIGTERM", async () => {
-  if (db) await handOver(db).catch(err => console.error("Could not hand over agents:", err instanceof Error ? err.message : err));
-  await Promise.race([server.stop(), Bun.sleep(15_000)]);
+  const leave = async (patience: number) => {
+    if (db) await handOver(db, patience).catch(err => console.error("Could not hand over agents:", err instanceof Error ? err.message : err));
+  };
+  await leave(8_000);
+  await Promise.race([server.stop(), Bun.sleep(10_000)]);
+  // The last requests may have started an agent.
+  await leave(3_000);
   process.exit(0);
 });
