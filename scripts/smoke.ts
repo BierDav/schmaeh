@@ -5,7 +5,7 @@ import { createClient } from "../packages/client/src/index";
 import { main as cli } from "../cli/schmaeh";
 import { createApi } from "../server/api";
 import { getFederatedAccessToken, latestSession, maintainLogins, oauthConfig } from "../server/auth";
-import { syncSelfCatalog } from "../server/maintenance";
+import { runProjectMaintenance, syncSelfCatalog } from "../server/maintenance";
 import { AccountSettings } from "../server/settings";
 import { createHmac } from "node:crypto";
 import { makeTranslator } from "../server/ai";
@@ -240,16 +240,22 @@ try {
   await db`DELETE FROM project_connections WHERE project = ${`${project}-empty`}`;
   // Where the settings leave missing texts to people, fetching brings back what earlier versions had, keeps it live and asks AI for nothing.
   const current = (await loadCatalog(db, project, catalogId))!, outside = globalThis.fetch, asked = calls;
-  const files = { ...current, entries: { ...current.entries, "app.fresh": { kind: "text", source: "Fresh" } } };
+  let commit = "f";
+  const files = { ...current, entries: { ...current.entries, "app.fresh": { kind: "text", source: "Fresh" } } as typeof current.entries };
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     if (!String(input).startsWith("https://api.github.com/")) return outside(input, init);
-    return Response.json(String(input).includes("/branches/") ? { commit: { sha: "f".repeat(40) } } : { content: JSON.stringify(files) });
+    return Response.json(String(input).includes("/branches/") ? { commit: { sha: commit.repeat(40) } } : { content: JSON.stringify(files) });
   }) as typeof fetch;
   try {
     await ok("maintenance", "fetch", project);
     for (let i = 0; i < 50 && ((await state()).own.texts !== before.texts + 1 || (await state()).own.languages[0].missing !== 1); i++) await Bun.sleep(40);
+    assert.deepEqual([(await state()).own.languages[0].missing, (await readText("app.new")).value, (await readText("app.fresh")).value, (await live())["app.new"], calls], [1, "Neu", null, "Neu", asked]);
+    // So does the schedule, which nobody is signed in for: the next version must not start in English.
+    commit = "a";
+    files.entries["app.fresher"] = { kind: "text", source: "Fresher" };
+    assert.equal((await runProjectMaintenance(db, project, { translatorFor: async () => translate })).ok, true);
+    assert.deepEqual([(await state()).own.languages[0].missing, (await readText("app.new")).value, (await live())["app.new"], calls], [2, "Neu", "Neu", asked]);
   } finally { globalThis.fetch = outside; }
-  assert.deepEqual([(await state()).own.languages[0].missing, (await readText("app.new")).value, (await readText("app.fresh")).value, (await live())["app.new"], calls], [1, "Neu", null, "Neu", asked]);
   await db`UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE subject = ${subject}`;
   assert.match((await run("projects", "list")).err, /401/);
   await db`UPDATE api_tokens SET expires_at = NULL WHERE subject = ${subject}`;

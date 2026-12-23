@@ -358,8 +358,6 @@ export async function runProjectMaintenance(
     translatorFor?: (subject: string | undefined) => Promise<ReturnType<typeof makeTranslator> | undefined>;
     session?: SessionRecord;
     forceTranslate?: boolean;
-    /** Without AI, still carry over the translations of texts that did not change. */
-    carryOver?: boolean;
   },
 ): Promise<{ ok: boolean; summary: string }> {
   const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
@@ -414,46 +412,39 @@ export async function runProjectMaintenance(
     let localesProcessed = 0;
     let problem: Problem | undefined;
 
-    if (shouldTranslate || options.carryOver) {
-      const translate = !shouldTranslate ? undefined : await options.translatorFor?.(options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined);
-      const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
-        FROM project_locales WHERE project = ${project} AND removed_at IS NULL ORDER BY locale ASC` as {
-          locale: string;
-          name: string;
-          parent_locale: string;
-          instructions: string;
-          glossary: Record<string, string>;
-        }[];
+    // What did not change is carried over whoever asked for this fetch, so that a new version does not start in English.
+    const translate = !shouldTranslate ? undefined : await options.translatorFor?.(options.session?.user.sub ?? (conn.created_by as string | null) ?? undefined);
+    const locales = await db`SELECT locale, name, parent_locale, instructions, glossary
+      FROM project_locales WHERE project = ${project} AND removed_at IS NULL ORDER BY locale ASC` as LocaleRow[];
 
-      for (const loc of locales) queuedLanguages.add(`${project} ${loc.locale}`);
-      for (const loc of locales) {
-        queuedLanguages.delete(`${project} ${loc.locale}`);
-        if (loc.locale === catalog.sourceLocale) continue;
-        localesProcessed++;
-        const { drafted, reused, problem: failure } = await translateSingleLocale(
-          db,
-          project,
-          conn.default_channel as string,
-          catalog,
-          catalogId,
-          loc,
-          translate,
-          async summary => {
-            await db`UPDATE project_connections SET last_maintenance_summary = ${summary} WHERE project = ${project}`;
-          },
-          false,
-          !shouldTranslate,
-        );
-        totalDrafted += drafted;
-        totalReused += reused;
-        problem ??= failure;
-      }
+    if (shouldTranslate) for (const loc of locales) queuedLanguages.add(`${project} ${loc.locale}`);
+    for (const loc of locales) {
+      queuedLanguages.delete(`${project} ${loc.locale}`);
+      if (loc.locale === catalog.sourceLocale) continue;
+      localesProcessed++;
+      const { drafted, reused, problem: failure } = await translateSingleLocale(
+        db,
+        project,
+        conn.default_channel as string,
+        catalog,
+        catalogId,
+        loc,
+        translate,
+        async summary => {
+          await db`UPDATE project_connections SET last_maintenance_summary = ${summary} WHERE project = ${project}`;
+        },
+        false,
+        !shouldTranslate,
+      );
+      totalDrafted += drafted;
+      totalReused += reused;
+      problem ??= failure;
     }
 
     const parts = [`Synced ${entryCount.toLocaleString()} entries (${foundPath})`];
     if (shouldTranslate && localesProcessed > 0) {
       parts.push(`translated ${totalDrafted.toLocaleString()} AI + ${totalReused.toLocaleString()} reused across ${localesProcessed} language(s)`);
-    }
+    } else if (totalReused) parts.push(`carried over ${totalReused.toLocaleString()} translations`);
     const summary = parts.join(" · ");
     await db`UPDATE project_connections
       SET last_maintenance_at = now(), last_maintenance_status = ${problem ? "error" : "ok"}, last_maintenance_summary = ${summary}

@@ -774,7 +774,7 @@ export function createApi(
         if (!db) return fail("PostgreSQL unavailable", 503);
 
         if (sub && request.method === "POST") {
-          void runProjectMaintenance(db, project, { auth, translatorFor, session: access.session, ...(sub === "run" ? { forceTranslate: true } : { carryOver: true }) }).catch(err =>
+          void runProjectMaintenance(db, project, { auth, translatorFor, session: access.session, forceTranslate: sub === "run" }).catch(err =>
             console.error("Background project maintenance failed:", err instanceof Error ? err.message : err),
           );
           return data({ started: true }, 202);
