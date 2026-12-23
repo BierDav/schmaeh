@@ -93,18 +93,20 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alone = (sample: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(sample)}(?![\\p{L}\\p{N}])`, "gu");
 const standsIn = (text: string, sample: string) => alone(sample).test(text);
 
-const samples: [RegExp, string][] = [
-  [/count|number|attempts|tries|total|size|amount.*of/i, "3"],
-  [/price|amount|cost|sum/i, "12,50 €"],
-  [/time|from|start/i, "9:00"], [/^to$|until|end/i, "13:00"],
-  [/date/i, "12. Mai"], [/days/i, "3"], [/day/i, "Freitag"], [/hours/i, "4"], [/height/i, "1.830"], [/distance|km/i, "12"],
-  [/email|mail/i, "anna@example.com"], [/village|city|place|region|summit/i, "Retz"], [/farm|company|host$/i, "Hof Huber"],
-  [/product|item/i, "Marillen"], [/query|search/i, "Marille"], [/allergens/i, "Milch"], [/film|movie/i, "Der dritte Mann"],
-  [/language|locale/i, "Deutsch"], [/project|repo/i, "Hofladen"], [/user|name|person|author|mechanic|friend/i, "Anna"],
+const samples: [words: string, sample: string][] = [
+  ["days", "3"], ["price|amount|cost|sum|fee|deposit", "12,50 €"], ["count|number|attempts?|tries|total|size|quantity|items|n", "3"],
+  ["hours", "4"], ["minutes", "20"], ["height|altitude", "1.830"], ["distance|km", "12"], ["date", "12. Mai"], ["day|weekday", "Freitag"],
+  ["time|from|start|opens", "9:00"], ["to|until|end|closes", "13:00"], ["e?mail", "anna@example.com"], ["summit|mountain|peak|hut", "Schneeberg"], ["region", "Waldviertel"],
+  ["village|city|town|place", "Retz"], ["farm|company|shop|host", "Hof Huber"], ["product|item", "Honig"], ["query|search|term", "Marille"], ["allergens", "Milch"],
+  ["film|movie", "Der dritte Mann"], ["language|locale", "Deutsch"], ["project|app|repo|repository", "Hofladen"], ["user|username|name|person|author|mechanic|friend", "Anna"],
 ];
 
 /** A believable value for a placeholder, so people see a sentence instead of `{{ count }}`. */
-export const sampleValue = (name: string) => samples.find(([pattern]) => pattern.test(name))?.[1] ?? name;
+export function sampleValue(name: string): string {
+  // Whole words: a "summit" is no "sum".
+  const words = keyWords(name).join(" ");
+  return samples.find(([pattern]) => new RegExp(`\\b(${pattern})\\b`).test(words))?.[1] ?? (words || name);
+}
 
 const instead: Record<string, string[]> = { "3": ["4", "5", "6", "7"], "12,50 €": ["8,90 €", "3,20 €"], "12": ["14", "16"], "4": ["5", "6"], Anna: ["Toni", "Mizzi"] };
 /**
@@ -198,9 +200,17 @@ export function matchSeen(kind: Text["kind"], value: string, seen: string): numb
   return best;
 }
 
-/** English interface words that are two different words in most other languages, such as "Book" or "Open". */
-const twoMeanings = new Set(("book call check clear close contact copy date display drop exit file follow free left light like match open order play post " +
-  "record report return right save set share sort sound terms track type view vote").split(" "));
+/** English interface words that are two different words in most other languages, with what each can mean. */
+const twoMeanings: Record<string, [string, string]> = {
+  book: ["reserve", "a book to read"], call: ["ring somebody", "a phone call"], check: ["look at it", "tick it"], clear: ["empty it", "easy to see"], close: ["shut it", "near"],
+  contact: ["get in touch", "a person you know"], copy: ["make a copy", "a copy"], date: ["a day", "an evening with somebody"], display: ["show it", "a screen"], drop: ["let go of it", "a drop of water"],
+  exit: ["leave", "the way out"], file: ["a document", "hand it in"], follow: ["get news from somebody", "come after"], free: ["costs nothing", "not taken"], left: ["still there", "not right"],
+  light: ["bright", "not heavy"], like: ["enjoy", "similar to"], match: ["fit together", "a game"], open: ["not closed", "open it"], order: ["buy", "a sequence"], play: ["start it", "a game"],
+  post: ["publish", "a letter"], record: ["make a recording", "an entry"], report: ["tell about a problem", "a summary"], return: ["go back", "give back"], right: ["correct", "not left"],
+  save: ["keep it", "spend less"], set: ["choose it", "a group of things"], share: ["pass it on", "a part"], sort: ["put in order", "a kind"], sound: ["what you hear", "seem"],
+  terms: ["conditions", "words"], track: ["follow where it is", "a song or a path"], type: ["a kind", "write on a keyboard"], view: ["look at it", "what you see"], vote: ["choose", "a voice in a poll"],
+};
+export const meaningsOf = (word: string): [string, string] | undefined => twoMeanings[word.trim().toLowerCase()];
 
 /** Whether a text uses a word, in whatever form grammar asks for: "Kiste" in "Kisten", "Korb" in "Körbe", "bestellen" in "bestellt". */
 function usesWord(value: string, word: string): boolean {
@@ -227,7 +237,7 @@ export function concernAbout(key: string, entry: Entry, value: string, voice: { 
     if (!usesWord(value, target)) return { code: "glossary", detail: { term, target } };
   }
   const word = source.trim().toLowerCase();
-  if (twoMeanings.has(word)) return { code: "ambiguous", detail: { word: source.trim() } };
+  if (Object.hasOwn(twoMeanings, word)) return { code: "ambiguous", detail: { word: source.trim() } };
   const [before, after] = [plain(entry.kind, source).length, plain(entry.kind, value).length];
   const tight = ["action", "secondary", "nav", "label"].includes(roleOf(key, source));
   if (tight && before <= 24 && after > before * 2 && after - before > 10) return { code: "long", detail: {} };
