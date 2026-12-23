@@ -168,20 +168,33 @@ details[open] > summary > .icon { rotate: 180deg; }
 /* Frame */
 .shell { display: grid; grid-template: "rail top" auto "rail main" 1fr / 252px minmax(0, 1fr); min-height: 100dvh; }
 .shell[data-focus] { display: block; }
-.rail { grid-area: rail; position: sticky; top: 0; height: 100dvh; overflow-y: auto; padding: 1rem .875rem 1.5rem; background: var(--ground); display: flex; flex-direction: column; gap: 1.1rem; }
+.rail { grid-area: rail; position: sticky; top: 0; height: 100dvh; padding: 1rem .875rem 1rem; background: var(--ground); display: flex; flex-direction: column; gap: .9rem; }
 .brand { display: inline-flex; align-items: center; gap: .55rem; padding: .1rem .5rem; font: 600 1.375rem/1 var(--serif); letter-spacing: -.02em; text-decoration: none; }
 .rail-link { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2.25rem; padding: .3rem .625rem; border-radius: 6px; text-decoration: none; }
 .rail-link:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .rail-link[aria-current] { background: var(--here); font-weight: 600; }
-.rail-projects { display: grid; gap: 1.1rem; }
-.rail-projects > li > .sign { margin: 0 .5rem .3rem; }
-.rail-projects > li > .badge { vertical-align: middle; }
+/* One level of the menu. Only its list scrolls: the way back, the search and what is below the list stay in sight. */
+.rail-level { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .5rem; padding-top: .85rem; border-top: 1px solid var(--line); }
+.rail-level > h2 { padding: 0 .625rem; color: var(--slate); font-size: .9375rem; }
+.rail-level > .find input { min-height: 2.25rem; padding: .3rem .6rem .3rem 2rem; font-size: .9375rem; }
+.rail-level > .find > .icon { left: .7rem; }
+/* A line at the edge where the list goes on; the ground that scrolls along covers it at the end. */
+.rail-list {
+  --cover: linear-gradient(var(--ground), var(--ground)); --edge: linear-gradient(var(--line-strong), var(--line-strong));
+  position: relative; min-height: 0; margin-inline: -.875rem; padding-inline: .875rem; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--cover) top / 100% 2px no-repeat local, var(--cover) bottom / 100% 2px no-repeat local, var(--edge) top / 100% 1px no-repeat scroll, var(--edge) bottom / 100% 1px no-repeat scroll;
+}
+.rail-list .hint { padding: .4rem .625rem; overflow-wrap: anywhere; }
+.rail-link > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-link > .sign { font-size: 1rem; }
+.rail-app { min-height: 2.75rem; }
+.rail-back { justify-content: flex-start; min-height: 2.5rem; padding: .35rem .55rem; border-color: var(--line-strong); background: none; }
+.rail-back:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .badge.quiet { background: color-mix(in srgb, var(--slate) 22%, transparent); color: inherit; }
 /* How much is missing is worth knowing, but nobody is waiting for it. */
 .lacking { padding: 0 .4rem; color: var(--slate); font-size: .875rem; font-weight: 400; font-variant-numeric: tabular-nums; }
-.rail-projects > li:has(> .sign[aria-current]) { position: relative; isolation: isolate; }
-.rail-projects > li:has(> .sign[aria-current])::before { content: ""; position: absolute; z-index: -1; inset: -.45rem 0 auto; height: 2.3rem; border-radius: 6px; background: var(--here); }
 .connect-link { justify-content: flex-start; color: var(--slate); }
+.connect-link[aria-current] { color: inherit; }
 .busy { width: .85rem; height: .85rem; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--enamel-ink); animation: turn 1s linear infinite; }
 @keyframes turn { to { rotate: 1turn; } }
 .top { grid-area: top; position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 1rem; padding: .7rem clamp(1rem, 3vw, 2.5rem); background: var(--paper); border-bottom: 1px solid var(--line); }
@@ -277,6 +290,20 @@ details[open] > summary > .icon { rotate: 180deg; }
 .tongue { display: grid; grid-template-columns: minmax(0, 1fr) 13rem; gap: 1rem 2.5rem; align-items: start; padding: 1.6rem 0; }
 .tongue-what { display: grid; gap: .55rem; }
 .tongue h3 { font-size: 1.375rem; line-height: 1.25; }
+/* With many languages each of them gets a line or two; how it sounds is one click away. */
+.tongues[data-many] > .tongue { grid-template-columns: minmax(0, 1fr) auto; gap: .5rem 1.5rem; align-items: center; padding: .85rem 0; }
+.tongues[data-many] :is(.tongue-voice, .coverage) { display: none; }
+.tongues[data-many] .tongue-what { gap: .15rem; }
+.tongues[data-many] .tongue-state { margin: 0; }
+.tongues[data-many] .tongue h3 { font-size: 1.125rem; }
+.tongues[data-many] .tongue > .actions { display: flex; flex-wrap: nowrap; }
+.finished { display: grid; gap: .5rem; padding: 1.4rem 0; }
+.finished > h3 { font-size: 1.125rem; }
+.finished > ul { columns: 12rem; column-gap: 1.25rem; }
+.finished li { break-inside: avoid; }
+.finished a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; padding: .4rem 0; text-decoration: none; }
+.finished a:hover > span { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: .2em; }
+.finished small { color: var(--slate); font-size: .875rem; }
 .tongue h3 a { text-decoration: none; }
 .tongue h3 a:hover { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: .2em; }
 /* What the owner of the voice wrote, in their own words. */
@@ -308,7 +335,8 @@ details[open] > summary > .icon { rotate: 180deg; }
 /* A place inside an app */
 .place { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.75rem; padding-bottom: 1rem; }
 .place-name { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
-.place h1 { font-size: 1.625rem; }
+.place h1, .place-name > h1:not(:has(.sign)) { font-size: 1.625rem; }
+.back-to { flex: none; padding-left: .7rem; }
 .page > .place { padding-bottom: 1.75rem; }
 .tabs { display: flex; gap: .25rem; }
 .tabs a { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.5rem; padding: .35rem .8rem; border-radius: 6px; color: var(--slate); font-weight: 500; text-decoration: none; }
@@ -632,6 +660,7 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .plain-rows p:nth-child(2) { grid-column: 1; }
   .plain-rows .button { grid-area: 1 / 2 / span 2; }
   .tongue { grid-template-columns: minmax(0, 1fr); }
+  .tongues[data-many] > .tongue { grid-template-columns: minmax(0, 1fr); }
   .tongue > .actions { display: flex; }
   .tongue > .actions > * { padding-inline: .8rem; white-space: nowrap; }
   .tongue > .actions > :not(.plain) { flex: 1 1 auto; }
@@ -651,9 +680,8 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .row { row-gap: .15rem; }
   .row-state { grid-column: 2; padding: 0; }
   .detail { overflow: visible; }
-  .back { display: flex; justify-content: space-between; align-items: center; gap: 1rem; max-width: none; padding: 0 1rem; font-weight: 500; }
-  .back > a { display: inline-flex; align-items: center; gap: .3rem; min-height: 2.75rem; text-decoration: none; color: var(--slate); }
-  .desk-stage { padding: 1.35rem 1rem 1rem; }
+  .back { display: flex; justify-content: space-between; align-items: center; gap: 1rem; max-width: none; padding: .6rem 1rem; font-weight: 500; }
+    .desk-stage { padding: 1.35rem 1rem 1rem; }
   .scene { padding: 1.1rem 1.15rem; }
   .desk-work { gap: 1.1rem; padding: 1.25rem 1rem 6rem; }
   .sources div { grid-template-columns: 1fr; gap: 0; }

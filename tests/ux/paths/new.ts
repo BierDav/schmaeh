@@ -1,10 +1,19 @@
 /** The tasks in the redesigned UI. */
-import { mod } from "../browser";
+import { mod, type User } from "../browser";
 import { byHand, corrections, place, styrian, wrong, type Paths, type World } from "../tasks";
 
 const editor = (page: any) => page.locator(".desk textarea").first();
 const english = async (page: any) => (await page.locator(".desk .sources dd").first().innerText()).trim();
 const language = (page: any, project: string, name: string) => page.locator(`.rail a[href^="/p/${project}/"]`, { hasText: name });
+/** The menu shows all apps or one app with its languages, so another app is one level up and down again. */
+async function open(user: User, project: string, name: string) {
+  const { page } = user, app = page.locator(`.rail-list a[href="/p/${project}"]`), back = page.getByRole("button", { name: "All apps" });
+  if (!await language(page, project, name).count()) {
+    if (await back.count()) await user.click(back, "All apps");
+    await user.click(app, project);
+  }
+  await user.click(language(page, project, name), name);
+}
 const save = (page: any) => page.locator(".desk button[type=submit]");
 
 /** After saving, the UI has to say that the text is live, and it has to be true. */
@@ -86,8 +95,8 @@ const paths: Paths = {
     },
     async 6({ user }) {
       const { page } = user;
-      await user.click(page.locator(".rail .sign", { hasText: "Hofladen" }), "Hofladen");
-      await user.click(page.getByRole("link", { name: "Add a language" }), "Add a language");
+      await user.click(page.locator(".rail-list a", { hasText: "Hofladen" }), "Hofladen");
+      await user.click(page.locator(".rail").getByRole("link", { name: "Add a language" }), "Add a language");
       const form = page.locator(".voice-form");
       await user.fill(form.getByLabel("Language or dialect"), styrian.name, "name");
       await user.fill(form.getByLabel("How it sounds"), styrian.instructions, "instructions");
@@ -108,18 +117,18 @@ const paths: Paths = {
     async 8(world) {
       const { user } = world, { page } = user;
       const missing = () => page.locator(".chip", { hasText: "Missing" });
-      await user.click(language(page, "hofladen", "Viennese"), "Viennese");
+      await open(user, "hofladen", "Viennese");
       await user.click(missing(), "Missing");
       const key = new URL(page.url()).searchParams.get("text") ?? await page.locator(".row[aria-current]").getAttribute("data-text");
       const text = byHand(await english(page));
       await user.fill(editor(page), text.slice(0, 6), "half a text");
-      await user.click(language(page, "werkstatt", "Austrian German"), "Werkstatt");
+      await open(user, "werkstatt", "Austrian German");
       user.penalty(/there are no texts/i.test(await user.text()), "says Werkstatt has no texts after switching");
       await user.click(missing(), "Missing");
       await user.fill(editor(page), byHand(await english(page)), "Werkstatt text");
       await user.click(save(page), "Save");
       await saidLive(world, "werkstatt", "de-AT", "");
-      await user.click(language(page, "hofladen", "Viennese"), "Viennese");
+      await open(user, "hofladen", "Viennese");
       if (await page.locator(".row[aria-current]").getAttribute("data-text") !== key) throw new Error("Came back to another text");
       user.penalty(await editor(page).inputValue() !== text.slice(0, 6), "lost the half-typed text");
       await user.fill(editor(page), text, "whole text");
@@ -136,7 +145,7 @@ const paths: Paths = {
       await page.reload();
       await user.look();
       await check(page, "reload");
-      await user.click(language(page, "werkstatt", "Austrian German"), "somewhere else");
+      await user.click(page.locator(".rail-link", { hasText: "Today" }), "somewhere else");
       await page.goBack();
       user.cost++;
       user.steps.push("press Back");
@@ -147,12 +156,12 @@ const paths: Paths = {
     },
     async 10({ user }) {
       const { page } = user;
-      await user.click(language(page, "gipfelbuch", "Tyrolean"), "Tyrolean");
+      await open(user, "gipfelbuch", "Tyrolean");
       const before = await editor(page).inputValue();
       await user.fill(editor(page), `${before} Halb`, "half a text");
       await user.click(page.locator(".rail-link", { hasText: "Today" }), "Today");
       if (!(await page.locator(".unfinished").innerText()).includes("Halb")) throw new Error("Today does not offer to go on");
-      await user.click(language(page, "gipfelbuch", "Tyrolean"), "Tyrolean");
+      await open(user, "gipfelbuch", "Tyrolean");
       user.penalty(await editor(page).inputValue() !== `${before} Halb`, "lost the half-typed text");
       await user.click(page.locator(".place .menu > summary"), "menu");
       await user.click(page.getByRole("button", { name: "Remove this language" }), "Remove this language");

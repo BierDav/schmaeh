@@ -139,6 +139,15 @@ test("reports each cause once, the worst first, and brings back what has grown",
   const aside = (amount: number) => reportOf({ ...workspace, setAside: { "missing:a:fr": amount } }).setAside.length;
   expect([aside(5), aside(4)]).toEqual([1, 0]);
   expect(reportOf(workspace, "b").needsYou.map(item => item.kind)).toEqual(["ai", "look"]);
+
+  // Many languages of one app are one thing to hear about, also while they get done after it was put off.
+  const wide = (locales: string[], setAside = {}): Workspace => ({ ...workspace, setAside, projects: [project("c", locales.map(locale => language(locale, { missing: 2 })))] });
+  const four = ["cs", "da", "fi", "it"];
+  expect(reportOf(wide(four)).needsYou.map(item => [item.kind, item.id, item.amount])).toEqual([["gaps", "missing:c", 8]]);
+  expect(reportOf(wide(four.slice(1))).needsYou.map(item => item.kind)).toEqual(["missing", "missing", "missing"]);
+  expect(reportOf(wide(four.slice(3), { "missing:c": 8 })).setAside.map(item => [item.kind, item.amount])).toEqual([["gaps", 2]]);
+  expect(reportOf(wide([...four, "sv"], { "missing:c": 8 })).needsYou.map(item => item.amount)).toEqual([10]);
+  expect(reportOf(wide([...four, "sv"], { "missing:c:cs": 2 })).needsYou.map(item => item.amount)).toEqual([8]);
 });
 
 test("the German of this UI fits the English", async () => {

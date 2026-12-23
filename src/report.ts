@@ -9,7 +9,9 @@ export type Item =
   | { kind: "look"; id: string; amount: number; place: Place }
   | { kind: "empty"; id: string; amount: number; project: ProjectState }
   | { kind: "language"; id: string; amount: number; project: ProjectState }
-  | { kind: "missing"; id: string; amount: number; place: Place };
+  | { kind: "missing"; id: string; amount: number; place: Place }
+  /** Texts missing in so many languages of one app that the app is the news, not each language. */
+  | { kind: "gaps"; id: string; amount: number; project: ProjectState; languages: LanguageState[] };
 
 export type Report = {
   needsYou: Item[];
@@ -23,6 +25,21 @@ export type Report = {
 /** Missing texts nobody has tried to translate; the ones AI got wrong are in "look". */
 export const untouched = (language: LanguageState) => Math.max(0, language.missing - language.rejected);
 export const toLook = (language: LanguageState) => language.odd + language.rejected;
+
+/** Up to this many languages of an app are told one by one. */
+const APART = 3;
+export type Group = { project: ProjectState; languages: LanguageState[] };
+
+/** Puts the languages of an app together where there are many of them; the others stay on their own. */
+export function gather(places: Place[], always: (project: string) => boolean = () => false): Group[] {
+  const apps = new Map<string, Group>();
+  for (const { project, language } of places) {
+    const group = apps.get(project.project) ?? { project, languages: [] };
+    group.languages.push(language);
+    apps.set(project.project, group);
+  }
+  return [...apps.values()].flatMap(group => (group.languages.length > APART || always(group.project.project) ? [group] : group.languages.map(language => ({ project: group.project, languages: [language] }))));
+}
 
 const lookId = (project: string, locale: string) => `look:${project}:${locale}`;
 
@@ -52,15 +69,24 @@ export function reportOf(workspace: Workspace, only?: string): Report {
     const amount = toLook(place.language);
     if (amount && !place.language.run) items.push({ kind: "look", id: lookId(place.project.project, place.language.locale), amount, place });
   }
+  // Something put off comes back when there is more of it than there was.
+  const off = (item: Pick<Item, "id" | "amount">) => item.amount <= (workspace.setAside[item.id] ?? -1);
+  const lacking: Place[] = [];
   for (const place of places) {
-    const amount = untouched(place.language);
-    if (amount && !place.language.problem && !place.language.run) items.push({ kind: "missing", id: `missing:${place.project.project}:${place.language.locale}`, amount, place });
+    const amount = untouched(place.language), item = { kind: "missing" as const, id: `missing:${place.project.project}:${place.language.locale}`, amount, place };
+    if (!amount || place.language.problem || place.language.run) continue;
+    if (off(item)) items.push(item); else lacking.push(place);
+  }
+  // An app that was put off as a whole stays one item while its languages get done.
+  const asApp = (project: string) => `missing:${project}`;
+  for (const { project, languages } of gather(lacking, project => asApp(project) in workspace.setAside)) {
+    const amount = languages.reduce((sum, language) => sum + untouched(language), 0);
+    if (languages.length > 1 || asApp(project.project) in workspace.setAside) items.push({ kind: "gaps", id: asApp(project.project), amount, project, languages });
+    else items.push({ kind: "missing", id: `missing:${project.project}:${languages[0]!.locale}`, amount, place: { project, language: languages[0]! } });
   }
 
   items.push(...start);
 
-  // Something put off comes back when there is more of it than there was.
-  const off = (item: Item) => item.amount <= (workspace.setAside[item.id] ?? -1);
   return {
     needsYou: items.filter(item => !off(item)),
     setAside: items.filter(off),

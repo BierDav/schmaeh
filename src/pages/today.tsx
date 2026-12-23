@@ -6,7 +6,7 @@ import { reasonFor } from "../desk";
 import { t } from "../i18n";
 import { shownName } from "../languages";
 import { problemText } from "../problems";
-import { reportOf, type Item, type Place } from "../report";
+import { gather, reportOf, untouched, type Group, type Item, type Place } from "../report";
 import { go, newLanguageUrl, projectUrl, roundUrl, settingsUrl, textsUrl, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
 import { Dialog, Failed, Icon, Progress, projectName, Said, Sign, tn, Waiting, when } from "../ui";
@@ -110,6 +110,9 @@ export function Running(props: { place: Place; sign?: boolean }) {
 /** Something is wrong in an app right now, or may be. Everything else can wait. */
 const urgent = (item: Item) => item.kind === "ai" || item.kind === "git" || item.kind === "look";
 
+/** The names of a few languages, or how many there are. */
+const spoken = (languages: { name: string }[]) => (languages.length > 3 ? tn("languagesIn", languages.length) : languages.map(language => language.name).join(", "));
+
 function ItemRow(props: { item: Item; sign: boolean; aside?: boolean; /** Something else comes first. */ waits?: boolean }) {
   const [busy, setBusy] = createSignal(false, writes);
   const act = (task: () => Promise<unknown>) => { setBusy(true); void task().finally(() => setBusy(false)); };
@@ -126,7 +129,7 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean; /** Someth
       const parent = only!.project.languages.find(other => other.locale === only!.language.parentLocale);
       return (
         <li class="item" data-kind="trouble">
-          <div class="wheres"><For each={item.places}>{place => heading(place.project.project, place.language.name)}</For></div>
+          <div class="wheres"><For each={gather(item.places)}>{group => heading(group.project.project, spoken(group.languages))}</For></div>
           <h3>{tn("aiTrouble", item.amount)}</h3>
           <p>{why.what} {t("happenedAt", { when: when(item.trouble.at) })} {more ? "" : parent ? t("seeInstead", { language: parent.name }) : t("seeEnglish")} {why.todo}</p>
           <div class="actions">
@@ -200,6 +203,17 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean; /** Someth
           <div class="actions"><a class={["button", main]} href={newLanguageUrl(item.project.project)}>{t("addLanguage")}</a>{later()}</div>
         </li>
       );
+    case "gaps": {
+      const { project, languages } = item, first = languages.slice(0, 4), more = languages.length - first.length;
+      return (
+        <li class="item" data-kind="missing">
+          {heading(project.project)}
+          <h3>{tn("gapsTitle", item.amount, { languages: spoken(languages) })}</h3>
+          <p>{first.map(language => `${language.name} (${untouched(language).toLocaleString()})`).join(", ")}{more ? ` ${tn("andMore", more)}` : ""}</p>
+          <div class="actions"><a class={["button", main]} href={projectUrl(project.project)}>{t("seeLanguages")}</a>{later()}</div>
+        </li>
+      );
+    }
     case "missing": {
       const { project, language } = item.place;
       const parent = project.languages.find(other => other.locale === language.parentLocale);
@@ -360,11 +374,11 @@ export function TodayPage() {
                   <h2>{t("unreadTitle")}</h2>
                   <p class="hint">{report()!.needsYou.some(item => item.kind === "look") ? t("unreadSome") : t("unreadText")}</p>
                   <ul class="plain-rows">
-                    <For each={report()!.unread}>{place => (
+                    <For each={gather(report()!.unread)}>{({ project, languages }: Group) => (
                       <li>
-                        <p class="where"><Sign project={place.project.project} link /> {place.language.name}</p>
-                        <p>{tn("unreadCount", place.language.unseen)}, {t("lastWritten", { when: when(place.language.lastWrittenAt) })}</p>
-                        <a class="button" href={textsUrl(place.project.project, place.language.locale, { show: "unread" })}>{t("readThem")}</a>
+                        <p class="where"><Sign project={project.project} link /> {spoken(languages)}</p>
+                        <p>{tn("unreadCount", languages.reduce((sum, language) => sum + language.unseen, 0))}, {t("lastWritten", { when: when(languages.map(language => language.lastWrittenAt).sort().at(-1)) })}</p>
+                        <Show when={languages.length === 1} fallback={<a class="button" href={projectUrl(project.project)}>{t("seeLanguages")}</a>}><a class="button" href={textsUrl(project.project, languages[0]!.locale, { show: "unread" })}>{t("readThem")}</a></Show>
                       </li>
                     )}</For>
                   </ul>
@@ -378,7 +392,7 @@ export function TodayPage() {
                     <For each={quiet()}>{project => (
                       <li>
                         <p class="where"><Sign project={project.project} link /></p>
-                        <p>{tn("quietText", project.texts ?? 0, { languages: project.languages.map(language => language.name).join(", ") })}</p>
+                        <p>{tn("quietText", project.texts ?? 0, { languages: spoken(project.languages) })}</p>
                       </li>
                     )}</For>
                   </ul>

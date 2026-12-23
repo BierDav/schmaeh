@@ -7,7 +7,7 @@ they cost. Nothing here runs in `bun test` or CI. Needs Nix (Postgres and Playwr
 bun tests/ux/run.ts                    # all tasks against this checkout
 bun tests/ux/run.ts 3 7                # only tasks 3 and 7
 bun tests/ux/run.ts --root DIR --ui old   # another checkout, driven by the script for the old UI
-bun tests/ux/shots.ts OUT_DIR          # screenshots of the main screens
+bun tests/ux/shots.ts OUT_DIR          # screenshots of the main screens; --many with 20 apps, some in 40 languages
 ```
 
 - `use-cases.md`: who the app is for. `log.md`: every round, with cost before and after.

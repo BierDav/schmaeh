@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { launchBrowser, quiet, watch } from "./browser";
 import { startFakes } from "./fakes";
 import { seed } from "./seed";
+import { seedMany } from "./seed-many";
 import { admin, cookieFor, migrate, repoRoot, startApp, startPostgres } from "./stack";
 
 export type Screens = Record<string, (page: any, goto: (path: string) => Promise<void>) => Promise<void>>;
@@ -13,7 +14,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     root: { type: "string", default: repoRoot }, ui: { type: "string", default: "new" }, only: { type: "string" },
-    modes: { type: "string", default: "desktop-light,desktop-dark,phone-light,phone-dark" }, full: { type: "boolean" },
+    modes: { type: "string", default: "desktop-light,desktop-dark,phone-light,phone-dark" }, full: { type: "boolean" }, many: { type: "boolean" },
   },
 });
 const out = resolve(positionals[0] ?? "/tmp/schmaeh-shots");
@@ -27,6 +28,7 @@ await admin(pg, db => db.unsafe("CREATE DATABASE shots"));
 migrate(root, pg.url("shots"));
 const app = await startApp({ root, databaseUrl: pg.url("shots"), fakes: fakes.url });
 await seed(app, fakes);
+if (values.many) await seedMany(app.databaseUrl);
 const browser = await launchBrowser();
 await Promise.all(values.modes.split(",").map(async mode => {
   const [size, theme] = mode.split("-");

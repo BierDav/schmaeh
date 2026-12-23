@@ -1,9 +1,10 @@
 /** The frame around every page: where you can go, what you are looking for, and what just happened. */
-import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { loosely } from "../shared/texts";
 import { AccountPage, chooseUiLocale } from "./account";
 import mark from "./assets/mark.svg";
 import type { AuthConfig } from "./connect-types";
-import { auth, authError, forgetWorkspace, languageOf, loadWorkspace, onServerChange, refreshWorkspace, setAuth, setAuthError, workspace, type LanguageState, type ProjectState } from "./data";
+import { auth, authError, forgetWorkspace, languageOf, loadWorkspace, onServerChange, projectOf, refreshWorkspace, setAuth, setAuthError, workspace, type LanguageState, type ProjectState } from "./data";
 import { Find } from "./find";
 import { KeyOverview, showKeys } from "./keys";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t } from "./i18n";
@@ -19,9 +20,9 @@ import { TextsPage } from "./pages/texts";
 import { answerFetches, TodayPage } from "./pages/today";
 import { NewLanguagePage, VoicePage } from "./pages/voice";
 import { reportOf, toLook, waiting } from "./report";
-import { go, lastPlace, projectUrl, route, startRouter } from "./router";
+import { go, lastPlace, newLanguageUrl, projectUrl, route, settingsUrl, startRouter } from "./router";
 import { sayError } from "./text-actions";
-import { Failed, Icon, Kbd, Menu, Notice, projectName, tn, Waiting } from "./ui";
+import { Failed, Icon, Kbd, Menu, Notice, projectName, Sign, tn, Waiting } from "./ui";
 
 const writes = { ownedWrite: true };
 const WANTED = "schmaeh.wantedPage";
@@ -62,43 +63,94 @@ function SignIn() {
   );
 }
 
-function Rail(props: { onGo: () => void }) {
-  const here = () => route().parts;
-  const failing = () => { const data = workspace(); return Boolean(data && reportOf(data).needsYou.some(item => item.kind === "ai" || item.kind === "git")); };
-  const needs = () => { const data = workspace(); return data ? reportOf(data).needsYou.length : 0; };
-  const stateMark = (project: ProjectState, language: LanguageState) => {
-    const look = waiting(workspace()!, project.project, language), put = look ? 0 : toLook(language);
-    if (language.run) return <span class="busy" role="img" aria-label={t("aiWriting")} />;
-    if (language.problem) return <span class="badge failed" role="img" aria-label={t("markTrouble")}>!</span>;
-    if (look) return <span class="badge" title={tn("statusLook", look)}>{look}</span>;
-    if (put) return <span class="badge quiet" title={tn("statusLook", put)}>{put}</span>;
-    return language.missing ? <span class="lacking" title={tn("statusMissing", language.missing)} aria-label={tn("statusMissing", language.missing)} role="img">{language.missing.toLocaleString()}</span> : null;
-  };
-  const rows = () => (workspace()?.projects ?? []).reduce((sum, project) => sum + 1 + project.languages.length, 0);
-  const expanded = (project: ProjectState) => rows() <= 18 || here()[1] === project.project;
+/** How an app or one of its languages is doing, in a single mark: what failed counts more than what is worth a look. */
+function Mark(props: { project: ProjectState; languages: LanguageState[]; app?: boolean }) {
+  const sum = (count: (language: LanguageState) => number) => props.languages.reduce((all, language) => all + count(language), 0);
+  const look = () => sum(language => waiting(workspace()!, props.project.project, language));
+  const put = () => sum(language => (language.run ? 0 : toLook(language)));
+  const missing = () => sum(language => language.missing);
   return (
-    <nav class="rail" aria-label={t("navigation")} onClick={event => { if ((event.target as Element).closest("a")) props.onGo(); }}>
-      <a class="brand" href="/"><img src={mark} alt="" width="30" height="30" /><span>Schmäh</span></a>
-      <a class="rail-link" href="/" aria-current={route().path === "/" ? "page" : undefined}>{t("today")}<Show when={needs()}><span class={["badge", { failed: failing() }]}>{needs()}</span></Show></a>
-      <ul class="rail-projects">
-        <For each={workspace()?.projects ?? []} keyed={project => project.project}>{project => (
-          <li>
-            <a class="sign" href={projectUrl(project().project)} aria-current={here()[0] === "p" && here()[1] === project().project && (here().length === 2 || here()[2] === "settings" || here()[2] === "new-language" || here()[2] === "source") ? "page" : undefined}>{projectName(project().project)}</a>
-            <Show when={project().problem}><span class="badge failed" role="img" aria-label={t("gitTrouble")}>!</span></Show>
-            <Show when={expanded(project()) && project().languages.length}>
-              <ul>
-                <For each={project().languages} keyed={language => language.locale}>{language => (
-                  <li><a class="rail-link" href={lastPlace(project().project, language().locale)} aria-current={here()[0] === "p" && here()[1] === project().project && here()[2] === language().locale ? "page" : undefined}>
-                    <span>{language().name}</span>
-                    {stateMark(project(), language())}
-                  </a></li>
-                )}</For>
-              </ul>
-            </Show>
-          </li>
+    <>{
+      props.app && props.project.problem ? <span class="badge failed" role="img" aria-label={t("gitTrouble")}>!</span>
+        : props.languages.some(language => language.problem && !language.run) ? <span class="badge failed" role="img" aria-label={t("markTrouble")}>!</span>
+        : look() ? <span class="badge" title={tn("statusLook", look())}>{look().toLocaleString()}</span>
+        : props.languages.some(language => language.run) ? <span class="busy" role="img" aria-label={t("aiWriting")} />
+        : put() ? <span class="badge quiet" title={tn("statusLook", put())}>{put().toLocaleString()}</span>
+        : missing() ? <span class="lacking" title={tn("statusMissing", missing())} aria-label={tn("statusMissing", missing())} role="img">{missing().toLocaleString()}</span> : null
+    }</>
+  );
+}
+
+type RailRow = { id: string; to: string; name: string; here: boolean; project: ProjectState; languages: LanguageState[]; app?: boolean };
+/** A list that can be long scrolls on its own, so that the way back and the field to search it stay in sight. */
+function RailList(props: { label: string; find: string; rows: RailRow[] }) {
+  const [query, setQuery] = createSignal("", writes);
+  const shown = createMemo(() => { const seen = new RegExp(loosely(query().trim())); return props.rows.filter(row => seen.test(row.name.toLowerCase())); });
+  let list!: HTMLUListElement;
+  createEffect(() => props.rows.find(row => row.here)?.id, here => {
+    const row = here && list.querySelector<HTMLElement>("[aria-current]");
+    if (row && (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)) list.scrollTop = row.offsetTop - list.clientHeight / 2;
+  });
+  return (
+    <>
+      <Show when={props.rows.length > 10}>
+        <label class="find">
+          <Icon name="search" size={14} />
+          <input
+            type="search" value={query()} placeholder={props.find} aria-label={props.find} autocomplete="off" onInput={event => setQuery(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter") list.querySelector<HTMLElement>("a")?.click();
+              else if (event.key === "Escape" && query()) { event.stopPropagation(); setQuery(""); }
+            }}
+          />
+        </label>
+      </Show>
+      <ul class="rail-list" aria-label={props.label} ref={el => { list = el; }} onClick={event => { if ((event.target as Element).closest("a")) setQuery(""); }}>
+        <For each={shown()} keyed={row => row.id} fallback={<Show when={query()}><li class="hint">{t("nothingFound", { query: query() })}</li></Show>}>{row => (
+          <li><a class="rail-link" href={row().to} aria-current={row().here ? "page" : undefined}><span>{row().name}</span><Mark project={row().project} languages={row().languages} app={row().app} /></a></li>
         )}</For>
       </ul>
-      <a class="rail-link connect-link" href="/connect" aria-current={route().path === "/connect" ? "page" : undefined}><Icon name="plus" size={13} />{t("connectShort")}</a>
+    </>
+  );
+}
+
+/** The menu shows one level at a time, all apps or one app with its languages: twenty apps with forty languages each fit into no list. */
+function Rail(props: { onGo: () => void }) {
+  let rail!: HTMLElement;
+  const here = () => route().parts;
+  /** Somebody looks at the other apps without leaving the page they are on. */
+  const [browsing, setBrowsing] = createSignal(false, writes);
+  const current = createMemo(() => (here()[0] === "p" ? projectOf(here()[1] ?? "") : undefined));
+  const inside = () => (browsing() ? undefined : current());
+  createEffect(() => route().path, () => { setBrowsing(false); });
+  /** The list that was left takes the focus with it; it goes on where somebody is now. */
+  const refocus = () => requestAnimationFrame(() => { if (document.activeElement === document.body) (rail.querySelector<HTMLElement>("[aria-current]") ?? rail.querySelector<HTMLElement>(".rail-list a"))?.focus({ preventScroll: true }); });
+  const failing = () => { const data = workspace(); return Boolean(data && reportOf(data).needsYou.some(item => item.kind === "ai" || item.kind === "git")); };
+  const needs = () => { const data = workspace(); return data ? reportOf(data).needsYou.length : 0; };
+  const at = (yes: boolean) => (yes ? "page" : undefined);
+  return (
+    <nav class="rail" aria-label={t("navigation")} ref={el => { rail = el; }} onClick={event => { if ((event.target as Element).closest("a")) { setBrowsing(false); props.onGo(); refocus(); } }}>
+      <a class="brand" href="/"><img src={mark} alt="" width="30" height="30" /><span>Schmäh</span></a>
+      <a class="rail-link" href="/" aria-current={at(route().path === "/")}>{t("today")}<Show when={needs()}><span class={["badge", { failed: failing() }]}>{needs()}</span></Show></a>
+      <Show when={inside()?.project} keyed fallback={
+        <div class="rail-level">
+          <h2>{t("apps")}</h2>
+          <RailList label={t("apps")} find={t("findApp")} rows={(workspace()?.projects ?? []).map(project => ({ id: project.project, to: projectUrl(project.project), name: projectName(project.project), here: current()?.project === project.project, project, languages: project.languages, app: true }))} />
+          <a class="rail-link connect-link" href="/connect" aria-current={at(route().path === "/connect")}><Icon name="plus" size={14} />{t("connectShort")}</a>
+        </div>
+      }>
+        {id => (
+          <div class="rail-level">
+            <button type="button" class="rail-back" onClick={() => { setBrowsing(true); refocus(); }}><Icon name="up" />{t("allApps")}</button>
+            <a class="rail-link rail-app" href={projectUrl(id)} aria-current={at(here().length === 2 || here()[2] === "source")}><Sign project={id} /><Show when={inside()?.problem}><span class="badge failed" role="img" aria-label={t("gitTrouble")}>!</span></Show></a>
+            <RailList label={t("languages")} find={t("findLanguage")} rows={(inside()?.languages ?? []).map(language => ({ id: language.locale, to: lastPlace(id, language.locale), name: language.name, here: here()[2] === language.locale, project: inside()!, languages: [language] }))} />
+            <div>
+              <Show when={inside()?.texts !== null}><a class="rail-link connect-link" href={newLanguageUrl(id)} aria-current={at(here()[2] === "new-language")}><Icon name="plus" size={14} />{t("addLanguage")}</a></Show>
+              <a class="rail-link connect-link" href={settingsUrl(id)} aria-current={at(here()[2] === "settings")}><Icon name="settings" size={14} />{t("settings")}</a>
+            </div>
+          </div>
+        )}
+      </Show>
     </nav>
   );
 }

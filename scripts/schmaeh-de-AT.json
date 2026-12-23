@@ -626,5 +626,21 @@
   "tokensCopied": "Kopiert.",
   "tokensRevoke": "Widerrufen",
   "tokensRevokeTitle": "„{{ name }}“ widerrufen?",
-  "tokensRevokeText": "Was ihn verwendet, funktioniert ab sofort nicht mehr."
+  "tokensRevokeText": "Was ihn verwendet, funktioniert ab sofort nicht mehr.",
+  "apps": "Apps",
+  "allApps": "Alle Apps",
+  "findApp": "App suchen",
+  "findLanguage": "Sprache suchen",
+  "backToProject": "Zurück zu {{ project }}",
+  "languagesInOne": "1 Sprache",
+  "languagesInOther": "{{ count }} Sprachen",
+  "gapsTitleOne": "1 Text fehlt in {{ languages }}",
+  "gapsTitleOther": "{{ count }} Texte fehlen in {{ languages }}",
+  "andMoreOne": "und 1 weitere",
+  "andMoreOther": "und {{ count }} weitere",
+  "seeLanguages": "Sprachen ansehen",
+  "finishedLanguagesOne": "In 1 Sprache fehlt nichts",
+  "finishedLanguagesOther": "In {{ count }} Sprachen fehlt nichts",
+  "notReadYetOne": "1 noch nicht gelesen",
+  "notReadYetOther": "{{ count }} noch nicht gelesen"
 }
