@@ -111,7 +111,7 @@ test("groups texts into parts of the app and guesses their role", () => {
 
 test("gives languages and dialects a tag", () => {
   expect(localeFor("French", "")).toBe("fr");
-  expect(["Russian", "Vietnamese", "Russisch", "русский", "Brazilian Portuguese", "Swiss German", "pt-br", "ru", "gsw", "fil-PH"].map(name => localeFor(name, "de-AT"))).toEqual(["ru", "vi", "ru", "ru", "pt-BR", "gsw", "pt-BR", "ru", "gsw", "fil-PH"]);
+  expect(["Russian", "Vietnamese", "Russisch", "русский", "Brazilian Portuguese", "Swiss German", "pt-br", "ru", "gsw", "bar", "haw-US"].map(name => localeFor(name, "de-AT"))).toEqual(["ru", "vi", "ru", "ru", "pt-BR", "gsw", "pt-BR", "ru", "gsw", "bar", "haw-US"]);
   expect(localeFor("Styrian", "de-AT")).toBe("de-AT-x-styrian");
   expect(localeFor("Grüß Gott Deutsch", "de-AT-x-wien")).toBe("de-AT-x-gruss-gott-deutsch");
   expect(localeFor("  ", "de-AT")).toBe("");
