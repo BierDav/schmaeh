@@ -270,10 +270,18 @@ The first person to use the app was its owner, with twenty apps and up to forty 
 
 - **The scheduled fetch** now carries over what did not change also where AI is turned off, as decided by the owner. A new version of an app no longer starts in English there.
 - **The menu** listed every app with its languages below it, and only the sign of an app could be clicked, not its row. With twenty apps it ran off the screen. It now shows the level the page is on: all
-  apps, or one app with its overview, languages and settings. "Today" and "All apps" stay on top of it, and an app slides in and out below them, so that the eye can follow. More than ten languages can be searched.
+  apps, or one app. It took three attempts:
+  1. "Today" and "All apps" stayed on top and an app slid in from the side below them. The way back, the name of the app and its pages were three kinds of rows right below each other, and the way back looked
+     like a page. The app somebody pressed left to the left while its name came in from the right.
+  2. Other apps with such a menu do two things better. [Dub](https://github.com/dubinc/dub/blob/main/apps/web/ui/layout/sidebar/sidebar-nav.tsx) makes the title of an area and the way out of it one
+     element, with only pages below it. [Material](https://github.com/material-components/material-components-android/blob/master/docs/theming/Motion.md) lets the pressed item become the view it opens.
+  3. So both levels are built alike now, pages first and then one section with its list, and only an app has a heading, which is also the way out. Its name goes from its row to the heading and back.
+     Inside an app, "Today" is behind the logo.
 - **All apps** is a page of its own, with what each app speaks and how it is doing. At first, "All apps" only changed the menu and left the page as it was, which was confusing: the menu says where the page is, so both have to move.
 - **Back** is in the bar on top and names where it leads. Before, the way back was the app's sign, which does not look like one. In between it was a button in front of the title, which people then read before the title.
-  The phone shows it in place of the logo.
+  The phone shows it in place of the logo. On a small window the name was cut off ("Gipfel…"); now it says "Overview", since the menu has the name, and the search gives way first.
+- **Scrollbars** were the system's, with a light track through the dark menu. One thumb of our own (`src/scrollbar.tsx`) now serves whatever is under the pointer or has just moved. It takes no room, can be
+  dragged, and leaves the scrolling to the browser. Touch screens and dialogs keep the browser's. The screenshots never showed the problem, because the test browser hides scrollbars.
 - **An app with more than eight languages** shows those with something to do first, one or two lines each, and the finished ones as names: 1,680 px instead of 7,230 px for forty languages.
 - **Today** names an app once when more than three of its languages miss texts or have unread ones, instead of once per language, and no longer lists all languages of every finished app.
 

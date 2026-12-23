@@ -642,5 +642,6 @@
   "finishedLanguagesOther": "In {{ count }} Sprachen fehlt nichts",
   "notReadYetOne": "1 noch nicht gelesen",
   "notReadYetOther": "{{ count }} noch nicht gelesen",
-  "overview": "Übersicht"
+  "overview": "Übersicht",
+  "apps": "Apps"
 }

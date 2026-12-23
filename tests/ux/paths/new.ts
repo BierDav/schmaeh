@@ -9,7 +9,7 @@ const language = (page: any, project: string, name: string) => page.locator(`.ra
 async function open(user: User, project: string, name: string) {
   const { page } = user, app = page.locator(`.rail-level:not([inert]) a[href="/p/${project}"]`);
   if (!await language(page, project, name).count()) {
-    if (!await app.count()) await user.click(page.locator(".rail-link", { hasText: "All apps" }), "All apps");
+    if (!await app.count()) await user.click(page.locator(".rail-level:not([inert]) .rail-head"), "out of the app");
     await user.click(app, project);
   }
   await user.click(language(page, project, name), name);
@@ -145,7 +145,7 @@ const paths: Paths = {
       await page.reload();
       await user.look();
       await check(page, "reload");
-      await user.click(page.locator(".rail-link", { hasText: "Today" }), "somewhere else");
+      await user.click(page.locator(".rail .brand"), "somewhere else");
       await page.goBack();
       user.cost++;
       user.steps.push("press Back");
@@ -159,7 +159,7 @@ const paths: Paths = {
       await open(user, "gipfelbuch", "Tyrolean");
       const before = await editor(page).inputValue();
       await user.fill(editor(page), `${before} Halb`, "half a text");
-      await user.click(page.locator(".rail-link", { hasText: "Today" }), "Today");
+      await user.click(page.locator(".rail .brand"), "Today");
       if (!(await page.locator(".unfinished").innerText()).includes("Halb")) throw new Error("Today does not offer to go on");
       await open(user, "gipfelbuch", "Tyrolean");
       user.penalty(await editor(page).inputValue() !== `${before} Halb`, "lost the half-typed text");
