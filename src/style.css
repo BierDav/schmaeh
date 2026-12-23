@@ -568,6 +568,14 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 .signin-lines li:nth-child(1) { color: color-mix(in srgb, var(--ink) 40%, var(--paper)); }
 .signin-lines li:nth-child(2) { color: color-mix(in srgb, var(--ink) 65%, var(--paper)); }
 
+/* On a small laptop the text and its buttons matter more than everything around it. */
+@media (min-width: 861px) and (max-height: 900px) {
+  .texts .desk-stage { gap: .5rem; padding: 1.1rem 1.5rem .75rem; }
+  .texts .sketch { gap: .5rem; }
+  .texts .scene { gap: .5rem; padding: 1rem 1.2rem; }
+  .texts .scene:not(.scene-nav) > :not(.here, .here + *, .here:first-child + * + *, :has(+ .here)) { display: none; }
+  .texts .desk-work { gap: 1.1rem; padding-top: 1.35rem; }
+}
 @media (max-width: 1120px) {
   .today, .project { grid-template-columns: minmax(0, 700px); }
   .side { border-top: 1px solid var(--line); padding-top: 1.75rem; }
@@ -645,6 +653,9 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .round-head { grid-template-columns: auto 1fr; gap: .25rem .5rem; }
   .round-head > p:not(.round-count) { grid-row: 2; grid-column: 1 / -1; padding: 0 .5rem .2rem; font-size: .9375rem; }
   .round .desk { padding: 0; }
+  /* One text after the other: the buttons stay where the thumb is. */
+  .round .desk-actions { position: fixed; inset: auto 0 0; margin: 0; }
+  .round .desk-work { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)); }
   .round .desk-stage { border-radius: 0; }
   .pair { grid-template-columns: 1fr; }
   .repo, .repo:hover:not(:disabled) { grid-template-columns: 1fr auto; gap: .1rem .75rem; }
