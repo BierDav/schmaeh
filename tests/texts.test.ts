@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { LanguageState, ProjectState, Workspace } from "../server/workspace";
 import type { Entry } from "../packages/client/src/protocol";
-import { concernAbout, joinPlural, matchSeen, needsLook, partsOf, plain, pluralForms, roleOf, splitPlural, unseen, withValues, type Text } from "../shared/texts";
+import { concernAbout, joinPlural, matchSeen, needsLook, partsOf, plain, pluralForms, fieldPieces, formPieces, roleOf, splitPlural, unseen, withFormValues, withValues, type Text } from "../shared/texts";
 import { localeFor } from "../src/languages";
 import { reportOf } from "../src/report";
 import { sceneFor } from "../src/scene";
@@ -29,12 +29,30 @@ test("finds a text by what somebody saw", () => {
 
 test("puts placeholders where people typed what they saw", () => {
   const source = "Add {{ amount }} more to order.";
-  expect(withValues("template", source, "Noch 12,50 € bis zur Bestellung.")).toBe("Noch {{ amount }} bis zur Bestellung.");
-  expect(withValues("template", source, "Noch {{ amount }} statt 12,50 €.")).toBe("Noch {{ amount }} statt 12,50 €.");
-  expect(withValues("template", "{{ count }} left", "In 30 Tagen")).toBe("In 30 Tagen");
-  expect(withValues("text", "3 steps", "3 Schritte")).toBe("3 Schritte");
-  expect(withValues("icu", items, joinPlural("count", { "=0": "Keine Kiste", one: "1 Kiste", other: "3 Kisten" })))
-    .toBe("{count, plural, =0 {Keine Kiste} one {# Kiste} other {# Kisten}}");
+  expect(withValues(source, "Noch 12,50 € bis zur Bestellung.")).toBe("Noch {{ amount }} bis zur Bestellung.");
+  expect(withValues(source, "Noch {{ amount }} statt 12,50 €.")).toBe("Noch {{ amount }} statt 12,50 €.");
+  expect(withValues("{{ count }} left", "In 30 Tagen")).toBe("In 30 Tagen");
+  // As often as before: a value somebody uses twice stays two values.
+  expect(withValues("{{ count }} left", "3 und 3", "{{ count }} und {{ count }}")).toBe("{{ count }} und {{ count }}");
+  const forms = ["=0", "one", "other"];
+  expect(forms.map(form => withFormValues(form, forms, items, ({ "=0": "Keine Kiste", one: "1 Kiste", other: "3 Kisten" } as Record<string, string>)[form]!)))
+    .toEqual(["Keine Kiste", "# Kiste", "# Kisten"]);
+});
+
+test("shows and takes back every value without mixing them up", () => {
+  const there = (source: string, value: string) => fieldPieces(source, value).map(piece => piece.text).join("");
+  for (const [source, value, seen] of [
+    ["{{ done }} of {{ count }} in {{ days }} days", "{{ days }} Tage: {{ done }} von {{ count }}", "4 Tage: done von 3"],
+    ["Step {{ count }} of 3", "3 Schritte, das ist {{ count }}", "3 Schritte, das ist 4"],
+    ["{{ price }} at {{ time }}", "Um {{ time }}: {{ price }}", "Um 9:00: 12,50 €"],
+    ["Hi {{ name }}", "Servus {{ nmae }}", "Servus {{ nmae }}"],
+  ] as const) {
+    expect(there(source, value)).toBe(seen);
+    expect(withValues(source, seen, value)).toBe(value);
+  }
+  const forms = ["one", "few", "many", "other"], source = "{n, plural, one {# box for {name}} other {# boxes for {name}}}";
+  expect(forms.map(form => formPieces(form, forms, source, "# {name}").map(piece => piece.text).join(""))).toEqual(["1 Anna", "3 Anna", "5 Anna", "1,5 Anna"]);
+  expect(withFormValues("few", forms, source, "3 pudełka dla Anna")).toBe("# pudełka dla {name}");
 });
 
 test("takes simple plurals apart and leaves the rest alone", () => {

@@ -1,7 +1,6 @@
 /** One text: where it sits, what it says, why to look at it, and everything that can be done with it. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { placeholders } from "../packages/client/src/protocol";
-import { needsLook, plain, pluralCounts, sampleValue, unseen, withValues, type Concern, type Text } from "../shared/texts";
+import { needsLook, plain, pluralCounts, templateSamples, unseen, withValues, type Concern, type Text } from "../shared/texts";
 import type { Change } from "../server/texts";
 import { keepUnsent, languageOf, unsentText, type TextList } from "./data";
 import { TextField, troubleWith } from "./field";
@@ -13,7 +12,7 @@ import { checkText, saveText } from "./text-actions";
 import { Icon, Kbd, mod, Said, when } from "./ui";
 
 const writes = { ownedWrite: true };
-/** Whoever saved with the keyboard goes on typing in the next text. */
+/** Whoever saved from the field goes on typing, when the next text is one to write. */
 let typing = false;
 export type Outcome = "kept" | "changed" | "skipped";
 
@@ -60,9 +59,7 @@ export function Desk(props: {
   const saved = () => props.text.value ?? "";
   const value = () => draft() ?? saved();
   const dirty = () => draft() !== undefined && draft() !== saved();
-  /** What would be saved: typed sample values are the app's own values. */
-  const ready = createMemo(() => withValues(props.text.kind, props.text.source, value()));
-  const trouble = createMemo(() => troubleWith(props.text, ready()));
+  const trouble = createMemo(() => troubleWith(props.text, value()));
   const [busy, setBusy] = createSignal(false, writes);
   const [count, setCount] = createSignal(3, writes);
   const [suggestions, setSuggestions] = createSignal<string[] | undefined>(undefined, writes);
@@ -73,15 +70,15 @@ export function Desk(props: {
 
   const parentName = () => { const parent = props.list.voice.parentLocale; return languageOf(props.project, parent)?.name ?? languageName(parent); };
   const counts = createMemo(() => pluralCounts(props.text.source));
-  const values = createMemo(() => (props.text.kind === "template" ? placeholders(props.text.source) : []));
-  const shown = () => (trouble() && props.text.kind === "icu" ? saved() || props.text.source : ready());
+  const values = createMemo(() => (props.text.kind === "template" ? [...templateSamples(props.text.source)] : []));
+  const shown = () => (trouble() && props.text.kind === "icu" ? saved() || props.text.source : value());
 
   const edit = (next: string) => keepUnsent(props.project, locale(), id(), next === saved() ? undefined : next);
 
   async function save(advance: boolean) {
-    if (busy() || !ready() || trouble()) return;
+    if (busy() || !value() || trouble()) return;
     setBusy(true);
-    const ok = await saveText(props.project, props.list, props.text, ready());
+    const ok = await saveText(props.project, props.list, props.text, value());
     setBusy(false);
     if (!ok) return;
     typing = advance && document.activeElement === field;
@@ -112,13 +109,15 @@ export function Desk(props: {
   // The history belongs to what is saved, so it follows every save and undo.
   createEffect(() => props.text.updatedAt, () => { void loadHistory(); });
 
-  function insert(name: string) {
+  function insert(name: string, sample: string) {
     if (!field) return;
-    const token = `{{ ${name} }}`;
-    const now = value(), at = field.selectionStart, end = field.selectionEnd;
-    if (withValues("template", token, now).includes(token) && at === end) return field.focus();
-    edit(now.slice(0, at) + token + now.slice(end));
-    requestAnimationFrame(() => { field!.focus(); field!.setSelectionRange(at + token.length, at + token.length); });
+    const token = new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`);
+    const typed = field.value, start = field.selectionStart, end = field.selectionEnd;
+    if (token.test(value()) && start === end) return field.focus();
+    const before = typed.slice(0, start), after = typed.slice(end);
+    const added = `${/[\p{L}\p{N}]$/u.test(before) ? " " : ""}${sample}${/^[\p{L}\p{N}]/u.test(after) ? " " : ""}`;
+    edit(withValues(props.text.source, before + added + after, value()));
+    requestAnimationFrame(() => { field!.focus(); field!.setSelectionRange(start + added.length, start + added.length); });
   }
 
   const pick = (suggestion: string) => { edit(suggestion); if (!props.round) field?.focus(); };
@@ -127,35 +126,43 @@ export function Desk(props: {
     // Somebody who looks at a doubtful text will want alternatives; have them ready.
     if (props.round && needsLook(props.text)) void ask();
     const hasKeys = matchMedia("(hover: hover)").matches;
-    if (typing || (props.writing && hasKeys)) field?.focus({ preventScroll: true });
+    if ((typing && props.text.value === null) || (props.writing && hasKeys)) field?.focus({ preventScroll: true });
     typing = false;
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || document.querySelector("dialog[open]")) return;
-      const typing = (event.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
-      if (typing) return;
+      if (event.altKey || document.querySelector("dialog[open]")) return;
+      const target = event.target as Element | null;
+      const inField = target?.closest?.("input, textarea, select, [contenteditable]");
       const key = event.key.toLowerCase();
+      if (event.metaKey || event.ctrlKey) {
+        // Saving works from anywhere but another field, such as the search.
+        if (inField && !target!.closest(".desk")) return;
+        if (key === "s") { event.preventDefault(); void save(false); }
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        if (dirty() || !saved()) {
+          // With nothing typed there is nothing to save, so the same keys go on.
+          if (props.round && !value()) { typing = true; props.onDone("skipped", true); } else void save(true);
+        } else keep();
+        return;
+      }
+      if (inField) return;
       if (key === "e") { event.preventDefault(); field?.focus(); field?.setSelectionRange(field.value.length, field.value.length); return; }
-      if (key === "o") { event.preventDefault(); void ask(); return; }
+      if (key === "w") { event.preventDefault(); void ask(); return; }
       const choice = suggestions()?.[Number(key) - 1];
       if (choice) { event.preventDefault(); pick(choice); return; }
-      if (!props.round) return;
-      if (event.key === "Enter" && !(event.target as Element).closest("button, a, summary")) {
+      // In the list, the row of this text may still have the focus.
+      if (event.key === "Enter" && (!target?.closest("button, a, summary") || target.matches(".row[aria-current]"))) {
+        if (!dirty() && !(props.round ? saved() : unseen(props.text))) return;
         event.preventDefault();
-        if (dirty()) void save(true); else if (saved()) keep();
-      } else if (key === "s" || event.key === "ArrowRight") { event.preventDefault(); props.onDone("skipped", true); }
+        if (dirty()) void save(true); else keep();
+      } else if (props.round && (key === "s" || event.key === "ArrowRight")) { event.preventDefault(); props.onDone("skipped", true); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   });
 
   function fieldKeys(event: KeyboardEvent) {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      // With nothing typed there is nothing to save, so the same keys go on.
-      if (props.round && !value() && !saved()) { typing = true; props.onDone("skipped", true); } else void save(true);
-    }
-    else if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(false); }
-    else if (event.key === "Escape") { event.stopPropagation(); (event.currentTarget as HTMLElement).blur(); }
+    if (event.key === "Escape") { event.stopPropagation(); (event.currentTarget as HTMLElement).blur(); }
   }
 
   return (
@@ -218,14 +225,14 @@ export function Desk(props: {
               when={trouble()}
               fallback={
                 <Show when={values().length} fallback={<Show when={props.text.source.includes("#") && counts().length}><p>{t("pluralHint")}</p></Show>}>
-                  <p class="values">{t("valuesHint")} <For each={values()}>{name => <button type="button" title={name} onClick={() => insert(name)}>{sampleValue(name)}</button>}</For></p>
+                  <p class="values">{t("valuesHint")} <For each={values()}>{([name, sample]) => <button type="button" title={name} onClick={() => insert(name, sample)}>{sample}</button>}</For></p>
                 </Show>
               }
             >
               {problem => (
                 <p class="trouble" role="alert">
                   {problem().message}{" "}
-                  <Show when={problem().fix}>{fix => <button type="button" class="link" onClick={() => edit(fix().value)}>{fix().label}</button>}</Show>
+                  <Show when={problem().fix}>{fix => <button type="button" class="link" onClick={() => { edit(fix().value); field?.focus(); }}>{fix().label}</button>}</Show>
                 </p>
               )}
             </Show>
@@ -235,7 +242,7 @@ export function Desk(props: {
             <Show
               when={props.round && !dirty() && saved()}
               fallback={
-                <Show when={props.round || dirty() || !unseen(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}</button>}>
+                <Show when={props.round || dirty() || !unseen(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}<Kbd keys="↵" /></button>}>
                   <button type="submit" class={dirty() || !saved() ? "primary" : ""} disabled={busy() || !value() || Boolean(trouble()) || (!dirty() && Boolean(saved()))}>
                     {props.round ? t("saveNext") : t("saveLive")}<Kbd keys={props.writing && !value() ? "" : `${mod} ↵`} />
                   </button>
@@ -265,7 +272,7 @@ export function Desk(props: {
             when={suggestions()}
             fallback={
               <button type="button" class="link" disabled={asking()} onClick={() => void ask()}>
-                {asking() ? t("asking") : t("showOther")}<Show when={!asking()}><Kbd keys="O" /></Show>
+                {asking() ? t("asking") : t("showOther")}<Show when={!asking()}><Kbd keys="W" /></Show>
               </button>
             }
           >
