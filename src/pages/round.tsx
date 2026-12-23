@@ -24,7 +24,9 @@ export function RoundPage(props: { project: string; locale: string }) {
     if (!texts) return [];
     if (!fixed) {
       const asked = route().query.get("text");
-      fixed = texts.filter(text => matches[of()](text) || text.key === asked).map(text => text.key);
+      fixed = texts.filter(text => matches[of()](text) || text.key === asked)
+        // Texts that only have to be judged come before the ones that have to be written.
+        .sort((a, b) => Number(a.value === null) - Number(b.value === null)).map(text => text.key);
     }
     return fixed;
   });
@@ -68,7 +70,7 @@ export function RoundPage(props: { project: string; locale: string }) {
             </Notice>
           }>
             <Show when={text()?.key} keyed>
-              {_key => <Show when={text()}>{item => <Desk round project={props.project} list={list()!} text={item()} onDone={done} />}</Show>}
+              {_key => <Show when={text()}>{item => <Desk round writing={of() === "missing"} project={props.project} list={list()!} text={item()} onDone={done} />}</Show>}
             </Show>
           </Show>
         </Show>

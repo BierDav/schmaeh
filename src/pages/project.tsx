@@ -17,9 +17,9 @@ export function LanguageStatus(props: { language: LanguageState }) {
   const parts = () => {
     const { language } = props;
     const result: string[] = [];
-    if (language.run) result.push(t("statusWriting", { done: language.run.done, total: language.run.total }));
+    if (language.run) return t("statusWriting", { done: language.run.done, total: language.run.total });
     if (toLook(language)) result.push(tn("statusLook", toLook(language)));
-    if (untouched(language) && !language.run) result.push(tn("statusMissing", untouched(language)));
+    if (untouched(language)) result.push(tn("statusMissing", untouched(language)));
     const calm = language.unseen - language.odd;
     if (calm > 0) result.push(tn("statusUnread", calm));
     return result.join(", ") || t("statusFine");
@@ -72,7 +72,7 @@ function Languages(props: { project: ProjectState }) {
           <li>
             <a class="language" href={lastPlace(props.project.project, language.locale)}>
               <strong>{language.name}</strong>
-              <span data-look={toLook(language) ? "" : undefined}><LanguageStatus language={language} /></span>
+              <span data-look={toLook(language) && !language.run ? "" : undefined}><LanguageStatus language={language} /></span>
             </a>
             <span class="coverage" role="img" aria-label={t("coverage", { done: (props.project.texts ?? 0) - language.missing, total: props.project.texts ?? 0 })}>
               <span style={{ width: `${props.project.texts ? ((props.project.texts - language.missing) / props.project.texts) * 100 : 0}%` }} />

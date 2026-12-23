@@ -319,7 +319,8 @@ export function sampleKeys(catalog: Catalog, values: Map<string, string>, glossa
     const place = places.get(part) ?? { keys: [], score: 0 };
     const words = entry.source.split(/\s+/).length;
     place.keys.push(key);
-    place.score += Math.min(words, 12) / 12 + (terms.some(term => entry.source.toLowerCase().includes(term)) ? 2 : 0) + (values.has(key) ? 3 : 0);
+    // Whole sentences show a voice, labels of one word don't.
+    place.score += (words >= 4 ? 2 : 0) + Math.min(words, 12) / 12 + (terms.some(term => entry.source.toLowerCase().includes(term)) ? 2 : 0) + (values.has(key) ? 3 : 0);
     places.set(part, place);
   }
   const ranked = [...places.values()].filter(place => place.keys.length >= 2).sort((a, b) => b.score / b.keys.length - a.score / a.keys.length);
@@ -327,11 +328,21 @@ export function sampleKeys(catalog: Catalog, values: Map<string, string>, glossa
   // Whole little scenes (title, sentence, button) tell more than single texts.
   const scenes = new Map<string, string[]>();
   for (const key of place.keys) scenes.set(placeOf(key), [...scenes.get(placeOf(key)) ?? [], key]);
-  return [...scenes.values()].sort((a, b) => b.length - a.length).flat().slice(0, size);
+  const talk = (scene: string[]) => scene.reduce((sum, key) => { const entry = catalog.entries[key]!; return sum + Math.min(12, entry.kind === "local" ? 0 : entry.source.split(/\s+/).length); }, 0) / scene.length;
+  // One "Three ideas for beans" is enough.
+  const seen = new Set<string>();
+  const fresh = (key: string) => {
+    const entry = catalog.entries[key]!;
+    const start = entry.kind === "local" ? key : entry.source.toLowerCase().split(/\s+/).slice(0, 3).join(" ");
+    return !seen.has(start) && Boolean(seen.add(start));
+  };
+  const chosen = [...scenes.values()].sort((a, b) => talk(b) - talk(a)).flat();
+  const different = chosen.filter(fresh);
+  return [...different, ...chosen.filter(key => !different.includes(key))].slice(0, size);
 }
 
 /** Real texts as they are and as a changed voice would say them. Nothing is saved. */
-export async function previewVoice(db: SQL, translate: Translator, project: string, voice: Voice, skip: number): Promise<{ part: string; samples: Sample[] } | undefined> {
+export async function previewVoice(db: SQL, translate: Translator, project: string, voice: Voice, skip: number): Promise<{ part: string; own: boolean; samples: Sample[] } | undefined> {
   const catalogId = await latestCatalogId(db, project);
   const catalog = catalogId && await loadCatalog(db, project, catalogId);
   if (!catalog) return undefined;
@@ -345,6 +356,8 @@ export async function previewVoice(db: SQL, translate: Translator, project: stri
   const parts = partsOf(Object.keys(catalog.entries));
   return {
     part: parts.get(keys[0] ?? "") ?? "",
+    // Whether "now" is this language or the one it is based on.
+    own: own.size > 0,
     samples: keys.map(key => {
       const entry = catalog.entries[key]!;
       return { key, kind: entry.kind as Text["kind"], source: entry.kind === "local" ? "" : entry.source, now: values.get(key) ?? null, then: good[key]?.value ?? null };

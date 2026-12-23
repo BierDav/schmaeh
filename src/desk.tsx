@@ -49,6 +49,8 @@ export function Desk(props: {
   text: Text;
   /** One after the other: decisions move on by themselves, and single keys decide. */
   round?: boolean;
+  /** This round is for typing texts, so the field has the focus from the start. */
+  writing?: boolean;
   onDone: (how: Outcome, advance: boolean) => void;
   onOpen?: (key: string) => void;
 }) {
@@ -125,7 +127,7 @@ export function Desk(props: {
     // Somebody who looks at a doubtful text will want alternatives; have them ready.
     if (props.round && needsLook(props.text)) void ask();
     const hasKeys = matchMedia("(hover: hover)").matches;
-    if (typing || (props.text.value === null && props.round && hasKeys)) field?.focus({ preventScroll: true });
+    if (typing || (props.writing && hasKeys)) field?.focus({ preventScroll: true });
     typing = false;
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || document.querySelector("dialog[open]")) return;
@@ -147,7 +149,11 @@ export function Desk(props: {
   });
 
   function fieldKeys(event: KeyboardEvent) {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(true); }
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      // With nothing typed there is nothing to save, so the same keys go on.
+      if (props.round && !value() && !saved()) { typing = true; props.onDone("skipped", true); } else void save(true);
+    }
     else if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(false); }
     else if (event.key === "Escape") { event.stopPropagation(); (event.currentTarget as HTMLElement).blur(); }
   }
@@ -231,7 +237,7 @@ export function Desk(props: {
               fallback={
                 <Show when={props.round || dirty() || !unseen(props.text)} fallback={<button type="button" class="primary" onClick={keep}>{t("soundsRight")}</button>}>
                   <button type="submit" class={dirty() || !saved() ? "primary" : ""} disabled={busy() || !value() || Boolean(trouble()) || (!dirty() && Boolean(saved()))}>
-                    {props.round ? t("saveNext") : t("saveLive")}<Kbd keys={`${mod} ↵`} />
+                    {props.round ? t("saveNext") : t("saveLive")}<Kbd keys={props.writing && !value() ? "" : `${mod} ↵`} />
                   </button>
                 </Show>
               }
@@ -243,7 +249,7 @@ export function Desk(props: {
               <button type="button" onClick={() => field?.focus()}>{t("changeIt")}<Kbd keys="E" /></button>
             </Show>
             <Show when={props.round}>
-              <button type="button" class="plain" onClick={() => props.onDone("skipped", true)}>{t("skip")}<Kbd keys="S" /></button>
+              <button type="button" class="plain" onClick={() => props.onDone("skipped", true)}>{t("skip")}<Kbd keys={props.writing ? value() ? "" : `${mod} ↵` : "S"} /></button>
             </Show>
             <Show when={dirty()}>
               <button type="button" class="plain" onClick={() => edit(saved())}>{t("discard")}</button>
