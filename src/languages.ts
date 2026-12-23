@@ -48,7 +48,7 @@ function tagOf(wanted: string): string | undefined {
   }
   if (tags.has(wanted)) return tags.get(wanted);
   // Somebody who knows the tag can type it.
-  if (/^[a-z]{2}(-[a-z0-9]{1,8})*$/.test(wanted)) try { const [tag] = Intl.getCanonicalLocales(wanted); if ([...tags.values()].includes(tag!.slice(0, 2))) return tag; } catch {}
+  if (/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/.test(wanted)) try { const [tag] = Intl.getCanonicalLocales(wanted); if ([...tags.values()].includes(tag!.split("-")[0]!)) return tag; } catch {}
 }
 
 /** "French" is fr; "Styrian" is nobody's official language, so it becomes a dialect of what it is based on. */

@@ -270,8 +270,14 @@ try {
       assert.deepEqual([(await live())["app.new"], (await live("fr"))["app.new"]], ["Neu", "Nouveau"]);
     }
     // An answer without a single text is a failure that says so.
-    await runProjectMaintenance(db, project, { forceTranslate: true, translatorFor: async () => async () => ({}) });
+    const silent = { forceTranslate: true, translatorFor: async () => async () => ({}) };
+    await runProjectMaintenance(db, project, silent);
     assert.equal((await state()).own.languages[0].problem.code, "ai_failed");
+    // Also when the same run carried something over.
+    commit = "b";
+    files.entries["app.last"] = { kind: "text", source: "Last" };
+    await runProjectMaintenance(db, project, silent);
+    assert.deepEqual([(await live())["app.new"], (await state()).own.languages[0].problem.code], ["Neu", "ai_failed"]);
   } finally { globalThis.fetch = outside; }
   await db`UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE subject = ${subject}`;
   assert.match((await run("projects", "list")).err, /401/);

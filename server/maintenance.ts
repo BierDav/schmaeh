@@ -229,6 +229,7 @@ async function translateLocale(
           const kept = now.filter(row => !rewrite || row.origin !== "ai").length;
           await writeTexts(db, at, good, { origin: "ai", author: null, jobId, voice: inVoice });
           if (!rewrite) {
+            refused += Object.keys(rejected).length;
             for (const [key, value] of Object.entries(rejected)) {
               await db`INSERT INTO rejected_texts (project, catalog, locale, key, value) VALUES (${project}, ${catalogId}, ${loc.locale}, ${key}, ${value})
                 ON CONFLICT (project, catalog, locale, key) DO UPDATE SET value = excluded.value, rejected_at = now()`;
@@ -238,7 +239,6 @@ async function translateLocale(
           drafted += saved + kept;
           const chunkFailed = chunkKeys.length - saved - kept;
           failed += chunkFailed;
-          refused += Object.keys(rejected).length;
           await appendJobLog(db, project, jobId, {
             level: chunkFailed ? "warn" : "info",
             msg: `Part ${i + 1} of ${chunks.length} (${ns}): wrote ${saved} of ${chunkKeys.length} texts${chunkFailed ? `; ${chunkFailed} left out a value or broke a form and were not used` : ""}.`,
@@ -268,7 +268,7 @@ async function translateLocale(
       return { drafted, reused };
     }
     // Answers that were no use are listed one by one; no answer at all is the fault of the service.
-    if (failed > refused && drafted + reused === 0) problem ??= "ai_failed";
+    if (failed > refused && !drafted) problem ??= "ai_failed";
     // An agent that translated nothing has not completed anything.
     const status = failed && problem && drafted + reused === 0 ? "error" : "completed";
     const doneMsg = status === "error"
