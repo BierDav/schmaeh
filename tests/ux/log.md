@@ -225,6 +225,7 @@ Review 4, second reviewer (f2, on the same state as f1, after round 9): Real use
 | Baseline | 3.75 | 3 | 4.5 | 2.5 | 6 | 4.75 | 4.08 |
 | 3 (after round 6) | 8.5 | 8.5 | 8.25 | 7.75 | 8.25 | 8.75 | 8.33 |
 | 4 (after round 9) | 8.25 | 8.5 | 8.25 | 7.5 | 8 | 8.5 | 8.17 |
+| 5 (after round 12) | 8.75 | 8.75 | 8.75 | 8.5 | 8.5 | 8.75 | 8.67 |
 
 Goal not reached: Trust. Both name the same cause, the failed connection that was remembered as a disconnected app, which round 9's bug fixes had brought in. This is the first full review without an improvement.
 
@@ -247,4 +248,18 @@ Bugs from g2, fixed without a round: search calls a language what every other pa
 parts of the developers' keys; a changed voice says that *at least* so many texts no longer fit, because a simple check cannot find all; a trial says that it shows examples of what stays; a voice that was
 taken back is no longer listed as another change; the list says where a half-typed text is kept, like the round; on the phone the buttons of a text are at the bottom, as in a round; the choice on the English
 page has its own name for screen readers.
+
+Shown both apps, g2 prefers the new one, too (sure 5 of 5).
+
+## Stopped after round 12: the goal is reached
+
+All from full review 5: the ten tasks cost 89 (at most 197 were allowed) and every task can be done; every category averages between 8.5 and 8.75 (at least 8); the lowest single score is 8.5 (at least 7); both
+reviewers prefer the new app.
+
+What these numbers do not say:
+- The reviewers were AI agents, two new ones for each review. No person has tried the app yet.
+- In the comparison of the old and the new app nobody told them which is which, but both had just used the new one and recognised it.
+- The bugs from review 5 were fixed after it, so the final state is a little newer than the reviewed one. The tasks were run again on it: 89.
+
+Reverted: round 10. All other rounds were kept.
 
