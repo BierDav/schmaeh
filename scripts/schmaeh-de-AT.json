@@ -627,7 +627,6 @@
   "tokensRevoke": "Widerrufen",
   "tokensRevokeTitle": "„{{ name }}“ widerrufen?",
   "tokensRevokeText": "Was ihn verwendet, funktioniert ab sofort nicht mehr.",
-  "apps": "Apps",
   "allApps": "Alle Apps",
   "findApp": "App suchen",
   "findLanguage": "Sprache suchen",
@@ -642,5 +641,6 @@
   "finishedLanguagesOne": "In 1 Sprache fehlt nichts",
   "finishedLanguagesOther": "In {{ count }} Sprachen fehlt nichts",
   "notReadYetOne": "1 noch nicht gelesen",
-  "notReadYetOther": "{{ count }} noch nicht gelesen"
+  "notReadYetOther": "{{ count }} noch nicht gelesen",
+  "overview": "Übersicht"
 }

@@ -6,7 +6,7 @@ import { auth } from "./data";
 import { languages, locale, region, setLocale, t, tx } from "./i18n";
 import { callAction, pushToast } from "./live";
 import { sayError } from "./text-actions";
-import { BackTo, Choice, Dialog, Failed, Waiting } from "./ui";
+import { Choice, Dialog, Failed, Waiting } from "./ui";
 
 type AccountView = {
   user: AuthUser;
@@ -162,7 +162,7 @@ export function AccountPage() {
 
   return (
     <div class="page narrow">
-      <header class="place"><div class="place-name"><BackTo /><h1>{t("account")}</h1></div></header>
+      <header class="place"><h1>{t("account")}</h1></header>
       <Show when={view()} fallback={<Show when={loadError()} fallback={<Waiting />}><Failed what={loadError()} retry={() => void load()} /></Show>}>
         {current => (
           <>

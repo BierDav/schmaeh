@@ -10,7 +10,7 @@ import { callAction, pushToast, RequestError } from "../live";
 import { problemText } from "../problems";
 import { go, roundUrl, textsUrl } from "../router";
 import { sayError } from "../text-actions";
-import { BackTo, Choice, Failed, Icon, projectName, Said, tn, Waiting } from "../ui";
+import { Choice, Failed, Icon, projectName, Said, tn, Waiting } from "../ui";
 import { LanguageHead } from "./place";
 import { stopping } from "./today";
 
@@ -288,7 +288,7 @@ export function NewLanguagePage(props: { project: string }) {
   const base = () => projectOf(props.project)?.languages.find(item => !item.locale.includes("-x-"));
   return (
     <div class="page wide">
-      <header class="place"><div class="place-name"><BackTo project={props.project} /><h1>{t("newLanguageTitle")}</h1></div></header>
+      <header class="place"><h1>{t("newLanguageTitle")}</h1></header>
       <Show when={projectOf(props.project)}><VoiceForm project={props.project} start={{ name: "", parentLocale: base()?.locale ?? "", instructions: "", glossary: {} }} /></Show>
     </div>
   );

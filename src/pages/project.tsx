@@ -7,7 +7,7 @@ import { problemText } from "../problems";
 import { reportOf, toLook, untouched } from "../report";
 import { lastPlace, newLanguageUrl, roundUrl, settingsUrl, sourceUrl, textsUrl, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
-import { BackTo, Failed, Icon, Notice, Progress, projectName, Sign, tn, Waiting, when } from "../ui";
+import { Failed, Icon, Notice, Progress, projectName, Sign, tn, Waiting, when } from "../ui";
 import { bringBack } from "./place";
 import { fetchTexts, Items, Lately, reconnect, translate } from "./today";
 
@@ -177,7 +177,7 @@ export function ProjectPage(props: { project: string }) {
           <div class="page project">
             <div class="report">
               <header class="head">
-                <div class="place-name"><BackTo /><h1><Sign project={props.project} large /></h1></div>
+                <h1><Sign project={props.project} large /></h1>
                 <p class="facts">
                   <Show when={item().texts !== null} fallback={t("factsNever", { repo: `${item().owner}/${item().repo}` })}>
                     {tn("facts", item().texts!, { when: when(item().fetchedAt) })}

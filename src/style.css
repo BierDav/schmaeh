@@ -34,6 +34,7 @@
   --serif: "Fraunces", "Iowan Old Style", Charter, Georgia, serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --ease: 160ms cubic-bezier(.2, .8, .2, 1);
+  --slide: 320ms cubic-bezier(.35, .15, .15, 1);
 
   color-scheme: light;
   font: 400 1rem/1.5 var(--sans);
@@ -173,23 +174,31 @@ details[open] > summary > .icon { rotate: 180deg; }
 .rail-link { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2.25rem; padding: .3rem .625rem; border-radius: 6px; text-decoration: none; }
 .rail-link:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .rail-link[aria-current] { background: var(--here); font-weight: 600; }
-/* One level of the menu. Only its list scrolls: the way back, the search and what is below the list stay in sight. */
-.rail-level { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .5rem; padding-top: .85rem; border-top: 1px solid var(--line); }
-.rail-level > h2 { padding: 0 .625rem; color: var(--slate); font-size: .9375rem; }
+/* Inside an app, the row above the list of apps is the way back to it. */
+.rail-up > span { display: flex; align-items: center; }
+.rail-up .icon { margin: 0 .5rem 0 -1.5rem; opacity: 0; transition: margin var(--slide), opacity var(--slide); }
+.rail-up[data-up] .icon { margin-left: 0; opacity: 1; }
+/* The levels of the menu lie on top of each other. An app comes in from the right over the apps and leaves the same way, so that the eye can follow. */
+.rail-levels { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); margin-inline: -.875rem; border-top: 1px solid var(--line); overflow: clip; }
+.rail-level { grid-area: 1 / 1; min-height: 0; display: flex; flex-direction: column; gap: .5rem; padding: .85rem .875rem 0; background: var(--ground); transition: translate var(--slide), opacity var(--slide); }
+.rail-level[inert] { visibility: hidden; transition: translate var(--slide), opacity var(--slide), visibility 0s 320ms; }
+.rail-level:first-child[inert] { translate: -25% 0; opacity: 0; }
+.rail-level:last-child { box-shadow: -1px 0 var(--line-strong); }
+.rail-level:last-child[inert] { translate: 100% 0; }
+/* Only its list scrolls: the app, the search and what is below the list stay in sight. */
 .rail-level > .find input { min-height: 2.25rem; padding: .3rem .6rem .3rem 2rem; font-size: .9375rem; }
 .rail-level > .find > .icon { left: .7rem; }
-/* A line at the edge where the list goes on; the ground that scrolls along covers it at the end. */
-.rail-list {
-  --cover: linear-gradient(var(--ground), var(--ground)); --edge: linear-gradient(var(--line-strong), var(--line-strong));
-  position: relative; min-height: 0; margin-inline: -.875rem; padding-inline: .875rem; overflow-y: auto; overscroll-behavior: contain;
-  background: var(--cover) top / 100% 2px no-repeat local, var(--cover) bottom / 100% 2px no-repeat local, var(--edge) top / 100% 1px no-repeat scroll, var(--edge) bottom / 100% 1px no-repeat scroll;
+/* A line at the edge where the list goes on, and none where it ends. */
+.rail-list { position: relative; min-height: 0; margin-inline: -.875rem; padding-inline: .875rem; border-block: 1px solid transparent; overflow-y: auto; overscroll-behavior: contain; }
+@supports (animation-timeline: scroll()) {
+  .rail-list { animation: goes-on linear both; animation-timeline: scroll(self); }
+  @keyframes goes-on { from { border-block-color: transparent var(--line-strong); } 1%, 99% { border-block-color: var(--line-strong); } to { border-block-color: var(--line-strong) transparent; } }
 }
 .rail-list .hint { padding: .4rem .625rem; overflow-wrap: anywhere; }
 .rail-link > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rail-link > .sign { font-size: 1rem; }
-.rail-app { min-height: 2.75rem; }
-.rail-back { justify-content: flex-start; min-height: 2.5rem; padding: .35rem .55rem; border-color: var(--line-strong); background: none; }
-.rail-back:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.rail-level > h2 { padding: .1rem .625rem .3rem; line-height: 1; }
+.rail-level > h2 .sign { font-size: 1.125rem; }
+.rail-level > h3 { margin-top: .5rem; padding: 0 .625rem; color: var(--slate); font-size: .9375rem; }
 .badge.quiet { background: color-mix(in srgb, var(--slate) 22%, transparent); color: inherit; }
 /* How much is missing is worth knowing, but nobody is waiting for it. */
 .lacking { padding: 0 .4rem; color: var(--slate); font-size: .875rem; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -197,9 +206,12 @@ details[open] > summary > .icon { rotate: 180deg; }
 .connect-link[aria-current] { color: inherit; }
 .busy { width: .85rem; height: .85rem; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--enamel-ink); animation: turn 1s linear infinite; }
 @keyframes turn { to { rotate: 1turn; } }
-.top { grid-area: top; position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 1rem; padding: .7rem clamp(1rem, 3vw, 2.5rem); background: var(--paper); border-bottom: 1px solid var(--line); }
+/* The search stays in the middle, whatever the way back beside it is called. */
+.top { grid-area: top; position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: minmax(6.5rem, 1fr) minmax(0, 36rem) minmax(6.5rem, 1fr); align-items: center; gap: 1rem; padding: .7rem clamp(1rem, 3vw, 2.5rem); background: var(--paper); border-bottom: 1px solid var(--line); }
 .main { grid-area: main; min-width: 0; }
-.finder { position: relative; flex: 1; max-width: 640px; }
+.finder { grid-column: 2; position: relative; }
+.back-to { grid-column: 1; justify-self: start; min-width: 0; max-width: 100%; margin-left: -.7rem; padding-inline: .7rem; }
+.back-to > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finder .find input { background: var(--ground); border-color: transparent; padding-right: 3.5rem; }
 .finder .find input:focus { background: var(--paper); border-color: var(--line-strong); }
 .top:not([data-finding]) .find-close { display: none; }
@@ -222,7 +234,7 @@ details[open] > summary > .icon { rotate: 180deg; }
 .menu-body > a:hover, .menu-body > button:hover { background: var(--ground); }
 .menu-body > label { padding: .4rem .7rem .6rem; }
 .menu-title { padding: .5rem .7rem .2rem; font-weight: 600; }
-.profile { margin-left: auto; }
+.profile { grid-column: 3; justify-self: end; }
 .avatar { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: var(--ink); color: var(--paper); font-weight: 600; object-fit: cover; }
 .avatar.large { width: 3.5rem; height: 3.5rem; font-size: 1.4rem; }
 .only-phone { display: none; }
@@ -332,11 +344,23 @@ details[open] > summary > .icon { rotate: 180deg; }
 .run-log li { display: grid; }
 .run-log time { color: var(--slate); font-variant-numeric: tabular-nums; }
 
+/* All apps */
+.apps { max-width: 980px; }
+.apps > .find { margin-bottom: .75rem; }
+.app-rows > li { border-top: 1px solid var(--line); }
+.app-rows > .hint { padding: .9rem 0; }
+.app-rows a { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr) minmax(0, 1.1fr) auto; align-items: center; gap: .25rem 1.25rem; min-height: 3.5rem; margin-inline: -.6rem; padding: .5rem .6rem; border-radius: 6px; text-decoration: none; }
+.app-rows a:hover { background: var(--sunk); }
+.app-rows a > .icon { color: var(--slate); }
+.app-speaks small { margin-left: .7rem; color: var(--slate); font-size: .9375rem; }
+.app-facts { display: flex; flex-wrap: wrap; gap: .1rem 1.1rem; }
+.app-facts [data-kind="failed"] { color: var(--red-ink); font-weight: 500; }
+.app-facts [data-kind="look"] { color: var(--gelb-ink); font-weight: 500; }
+.app-facts [data-kind="fine"] { color: var(--slate); }
+
 /* A place inside an app */
 .place { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.75rem; padding-bottom: 1rem; }
-.place-name { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
-.place h1, .place-name > h1:not(:has(.sign)) { font-size: 1.625rem; }
-.back-to { flex: none; padding-left: .7rem; }
+.place h1 { font-size: 1.625rem; }
 .page > .place { padding-bottom: 1.75rem; }
 .tabs { display: flex; gap: .25rem; }
 .tabs a { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.5rem; padding: .35rem .8rem; border-radius: 6px; color: var(--slate); font-weight: 500; text-decoration: none; }
@@ -384,7 +408,7 @@ details[open] > summary > .icon { rotate: 180deg; }
 .sentinel { display: block; height: 1px; }
 .detail { overflow-y: auto; overscroll-behavior: contain; }
 .detail > .hint, .detail > .notice { margin: 2.5rem; }
-.back { display: none; }
+.whose { display: none; }
 
 .desk { display: grid; }
 .desk-stage { display: grid; justify-items: center; gap: .9rem; padding: 2rem 1.5rem 1.25rem; background: var(--ground); }
@@ -622,19 +646,21 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 }
 @media (max-width: 860px) {
   .only-phone { display: inline-flex; }
+  .no-phone { display: none; }
   .shell { display: block; }
   .rail { position: fixed; z-index: 50; inset: 0 auto 0 0; width: min(19rem, 85vw); translate: -105% 0; visibility: hidden; transition: translate 220ms cubic-bezier(.2, .8, .2, 1), visibility 220ms; box-shadow: var(--lift); }
   .rail-link { min-height: 2.75rem; }
   [data-menu] > .rail { translate: 0 0; visibility: visible; }
   [data-menu] > .veil, [data-menu] > .veil:hover { display: block; position: fixed; z-index: 40; inset: 0; border: 0; border-radius: 0; background: var(--veil); }
-  .top { gap: .25rem; padding: .35rem .5rem; }
+  .top { display: flex; gap: .25rem; padding: .35rem .5rem; }
   .top > .only-phone:not(.brand) { padding: .5rem .6rem; color: var(--ink); }
   .top .brand { padding: 0; font-size: 1.25rem; }
   .find-open { margin-left: auto; }
   .profile { margin-left: 0; }
+  .back-to { margin: 0; padding-inline: .5rem; color: var(--ink); }
   .finder { display: none; }
   .top[data-finding] > :not(.finder, .find-close) { display: none; }
-  .top[data-finding] .finder { display: block; max-width: none; }
+  .top[data-finding] .finder { display: block; flex: 1; }
   .find-key { display: none; }
   .found { position: fixed; inset: 3.5rem 0 0; max-height: none; border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
   .page { padding: 1.5rem 1rem 5rem; }
@@ -648,7 +674,7 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .item:not(:has(> .where, > .wheres)) > h3 { padding-right: 4.75rem; }
   .item > .where, .item > .wheres { padding-right: 4.75rem; }
   .place { position: relative; }
-  .place-name { padding-right: 3rem; }
+  .place > h1:has(~ .place-tools) { padding-right: 3rem; }
   .place-tools { position: absolute; top: 0; right: .4rem; }
   .texts > .place > .place-tools, .voiced > .place > .place-tools { top: .6rem; }
   .report { gap: 2rem; }
@@ -661,6 +687,9 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .plain-rows .button { grid-area: 1 / 2 / span 2; }
   .tongue { grid-template-columns: minmax(0, 1fr); }
   .tongues[data-many] > .tongue { grid-template-columns: minmax(0, 1fr); }
+  .app-rows a { grid-template-columns: minmax(0, 1fr) auto; padding-block: .8rem; }
+  .app-rows a > :is(.app-speaks, .app-facts) { grid-column: 1; }
+  .app-rows a > .icon { grid-area: 1 / 2 / span 3; }
   .tongue > .actions { display: flex; }
   .tongue > .actions > * { padding-inline: .8rem; white-space: nowrap; }
   .tongue > .actions > :not(.plain) { flex: 1 1 auto; }
@@ -680,7 +709,7 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .row { row-gap: .15rem; }
   .row-state { grid-column: 2; padding: 0; }
   .detail { overflow: visible; }
-  .back { display: flex; justify-content: space-between; align-items: center; gap: 1rem; max-width: none; padding: .6rem 1rem; font-weight: 500; }
+  .whose { display: flex; align-items: center; gap: .5rem; max-width: none; padding: .7rem 1rem; font-weight: 500; }
     .desk-stage { padding: 1.35rem 1rem 1rem; }
   .scene { padding: 1.1rem 1.15rem; }
   .desk-work { gap: 1.1rem; padding: 1.25rem 1rem 6rem; }

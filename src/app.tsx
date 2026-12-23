@@ -10,6 +10,7 @@ import { KeyOverview, showKeys } from "./keys";
 import { initLocale, languages, locale, refreshUiLanguages, setLocale, t } from "./i18n";
 import { project as uiProject } from "./i18n/catalog";
 import { actionUrl, callAction, dismissToast, followChanges, pushToast, toasts, undoLast } from "./live";
+import { AppsPage } from "./pages/apps";
 import { ConnectPage } from "./pages/connect";
 import { NoLanguage } from "./pages/place";
 import { ProjectPage } from "./pages/project";
@@ -20,7 +21,7 @@ import { TextsPage } from "./pages/texts";
 import { answerFetches, TodayPage } from "./pages/today";
 import { NewLanguagePage, VoicePage } from "./pages/voice";
 import { reportOf, toLook, waiting } from "./report";
-import { go, lastPlace, newLanguageUrl, projectUrl, route, settingsUrl, startRouter } from "./router";
+import { go, lastPlace, newLanguageUrl, projectUrl, route, settingsUrl, startRouter, withQuery, type Route } from "./router";
 import { sayError } from "./text-actions";
 import { Failed, Icon, Kbd, Menu, Notice, projectName, Sign, tn, Waiting } from "./ui";
 
@@ -82,8 +83,8 @@ function Mark(props: { project: ProjectState; languages: LanguageState[]; app?: 
 }
 
 type RailRow = { id: string; to: string; name: string; here: boolean; project: ProjectState; languages: LanguageState[]; app?: boolean };
-/** A list that can be long scrolls on its own, so that the way back and the field to search it stay in sight. */
-function RailList(props: { label: string; find: string; rows: RailRow[] }) {
+/** A list that can be long scrolls on its own, so that what is around it stays in sight. [find] offers to search it. */
+function RailList(props: { label: string; find?: string; rows: RailRow[] }) {
   const [query, setQuery] = createSignal("", writes);
   const shown = createMemo(() => { const seen = new RegExp(loosely(query().trim())); return props.rows.filter(row => seen.test(row.name.toLowerCase())); });
   let list!: HTMLUListElement;
@@ -93,7 +94,7 @@ function RailList(props: { label: string; find: string; rows: RailRow[] }) {
   });
   return (
     <>
-      <Show when={props.rows.length > 10}>
+      <Show when={props.rows.length > 10 && props.find}>
         <label class="find">
           <Icon name="search" size={14} />
           <input
@@ -114,43 +115,50 @@ function RailList(props: { label: string; find: string; rows: RailRow[] }) {
   );
 }
 
-/** The menu shows one level at a time, all apps or one app with its languages: twenty apps with forty languages each fit into no list. */
+/**
+ * The menu says where the page is. Its two rows on top stay where they are; below them is the level the page is on, all apps
+ * or one app with its languages, because twenty apps with forty languages each fit into no single list.
+ */
 function Rail(props: { onGo: () => void }) {
   let rail!: HTMLElement;
   const here = () => route().parts;
-  /** Somebody looks at the other apps without leaving the page they are on. */
-  const [browsing, setBrowsing] = createSignal(false, writes);
-  const current = createMemo(() => (here()[0] === "p" ? projectOf(here()[1] ?? "") : undefined));
-  const inside = () => (browsing() ? undefined : current());
-  createEffect(() => route().path, () => { setBrowsing(false); });
-  /** The list that was left takes the focus with it; it goes on where somebody is now. */
-  const refocus = () => requestAnimationFrame(() => { if (document.activeElement === document.body) (rail.querySelector<HTMLElement>("[aria-current]") ?? rail.querySelector<HTMLElement>(".rail-list a"))?.focus({ preventScroll: true }); });
+  const inside = () => here()[0] === "p" && (!workspace() || Boolean(projectOf(here()[1] ?? "")));
+  /** Remembered after leaving, because the level of the app is still seen while it slides away. */
+  const app = createMemo((last: string | undefined) => (inside() ? here()[1] : last));
+  /** The level that was left takes the focus with it; it goes on where somebody is now. */
+  const refocus = () => requestAnimationFrame(() => { const held = document.activeElement; if (!held || held === document.body || held.closest("[inert]")) rail.querySelector<HTMLElement>(".rail-level:not([inert]) :is([aria-current], a)")?.focus({ preventScroll: true }); });
   const failing = () => { const data = workspace(); return Boolean(data && reportOf(data).needsYou.some(item => item.kind === "ai" || item.kind === "git")); };
   const needs = () => { const data = workspace(); return data ? reportOf(data).needsYou.length : 0; };
   const at = (yes: boolean) => (yes ? "page" : undefined);
   return (
-    <nav class="rail" aria-label={t("navigation")} ref={el => { rail = el; }} onClick={event => { if ((event.target as Element).closest("a")) { setBrowsing(false); props.onGo(); refocus(); } }}>
+    <nav class="rail" aria-label={t("navigation")} ref={el => { rail = el; }} onClick={event => { if ((event.target as Element).closest("a")) { props.onGo(); refocus(); } }}>
       <a class="brand" href="/"><img src={mark} alt="" width="30" height="30" /><span>Schmäh</span></a>
-      <a class="rail-link" href="/" aria-current={at(route().path === "/")}>{t("today")}<Show when={needs()}><span class={["badge", { failed: failing() }]}>{needs()}</span></Show></a>
-      <Show when={inside()?.project} keyed fallback={
-        <div class="rail-level">
-          <h2>{t("apps")}</h2>
-          <RailList label={t("apps")} find={t("findApp")} rows={(workspace()?.projects ?? []).map(project => ({ id: project.project, to: projectUrl(project.project), name: projectName(project.project), here: current()?.project === project.project, project, languages: project.languages, app: true }))} />
+      <div>
+        <a class="rail-link" href="/" aria-current={at(route().path === "/")}>{t("today")}<Show when={needs()}><span class={["badge", { failed: failing() }]}>{needs()}</span></Show></a>
+        <a class="rail-link rail-up" href="/apps" data-up={inside() ? "" : undefined} aria-current={at(route().path === "/apps")}><span><Icon name="up" />{t("allApps")}</span></a>
+      </div>
+      <div class="rail-levels">
+        <div class="rail-level" inert={inside()}>
+          <RailList label={t("allApps")} rows={(workspace()?.projects ?? []).map(project => ({ id: project.project, to: projectUrl(project.project), name: projectName(project.project), here: inside() && app() === project.project, project, languages: project.languages, app: true }))} />
           <a class="rail-link connect-link" href="/connect" aria-current={at(route().path === "/connect")}><Icon name="plus" size={14} />{t("connectShort")}</a>
         </div>
-      }>
-        {id => (
-          <div class="rail-level">
-            <button type="button" class="rail-back" onClick={() => { setBrowsing(true); refocus(); }}><Icon name="up" />{t("allApps")}</button>
-            <a class="rail-link rail-app" href={projectUrl(id)} aria-current={at(here().length === 2 || here()[2] === "source")}><Sign project={id} /><Show when={inside()?.problem}><span class="badge failed" role="img" aria-label={t("gitTrouble")}>!</span></Show></a>
-            <RailList label={t("languages")} find={t("findLanguage")} rows={(inside()?.languages ?? []).map(language => ({ id: language.locale, to: lastPlace(id, language.locale), name: language.name, here: here()[2] === language.locale, project: inside()!, languages: [language] }))} />
-            <div>
-              <Show when={inside()?.texts !== null}><a class="rail-link connect-link" href={newLanguageUrl(id)} aria-current={at(here()[2] === "new-language")}><Icon name="plus" size={14} />{t("addLanguage")}</a></Show>
-              <a class="rail-link connect-link" href={settingsUrl(id)} aria-current={at(here()[2] === "settings")}><Icon name="settings" size={14} />{t("settings")}</a>
-            </div>
-          </div>
-        )}
-      </Show>
+        <div class="rail-level" inert={!inside()}>
+          <Show when={app()} keyed>
+            {id => (
+              <>
+                <h2><Sign project={id} /></h2>
+                <a class="rail-link" href={projectUrl(id)} aria-current={at(here()[1] === id && (here().length === 2 || here()[2] === "source"))}>{t("overview")}<Show when={projectOf(id)?.problem}><span class="badge failed" role="img" aria-label={t("gitTrouble")}>!</span></Show></a>
+                <h3>{t("languages")}</h3>
+                <RailList label={t("languages")} find={t("findLanguage")} rows={(projectOf(id)?.languages ?? []).map(language => ({ id: language.locale, to: lastPlace(id, language.locale), name: language.name, here: here()[1] === id && here()[2] === language.locale, project: projectOf(id)!, languages: [language] }))} />
+                <div>
+                  <Show when={projectOf(id)?.texts !== null}><a class="rail-link connect-link" href={newLanguageUrl(id)} aria-current={at(here()[2] === "new-language")}><Icon name="plus" size={14} />{t("addLanguage")}</a></Show>
+                  <a class="rail-link connect-link" href={settingsUrl(id)} aria-current={at(here()[2] === "settings")}><Icon name="settings" size={14} />{t("settings")}</a>
+                </div>
+              </>
+            )}
+          </Show>
+        </div>
+      </div>
     </nav>
   );
 }
@@ -181,12 +189,39 @@ function Profile() {
   );
 }
 
+type Up = { to: string; name: string };
+/**
+ * The way back from a page, which is one level up, wherever somebody came from. The phone has more of them: an open text covers its
+ * list there, and the menu, which leads from an app to all apps, is closed.
+ */
+function upFrom({ parts: [first, project, second], query }: Route): { up?: Up; phone?: Up } {
+  if (first === "account") return { up: { to: "/", name: t("today") } };
+  const apps = { to: "/apps", name: t("allApps") };
+  if (first === "connect") return { up: apps };
+  if (first !== "p" || !project) return {};
+  if (!second) return { phone: apps };
+  return { up: { to: projectUrl(project), name: projectName(project) }, phone: query.get("text") ? { to: withQuery({ text: undefined }), name: t("backToList") } : undefined };
+}
+
+/** Sits in the bar on top, beside the page and not in front of its title, which is what people should read first. */
+function Back() {
+  const ways = () => upFrom(route());
+  const link = (up: () => Up, where: () => string) => <a class={["button plain back-to", where()]} href={up().to} aria-label={t("backToProject", { project: up().name })}><Icon name="up" /><span>{up().name}</span></a>;
+  return (
+    <>
+      <Show when={!ways().up && !ways().phone}><a class="brand only-phone" href="/"><img src={mark} alt="" width="26" height="26" /><span>Schmäh</span></a></Show>
+      <Show when={ways().up}>{up => link(up, () => (ways().phone ? "no-phone" : ""))}</Show>
+      <Show when={ways().phone}>{up => link(up, () => "only-phone")}</Show>
+    </>
+  );
+}
+
 function Page() {
   // One string per page, so that a page is only built anew when it is another page.
   const page = () => {
     const [first, project, second, third] = route().parts;
     if (!first) return "today";
-    if (first === "connect" || first === "account") return first;
+    if (first === "connect" || first === "account" || (first === "apps" && !project)) return first;
     if (first !== "p" || !project) return "none";
     if (!second) return `project ${project}`;
     if (second === "settings" || second === "new-language" || second === "source") return `${second} ${project}`;
@@ -199,6 +234,7 @@ function Page() {
       {name => {
         const [kind, project = "", language = ""] = name.split(" ");
         if (kind === "today") return <TodayPage />;
+        if (kind === "apps") return <AppsPage />;
         if (kind === "connect") return <ConnectPage />;
         if (kind === "account") return <AccountPage />;
         if (kind === "none") return <div class="page"><Notice title={t("noPage")} action={<a class="button primary" href="/">{t("toToday")}</a>}>{t("noPageText")}</Notice></div>;
@@ -225,7 +261,7 @@ function Page() {
 const pageTitle = () => {
   const [first, project, locale, view] = route().parts;
   const language = workspace()?.projects.find(item => item.project === project)?.languages.find(item => item.locale === locale)?.name;
-  const names = first === "connect" ? [t("connectTitle")] : first === "account" ? [t("account")] : first === "p" && project
+  const names = first === "apps" ? [t("allApps")] : first === "connect" ? [t("connectTitle")] : first === "account" ? [t("account")] : first === "p" && project
     ? [locale === "settings" ? t("settings") : locale === "new-language" ? t("newLanguageTitle") : locale === "source" ? t("sourceTexts") : view === "voice" ? `${t("voice")}, ${language ?? locale}` : language ?? locale ?? "", projectName(project)] : [];
   return [...names.filter(Boolean), "Schmäh"].join(" – ");
 };
@@ -277,7 +313,7 @@ export function App() {
               <button type="button" class="veil" tabindex="-1" aria-hidden="true" onClick={() => setMenuOpen(false)} />
               <header class="top" data-finding={finding() ? "" : undefined}>
                 <button type="button" class="plain only-phone" aria-label={t("navigation")} aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(open => !open)}><Icon name="menu" size={20} /></button>
-                <a class="brand only-phone" href="/"><img src={mark} alt="" width="26" height="26" /><span>Schmäh</span></a>
+                <Back />
                 <Find onLeave={() => setFinding(false)} />
                 <button type="button" class="plain only-phone find-close" aria-label={t("close")} onClick={() => setFinding(false)}><Icon name="close" size={18} /></button>
                 <button type="button" class="plain only-phone find-open" aria-label={t("findPlaceholder")} onClick={() => { setFinding(true); requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".finder input")?.focus()); }}><Icon name="search" size={20} /></button>
