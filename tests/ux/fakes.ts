@@ -1,12 +1,13 @@
 /**
  * Stand-ins for everything Schmäh talks to, on one loopback port: the sign-in provider (which also
- * hands out Git tokens, as Logto does), a Gitea and a GitHub host, and an OpenAI-compatible AI.
+ * hands out Git tokens, as Logto does), a Gitea and a GitHub host, an OpenAI-compatible AI, and an S3 bucket.
  *
  * `POST /control` changes how they behave while they run, see [Control].
  */
 import { randomBytes } from "node:crypto";
 import type { Catalog, Entry } from "../../packages/client/src/protocol";
 import { placeholders } from "../../packages/client/src/protocol";
+import { iconOf, manyApps, otherPictures } from "./sample/icons";
 import { gipfelbuch, hofladen, kellerkino, parse, werkstatt, type SampleText } from "./sample/texts";
 
 export type Control = {
@@ -23,6 +24,7 @@ export type Control = {
   revision: 1 | 2 | 3;
 };
 
+export const bucketName = "schmaeh-pictures";
 export type Person = { username: string; name: string; email: string };
 export const people: Record<string, Person> = {
   resi: { username: "resi", name: "Resi Wallner", email: "resi@hofladen.example" },
@@ -84,6 +86,15 @@ const repos: Repo[] = [
   { owner: "leo", name: "plattenspieler-firmware", description: "Turntable speed control", private: true },
 ];
 
+/** Only listed by name: the many apps come from seed-many.ts, and nobody connects them. */
+const unlisted: Repo[] = manyApps.map(name => ({ owner: "resi", name, description: "" }));
+
+/** The files of a repository besides its texts, by the hash Git would give them. */
+function filesOf(repo: Repo): { path: string; sha: string; content: string }[] {
+  const icon = iconOf(repo.name), files: Record<string, string> = icon ? { "public/icon.svg": icon, ...(repo.name === "hofladen" ? otherPictures(repo.name) : {}) } : {};
+  return Object.entries(files).map(([path, content]) => ({ path, content, sha: new Bun.CryptoHasher("sha1").update(`blob ${Buffer.byteLength(content)}\0${content}`).digest("hex") }));
+}
+
 const everything = new Map<string, SampleText>();
 for (const text of [...stammtisch, ...kellerkino, ...werkstatt, ...gipfelbuch, ...farmShop(3)]) everything.set(text.en, text);
 
@@ -138,6 +149,7 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
 export function startFakes(port = 0, initial: Partial<Control> = {}) {
   const control: Control = { aiDelay: 0, aiStatus: 0, aiSlips: true, gitDown: false, gitLoginExpired: false, revision: 2, ...initial };
   const codes = new Map<string, string>();
+  const objects = new Map<string, ArrayBuffer>();
   /** Who the sign-in page signs in next. */
   let nextPerson = "resi";
 
@@ -171,13 +183,21 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
     if (path === "/user/repos" || users) {
       return json(repos.filter(repo => !users || repo.owner === users[1]).map(wrap));
     }
-    const match = /^\/repos\/([^/]+)\/([^/]+)\/(branches|contents)\/(.+)$/.exec(path);
-    const repo = match && repos.find(item => item.owner === match[1] && item.name === match[2]);
+    const match = /^\/repos\/([^/]+)\/([^/]+)\/(branches|contents|git\/trees|git\/blobs)\/(.+)$/.exec(path);
+    const repo = match && [...repos, ...unlisted].find(item => item.owner === match[1] && item.name === match[2]);
     if (!repo || (repo.private && search.get("anonymous"))) return json({ message: "Not found" }, 404);
     if (match![3] === "branches") {
       if (match![4] !== "main") return json({ message: "Not found" }, 404);
       const digit = repo.name === "hofladen" ? String(control.revision) : String(repo.name.length % 10);
       return json({ name: "main", commit: { sha: digit.repeat(40), id: digit.repeat(40) } });
+    }
+    if (match![3] === "git/trees") {
+      const tree = filesOf(repo).map(({ path, sha, content }) => ({ path, sha, type: "blob", size: Buffer.byteLength(content) }));
+      return match![4] === "main" ? json({ tree, truncated: false, page: 1, total_count: tree.length }) : json({ message: "Not found" }, 404);
+    }
+    if (match![3] === "git/blobs") {
+      const file = filesOf(repo).find(item => item.sha === match![4]);
+      return file ? json({ encoding: "base64", size: Buffer.byteLength(file.content), content: Buffer.from(file.content).toString("base64") }) : json({ message: "Not found" }, 404);
     }
     if (match![4] !== "catalog.json" || !repo.texts || search.get("ref") !== "main") return json({ message: "Not found" }, 404);
     return json({ encoding: "base64", content: Buffer.from(JSON.stringify(catalogOf(repo.texts(control)))).toString("base64") });
@@ -230,6 +250,12 @@ export function startFakes(port = 0, initial: Partial<Control> = {}) {
       }
       if (/^\/api\/my-account\/identities\/\w+\/access-token$/.test(path)) {
         return control.gitLoginExpired ? json({ error: "expired" }, 404) : json({ accessToken: "git-token" });
+      }
+
+      if (path.startsWith(`/${bucketName}/`)) {
+        if (request.method === "PUT") { objects.set(path, await request.arrayBuffer()); return new Response(null, { headers: { ETag: '"1"' } }); }
+        const object = objects.get(path);
+        return object ? new Response(object) : new Response("<Error><Code>NoSuchKey</Code><Message>Not there</Message></Error>", { status: 404, headers: { "Content-Type": "application/xml" } });
       }
 
       if (!request.headers.get("Authorization")) searchParams.set("anonymous", "1");

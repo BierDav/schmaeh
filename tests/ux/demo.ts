@@ -33,7 +33,7 @@ async function serve(fresh: boolean, many: boolean) {
   if (fresh) {
     await seed(app, fakes);
     await seedInterface(app, repoRoot);
-    if (many) await seedMany(app.databaseUrl);
+    if (many) await seedMany(app);
     writeFileSync(seedFile, String(Date.now()));
   }
   const round = readFileSync(seedFile, "utf8");

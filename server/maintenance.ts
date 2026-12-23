@@ -3,6 +3,7 @@ import type { makeTranslator } from "./ai";
 import { getFederatedAccessToken, latestSession, maintainLogins, type GitProvider, type OAuthProviderConfig, type SessionRecord } from "./auth";
 import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
+import type { Icons } from "./icons";
 import { aiProblem, NO_AI, problemOf, type Problem } from "./problems";
 import { channelOf, contextOf, currentVoice, entrySignature, inOldVoice, isValidText, latestCatalogId, markReplaced, publishLocaleBundle, sha, sortAnswers, translationInput, writeTexts, type Voice } from "./texts";
 import { canonical, compatible, type Catalog } from "../packages/client/src/protocol";
@@ -357,6 +358,7 @@ export async function runProjectMaintenance(
     /** The translator for a user: the one who started the run, else the user who connected the project. */
     translatorFor?: (subject: string | undefined) => Promise<ReturnType<typeof makeTranslator> | undefined>;
     session?: SessionRecord;
+    icons?: Icons;
     forceTranslate?: boolean;
   },
 ): Promise<{ ok: boolean; summary: string }> {
@@ -405,6 +407,7 @@ export async function runProjectMaintenance(
     await db`UPDATE project_connections SET synced_at = now(), problem = NULL WHERE project = ${project}`;
     synced = true;
     emitProjectEvent(project, { type: "overview" });
+    void options.icons?.refresh(project, options.session).catch(cause => options.icons!.failed(project, cause));
 
     const shouldTranslate = Boolean(options.forceTranslate || conn.auto_translate_enabled);
     let totalDrafted = 0;
@@ -484,6 +487,7 @@ export function startMaintenanceScheduler(
   options: {
     auth?: OAuthProviderConfig;
     translatorFor?: (subject: string | undefined) => Promise<ReturnType<typeof makeTranslator> | undefined>;
+    icons?: Icons;
   },
 ) {
   if (!db) return;
@@ -497,6 +501,7 @@ export function startMaintenanceScheduler(
           console.error("Could not maintain logins:", err instanceof Error ? err.message : err));
       }
       await endStaleRuns(db);
+      await options.icons?.catchUp();
       const due = await db`SELECT project FROM project_connections
         WHERE auto_sync_enabled = true
           AND COALESCE(last_maintenance_status, '') <> 'running'

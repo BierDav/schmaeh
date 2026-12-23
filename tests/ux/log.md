@@ -276,14 +276,20 @@ The first person to use the app was its owner, with twenty apps and up to forty 
   2. Other apps with such a menu do two things better. [Dub](https://github.com/dubinc/dub/blob/main/apps/web/ui/layout/sidebar/sidebar-nav.tsx) makes the title of an area and the way out of it one
      element, with only pages below it. [Material](https://github.com/material-components/material-components-android/blob/master/docs/theming/Motion.md) lets the pressed item become the view it opens.
   3. So both levels were built alike, pages first and then one section with its list, and only an app has a heading, which is also the way out. Its sign travelled from its row to the heading and back.
-  4. The owner found that a menu built like this explains itself without an animation. The menu now changes at once, and the heading is plain text, so the sign is only on the page.
+  4. The owner found that a menu built like this explains itself without an animation. The menu now changes at once.
+  5. The heading moved into the first line, as the owner asked: in an app, "Schmäh" makes room for "/", the icon and the name of the app. The logo leads out, and the name opens the list of the other apps.
 
   Inside an app, "Today" is behind the logo.
+- **App icons** replace the street signs, which were the look of the redesign until then. An icon is known sooner than a name, and the signs were loud where many of them stood below each other. The idea of
+  [T3 Code](https://github.com/pingdotgg/t3code) serves here, too: look in the usual places of the repository, and let people choose another image by its path. Apps without one show their first letter.
+- **Search** is a button below the logo and opens a palette over the page. It took over from the field in the bar on top, from "Find a language" in the menu, and lists the images for the icon. Without anything
+  typed it offers where somebody was, so ⌘K and Enter go back and forth between two languages. A button beside each plus opens it on the apps, or the languages of the app, alone.
+- **The account** is at the bottom of the menu. With the search gone, too, the bar on top was empty, so only the phone still has it.
 - **All apps** is a page of its own, with what each app speaks and how it is doing. At first, "All apps" only changed the menu and left the page as it was, which was confusing: the menu says where the page is, so both have to move.
-- **Back** is in the bar on top and names where it leads. Before, the way back was the app's sign, which does not look like one. In between it was a button in front of the title, which people then read before the title.
-  The phone shows it in place of the logo. On a small window the name was cut off ("Gipfel…"); now it says "Overview", since the menu has the name, and the search gives way first.
+- **Back** is in a quiet line of its own above the title and names where it leads. Before, the way back was the app's sign, which does not look like one. In between it was a button in front of the title, which people then read before the title,
+  and then a button in the bar on top. The phone has it in that bar, in place of the logo. It says "Overview", since the menu has the name of the app.
 - **Scrollbars** were the system's, with a light track through the dark menu. One thumb of our own (`src/scrollbar.tsx`) now serves whatever is under the pointer or has just moved. It takes no room, can be
-  dragged, and leaves the scrolling to the browser. Touch screens and dialogs keep the browser's. The screenshots never showed the problem, because the test browser hides scrollbars.
+  dragged, and leaves the scrolling to the browser. Touch screens keep the browser's. The screenshots never showed the problem, because the test browser hides scrollbars.
 - **An app with more than eight languages** shows those with something to do first, one or two lines each, and the finished ones as names: 1,680 px instead of 7,230 px for forty languages.
 - **Today** names an app once when more than three of its languages miss texts or have unread ones, instead of once per language, and no longer lists all languages of every finished app.
 
@@ -292,6 +298,8 @@ The first person to use the app was its owner, with twenty apps and up to forty 
 | Task | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Total |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Round 12 | 5 | 0 | 5 | 25 | 8 | 12 | 1 | 13 | 7 | 13 | 89 |
-| Now | 5 | 0 | 5 | 25 | 8 | 12 | 1 | 23 | 7 | 17 | 103 |
+| Menu with levels | 5 | 0 | 5 | 25 | 8 | 12 | 1 | 23 | 7 | 17 | 103 |
+| Icons and palette | 5 | 0 | 7 | 26 | 8 | 12 | 1 | 23 | 9 | 17 | 108 |
 
-The menu with one level costs more where somebody switches between apps by mouse (tasks 8 and 10), which was one click with four apps. ⌘K and the name of an app is the short way; apps now come before languages there.
+The menu with one level costs more where somebody switches between apps by mouse (tasks 8 and 10), which was one click with four apps. ⌘K and the name of an app is the short way.
+The palette costs 1 or 2 more than a field that is always there (tasks 3, 4 and 9): it has to be opened, and it counts as a screen.

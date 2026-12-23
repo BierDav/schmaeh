@@ -130,7 +130,7 @@ try {
     const code = await cli(args, {
       env: { SCHMAEH_URL: origin, SCHMAEH_TOKEN: created.token },
       fetch: ((url: URL, init: RequestInit) => userApi(new Request(url, init), url.pathname)) as typeof fetch,
-      read: async () => "", out: line => { out += line; }, err: line => { err += line; },
+      read: async () => "", out: line => { out += line; }, raw: () => {}, err: line => { err += line; },
     });
     return { code, err, result: out ? JSON.parse(out) : undefined };
   }

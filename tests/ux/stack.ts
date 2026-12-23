@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
-import { people } from "./fakes";
+import { bucketName, people } from "./fakes";
 
 export const repoRoot = resolve(import.meta.dir, "../..");
 const secret = "ux-session-secret-0123456789";
@@ -108,6 +108,7 @@ export function serverEnv(databaseUrl: string, fakes: string, port: number) {
     DATABASE_URL: databaseUrl, HOST: "127.0.0.1", PORT: String(port), SCHMAEH_ADMIN_TOKEN: adminToken,
     OAUTH_PROVIDER: "", OAUTH_ISSUER: `${fakes}/oidc`, OAUTH_CLIENT_ID: "ux", OAUTH_CLIENT_SECRET: "ux", OAUTH_PROVIDER_NAME: "Quickme",
     OAUTH_SESSION_SECRET: secret, GITEA_URL: fakes, QUICKME_LOGTO_CLIENT_ID: "", LOGTO_M2M_CLIENT_ID: "",
+    S3_BUCKET: bucketName, S3_ENDPOINT: fakes, S3_REGION: "local", S3_ACCESS_KEY_ID: "ux", S3_SECRET_ACCESS_KEY: "ux",
     CLIPROXY_URL: fakes, CLIPROXY_API_KEY: "ux", CLIPROXY_MODEL: "schmaeh-klein", UX_FAKES: fakes, SCHMAEH_COMMIT: "",
   };
 }

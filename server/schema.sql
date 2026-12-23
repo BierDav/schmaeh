@@ -251,3 +251,17 @@ CREATE TABLE IF NOT EXISTS disconnected_projects (
   author text,
   disconnected_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- The picture people know an app by. icon_path is the file somebody chose in the repository; empty leaves the choice to Schmäh.
+ALTER TABLE project_connections
+  ADD COLUMN IF NOT EXISTS icon_path text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS icon_checked_at timestamptz;
+
+-- The icon in use. The picture is in S3 under icons/<project>/<blob>.webp; blob is the hash Git gives the file.
+CREATE TABLE IF NOT EXISTS project_icons (
+  project text PRIMARY KEY,
+  path text NOT NULL,
+  blob text NOT NULL,
+  blurhash text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

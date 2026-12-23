@@ -28,7 +28,7 @@ await admin(pg, db => db.unsafe("CREATE DATABASE shots"));
 migrate(root, pg.url("shots"));
 const app = await startApp({ root, databaseUrl: pg.url("shots"), fakes: fakes.url });
 await seed(app, fakes);
-if (values.many) await seedMany(app.databaseUrl);
+if (values.many) await seedMany(app);
 const browser = await launchBrowser();
 await Promise.all(values.modes.split(",").map(async mode => {
   const [size, theme] = mode.split("-");

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { plain, type Text } from "../../shared/texts";
 import { actionUrl, callAction, pushToast } from "../live";
+import { AppName } from "../app-parts";
 import { auth, languageOf, loadWorkspace, refreshWorkspace, unsentTexts, unsentVoices, workspace, workspaceError, type Happening, type ProjectState } from "../data";
 import { reasonFor } from "../desk";
 import { t } from "../i18n";
@@ -9,7 +10,7 @@ import { problemText } from "../problems";
 import { gather, reportOf, untouched, type Group, type Item, type Place } from "../report";
 import { go, newLanguageUrl, projectUrl, roundUrl, settingsUrl, textsUrl, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
-import { Dialog, Failed, Icon, Progress, projectName, Said, Sign, tn, Waiting, when } from "../ui";
+import { Dialog, Failed, Icon, Progress, projectName, Said, tn, Waiting, when } from "../ui";
 import { ConnectPage } from "./connect";
 import { bringBack } from "./place";
 
@@ -95,11 +96,11 @@ export async function stopRun(project: string, job: string) {
   try { await callAction("jobs.cancel", { project, job }); refreshWorkspace(); } catch (cause) { sayError(cause); }
 }
 
-export function Running(props: { place: Place; sign?: boolean }) {
+export function Running(props: { place: Place; named?: boolean }) {
   const run = () => props.place.language.run!;
   return (
     <li class="running">
-      <p class="where"><Show when={props.sign}><Sign project={props.place.project.project} link /></Show> {props.place.language.name}</p>
+      <p class="where"><Show when={props.named}><AppName project={props.place.project.project} link /></Show> {props.place.language.name}</p>
       <p><strong>{t("aiWriting")}</strong> {t("aiWritingDone", { done: run().done, total: run().total })}</p>
       <Progress done={run().done} total={run().total} label={t("aiWriting")} />
       <button type="button" class="link" onClick={() => void stopRun(props.place.project.project, run().id)}>{t("stop")}</button>
@@ -113,14 +114,14 @@ const urgent = (item: Item) => item.kind === "ai" || item.kind === "git" || item
 /** The names of a few languages, or how many there are. */
 export const spoken = (languages: { name: string }[]) => (languages.length > 3 ? tn("languagesIn", languages.length) : languages.map(language => language.name).join(", "));
 
-function ItemRow(props: { item: Item; sign: boolean; aside?: boolean; /** Something else comes first. */ waits?: boolean }) {
+function ItemRow(props: { item: Item; named: boolean; aside?: boolean; /** Something else comes first. */ waits?: boolean }) {
   const [busy, setBusy] = createSignal(false, writes);
   const act = (task: () => Promise<unknown>) => { setBusy(true); void task().finally(() => setBusy(false)); };
   const later = () => (
     <button type="button" class="plain later" onClick={() => void putAside(props.item, props.aside ? undefined : props.item.amount)}>{props.aside ? t("bringBack") : t("notNow")}</button>
   );
   const heading = (project: string, language?: string) => (
-    <p class="where"><Show when={props.sign}><Sign project={project} link /></Show> {language}</p>
+    <p class="where"><Show when={props.named}><AppName project={project} link /></Show> {language}</p>
   );
   const item = props.item, main = props.waits ? "" : "primary";
   switch (item.kind) {
@@ -233,11 +234,11 @@ function ItemRow(props: { item: Item; sign: boolean; aside?: boolean; /** Someth
   }
 }
 
-export function Items(props: { items: Item[]; sign: boolean; aside?: boolean }) {
-  return <Show when={props.items.length}><ul class="items"><For each={props.items} keyed={item => `${item.id} ${item.amount}`}>{item => <>{ItemRow({ item: item(), sign: props.sign, aside: props.aside, waits: !urgent(item()) && props.items.some(urgent) })}</>}</For></ul></Show>;
+export function Items(props: { items: Item[]; named: boolean; aside?: boolean }) {
+  return <Show when={props.items.length}><ul class="items"><For each={props.items} keyed={item => `${item.id} ${item.amount}`}>{item => <>{ItemRow({ item: item(), named: props.named, aside: props.aside, waits: !urgent(item()) && props.items.some(urgent) })}</>}</For></ul></Show>;
 }
 
-export function Lately(props: { items: Happening[]; sign?: boolean }) {
+export function Lately(props: { items: Happening[]; named?: boolean }) {
   const [asking, setAsking] = createSignal<Happening | undefined>(undefined, writes);
   const rewrote = () => { const item = asking(); return item?.what === "run" && item.rewrites; };
   const takeBack = async (item: Happening) => {
@@ -304,7 +305,7 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
     }
   };
   const where = (item: Happening) => [
-    "author" in item ? item.author : "", props.sign && item.what !== "gone" ? projectName(item.project) : "",
+    "author" in item ? item.author : "", props.named && item.what !== "gone" ? projectName(item.project) : "",
     item.what === "text" || item.what === "run" ? item.language : "", when(item.at),
   ].filter(Boolean).join(", ");
   const question = () => { const item = asking(); return item?.what === "run" ? tn(item.rewrites ? "undoRunAsk" : "undoWrittenAsk", item.changed, { language: item.language, project: projectName(item.project) }) : ""; };
@@ -364,10 +365,10 @@ export function TodayPage() {
               </Show>
 
               <Show when={report()!.running.length}>
-                <ul class="items"><For each={report()!.running} keyed={place => place.language.run!.id}>{place => <Running place={place()} sign />}</For></ul>
+                <ul class="items"><For each={report()!.running} keyed={place => place.language.run!.id}>{place => <Running place={place()} named />}</For></ul>
               </Show>
 
-              <Items items={report()!.needsYou} sign />
+              <Items items={report()!.needsYou} named />
 
               <Show when={report()!.unread.length}>
                 <section class="calm">
@@ -376,7 +377,7 @@ export function TodayPage() {
                   <ul class="plain-rows">
                     <For each={gather(report()!.unread)}>{({ project, languages }: Group) => (
                       <li>
-                        <p class="where"><Sign project={project.project} link /> {spoken(languages)}</p>
+                        <p class="where"><AppName project={project.project} link /> {spoken(languages)}</p>
                         <p>{tn("unreadCount", languages.reduce((sum, language) => sum + language.unseen, 0))}, {t("lastWritten", { when: when(languages.map(language => language.lastWrittenAt).sort().at(-1)) })}</p>
                         <Show when={languages.length === 1} fallback={<a class="button" href={projectUrl(project.project)}>{t("seeLanguages")}</a>}><a class="button" href={textsUrl(project.project, languages[0]!.locale, { show: "unread" })}>{t("readThem")}</a></Show>
                       </li>
@@ -391,7 +392,7 @@ export function TodayPage() {
                   <ul class="plain-rows">
                     <For each={quiet()}>{project => (
                       <li>
-                        <p class="where"><Sign project={project.project} link /></p>
+                        <p class="where"><AppName project={project.project} link /></p>
                         <p>{tn("quietText", project.texts ?? 0, { languages: spoken(project.languages) })}</p>
                       </li>
                     )}</For>
@@ -402,14 +403,14 @@ export function TodayPage() {
               <Show when={report()!.setAside.length}>
                 <details class="aside">
                   <summary>{tn("asideTitle", report()!.setAside.length)} <Icon name="down" size={12} /></summary>
-                  <Items items={report()!.setAside} sign aside />
+                  <Items items={report()!.setAside} named aside />
                 </details>
               </Show>
             </div>
 
             <aside class="side" aria-label={t("latelyTitle")}>
               <h2>{t("latelyTitle")}</h2>
-              <Lately items={data().lately.slice(0, 8)} sign />
+              <Lately items={data().lately.slice(0, 8)} named />
             </aside>
           </div>
         </Show>

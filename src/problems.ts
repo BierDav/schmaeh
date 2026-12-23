@@ -21,6 +21,7 @@ export function problemText(code: string, args: { repo?: string } = {}): Explain
     case "git_missing": return { what: t("problemGitMissing", { repo }), todo: t("problemGitMissingTodo"), help: "settings" };
     case "git_file": return { what: t("problemGitFile", { repo }), todo: t("problemGitFileTodo"), help: "settings" };
     case "git_down": return { what: t("problemGitDown"), todo: t("problemGitDownTodo"), help: "retry" };
+    case "icon_unreadable": return { what: t("problemIcon"), todo: t("problemIconTodo"), help: "settings" };
     case "interrupted": return { what: t("problemInterrupted"), todo: t("problemInterruptedTodo"), help: "retry" };
     default: return { what: t("problemUnknown"), todo: t("problemUnknownTodo"), help: "retry" };
   }

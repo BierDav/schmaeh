@@ -13,6 +13,7 @@ import {
 } from "./auth";
 import { createApiToken, getTokenSession, listApiTokens, revokeApiToken } from "./tokens";
 import { fetchRepoCatalog, listRepositories } from "./git";
+import type { Icons } from "./icons";
 import { emitProjectEvent, EVERY_PROJECT, subscribeProjectEvents } from "./events";
 import { cancelTranslationJob, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
 import { aiProblem, NO_AI, problemOf } from "./problems";
@@ -101,6 +102,7 @@ export function createApi(
   ai?: { translatorFor(subject: string | undefined): Promise<Translator | undefined> },
   auth?: OAuthProviderConfig,
   account?: AccountSettings,
+  icons?: Icons,
 ) {
   const translatorFor = async (subject: string | undefined) => ai?.translatorFor(subject);
 
@@ -373,6 +375,7 @@ export function createApi(
             await tx`UPDATE project_connections SET synced_at = now(), problem = NULL WHERE project = ${project}`;
           });
           emitProjectEvent(project, { type: "overview" });
+          void icons?.refresh(project, access.session).catch(cause => icons.failed(project, cause));
           return data({ catalog: id, entries: Object.keys(valid.entries).length, commit, path: foundPath });
         } catch (err) {
           const message = err instanceof Error ? err.message : "Could not sync catalog from repository";
@@ -380,6 +383,34 @@ export function createApi(
             last_maintenance_summary = ${message.slice(0, 500)} WHERE project = ${project}`;
           emitProjectEvent(project, { type: "overview" });
           return data({ error: message, problem: problemOf(err) }, 502);
+        }
+      }
+
+      const iconsMatch = /^\/api\/projects\/([^/]+)\/icons(?:\/([^/]+))?$/.exec(path);
+      if (iconsMatch) {
+        const project = decodeURIComponent(iconsMatch[1]!), blob = iconsMatch[2];
+        if (!slug.test(project)) return notFound();
+        if (request.method !== "GET" && (blob || request.method !== "PUT")) return fail("Method not allowed", 405);
+        const access = await authorize(request);
+        if (!access.ok) return access.response;
+        if (!icons) return fail("PostgreSQL unavailable", 503);
+        if (blob && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(blob)) return notFound();
+        try {
+          if (blob) {
+            const picture = await icons.picture(project, blob, new URL(request.url).searchParams.get("path") ?? "", access.session);
+            // The address has the hash of the picture in it, so what is behind it never changes.
+            return picture ? new Response(picture as Uint8Array<ArrayBuffer>, { headers: { "Content-Type": "image/webp", "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } }) : notFound();
+          }
+          if (request.method === "PUT") {
+            const value = await body(request);
+            if (!record(value) || typeof value.path !== "string" || value.path.length > 1000) return fail("Expected the path of an image");
+            if (!icons.on) return fail("This server has no S3 bucket to keep icons in", 409);
+            if (!await icons.choose(project, value.path.trim().replace(/^\/+/, ""), access.session)) return fail("There is no such image in the repository", 404);
+          }
+          const list = await icons.list(project, access.session);
+          return list ? data(list) : notFound();
+        } catch (err) {
+          return data({ error: err instanceof Error ? err.message : "Could not read the repository", problem: problemOf(err) }, problemOf(err) === "icon_unreadable" ? 422 : 502);
         }
       }
 
@@ -489,7 +520,7 @@ export function createApi(
         const [conn] = await db`SELECT project, provider, host, owner, repo, branch, catalog_path,
           default_channel, default_locale, linked_user_id, linked_username, updated_at,
           auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled,
-          last_maintenance_at, last_maintenance_status, last_maintenance_summary, synced_at
+          last_maintenance_at, last_maintenance_status, last_maintenance_summary, synced_at, icon_path
           FROM project_connections WHERE project = ${project}`;
         if (!conn) return notFound();
 
@@ -619,7 +650,9 @@ export function createApi(
           unusedKeys = unusedRows.map(r => r.key);
         }
 
-        return data({ connection: conn, latest, locales, jobs, unusedKeys });
+        const [used] = await db`SELECT path FROM project_icons WHERE project = ${project}`;
+        const icon = { on: Boolean(icons?.on), chosen: conn.icon_path || null, used: used?.path ?? null };
+        return data({ connection: conn, latest, locales, jobs, unusedKeys, icon });
       }
 
       const localeMatch = /^\/api\/projects\/([^/]+)\/locales(?:\/([^/]+?)(\/describe)?)?$/.exec(path);
@@ -774,7 +807,7 @@ export function createApi(
         if (!db) return fail("PostgreSQL unavailable", 503);
 
         if (sub && request.method === "POST") {
-          void runProjectMaintenance(db, project, { auth, translatorFor, session: access.session, forceTranslate: sub === "run" }).catch(err =>
+          void runProjectMaintenance(db, project, { auth, icons, translatorFor, session: access.session, forceTranslate: sub === "run" }).catch(err =>
             console.error("Background project maintenance failed:", err instanceof Error ? err.message : err),
           );
           return data({ started: true }, 202);
@@ -814,7 +847,7 @@ export function createApi(
         const columns = db`project, provider, host, owner, repo, branch, catalog_path, default_channel, default_locale, linked_user_id, linked_username, created_by, created_at,
           auto_sync_enabled, auto_sync_interval_minutes, auto_translate_enabled, synced_at`;
         const back = await db`WITH was AS (DELETE FROM disconnected_projects WHERE project = ${project} RETURNING connection)
-          INSERT INTO project_connections (${columns}) SELECT ${columns} FROM was, jsonb_populate_record(NULL::project_connections, was.connection)
+          INSERT INTO project_connections (${columns}, icon_path) SELECT ${columns}, COALESCE(icon_path, '') FROM was, jsonb_populate_record(NULL::project_connections, was.connection)
           ON CONFLICT (project) DO NOTHING RETURNING project`;
         if (!back.length) return notFound();
         emitProjectEvent(project, { type: "overview" });
@@ -881,6 +914,9 @@ export function createApi(
               linked_user_id = excluded.linked_user_id,
               linked_username = excluded.linked_username,
               created_by = excluded.created_by,
+              -- Another repository has other pictures.
+              icon_path = CASE WHEN ${Boolean(sameRepo)} THEN project_connections.icon_path ELSE '' END,
+              icon_checked_at = CASE WHEN ${Boolean(sameRepo)} THEN project_connections.icon_checked_at END,
               updated_at = now()
             RETURNING project, provider, host, owner, repo, branch, catalog_path,
               default_channel, default_locale, linked_user_id, linked_username, updated_at`;

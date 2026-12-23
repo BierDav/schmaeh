@@ -121,7 +121,7 @@ test("reports each cause once, the worst first, and brings back what has grown",
     locale, name: locale, parentLocale: "", voice: "", missing: 0, rejected: 0, unseen: 0, odd: 0, examples: [], byAi: 0, byPeople: 0, oldVoice: 0, lastWrittenAt: null, run: null, queued: false, problem: null, ...more,
   });
   const project = (name: string, languages: LanguageState[], more: Partial<ProjectState> = {}): ProjectState => ({
-    project: name, provider: "gitea", host: "", owner: "", repo: "", branch: "main", texts: 10, sourceLocale: "en", fetchedAt: null, fetching: false,
+    project: name, provider: "gitea", host: "", owner: "", repo: "", branch: "main", icon: null, texts: 10, sourceLocale: "en", fetchedAt: null, fetching: false,
     schedule: { on: false, minutes: 1440, translates: false }, problem: null, languages, removed: [], ...more,
   });
   const down = { code: "ai_down" as const, message: "", at: null, jobId: "1" };

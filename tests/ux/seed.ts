@@ -86,6 +86,9 @@ export async function seed(app: App, fakes: { url: string; control: Control }) {
 
     await connect("stammtisch", "resi");
 
+    // Icons come in while nobody waits for them; here they have to be there. A version from before them has no such address.
+    for (const project of ["hofladen", "gipfelbuch", "werkstatt"]) await app.api(`/api/projects/${project}/icons`, "PUT", { path: "" }, as).catch(() => {});
+
     // Now move it all into the past.
     await db`UPDATE catalog_commits SET imported_at = now() - interval '21 days' WHERE project = 'hofladen' AND git_commit LIKE '1%'`;
     await db`UPDATE catalog_commits SET imported_at = now() - interval '22 hours' WHERE project = 'hofladen' AND git_commit LIKE '2%'`;

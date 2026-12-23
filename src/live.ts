@@ -50,9 +50,9 @@ export function pushToast(text: string, kind: ToastKind = "info", undo?: ToastIt
   setTimeout(() => dismissToast(id), kind === "error" || undo ? 9000 : 4500);
 }
 
-/** The URL of an action the browser opens itself, such as the sign-in redirect. */
-export function actionUrl(name: ActionName): string {
-  return actionRequest(name).path;
+/** The URL of an action the browser opens itself, such as the sign-in redirect or a picture. */
+export function actionUrl<N extends ActionName>(name: N, ...[input]: ActionArgs<N>): string {
+  return actionRequest(name, input).path;
 }
 
 /** Runs an action from shared/actions.ts, the UI's only way to reach the server. Callers annotate the result. */

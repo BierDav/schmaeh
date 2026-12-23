@@ -1,5 +1,6 @@
 /** One app: what it needs, which languages it speaks, what happened. */
 import { createMemo, createSignal, For, Show } from "solid-js";
+import { AppIcon } from "../app-parts";
 import { loadWorkspace, projectOf, refreshWorkspace, workspace, workspaceError, type LanguageState, type ProjectState } from "../data";
 import { languageName, region, t } from "../i18n";
 import { callAction } from "../live";
@@ -7,7 +8,7 @@ import { problemText } from "../problems";
 import { reportOf, toLook, untouched } from "../report";
 import { lastPlace, newLanguageUrl, roundUrl, settingsUrl, sourceUrl, textsUrl, voiceUrl } from "../router";
 import { sayError } from "../text-actions";
-import { Failed, Icon, Notice, Progress, projectName, Sign, tn, Waiting, when } from "../ui";
+import { Failed, Icon, Notice, Progress, projectName, tn, Waiting, when } from "../ui";
 import { bringBack } from "./place";
 import { fetchTexts, Items, Lately, reconnect, translate } from "./today";
 
@@ -177,7 +178,7 @@ export function ProjectPage(props: { project: string }) {
           <div class="page project">
             <div class="report">
               <header class="head">
-                <h1><Sign project={props.project} large /></h1>
+                <h1><AppIcon project={props.project} />{projectName(props.project)}</h1>
                 <p class="facts">
                   <Show when={item().texts !== null} fallback={t("factsNever", { repo: `${item().owner}/${item().repo}` })}>
                     {tn("facts", item().texts!, { when: when(item().fetchedAt) })}
@@ -192,7 +193,7 @@ export function ProjectPage(props: { project: string }) {
                 </div>
                 <Show when={willWrite()}>{amount => <p class="hint">{tn("fetchWrites", amount())}</p>}</Show>
               </header>
-              <Items items={whole()} sign={false} />
+              <Items items={whole()} named={false} />
               <Show when={item().languages.length && !report()!.needsYou.length && !report()!.setAside.length && !report()!.running.length}><p class="all-fine"><Icon name="check" />{t("projectFine")}</p></Show>
               <Languages project={item()} />
             </div>

@@ -30,6 +30,7 @@ async function run(args: string[], respond: (request: Request) => Response, file
     }) as typeof fetch,
     read: async path => files[path]!,
     out: line => out.push(line),
+    raw: bytes => out.push(`${bytes.length} bytes`),
     err: line => err.push(line),
   });
   return { code, requests, out, err };
