@@ -7,6 +7,7 @@ import { projectUrl } from "./router";
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const mod = isMac ? "⌘" : "Ctrl";
+export const alt = isMac ? "⌥" : "Alt";
 
 const icons = {
   search: "M7 12.5a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11ZM11 11l3.5 3.5",
@@ -55,8 +56,15 @@ export function Said(props: { kind: Text["kind"]; value: string; lang?: string; 
   );
 }
 
-export function Kbd(props: { keys: string }) {
-  return <Show when={props.keys}><span class={["keys", { single: !props.keys.includes(" ") }]} aria-hidden="true"><For each={props.keys.split(" ")}>{key => <kbd>{key}</kbd>}</For></span></Show>;
+/** The keys for something. [typing] are the ones that work while a field has the cursor, where a letter would only type itself. */
+export function Kbd(props: { keys: string; typing?: string }) {
+  const caps = (keys: string, kind: string) => <span class={["keys", kind]} aria-hidden="true"><For each={keys.split(" ")}>{key => <kbd>{key}</kbd>}</For></span>;
+  return (
+    <Show when={props.keys}>
+      {caps(props.keys, props.keys.includes(" ") ? "" : props.typing ? "outside" : "single")}
+      <Show when={props.typing}>{keys => caps(keys(), "inside")}</Show>
+    </Show>
+  );
 }
 
 /** A choice in the middle of a sentence. */

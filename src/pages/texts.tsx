@@ -23,6 +23,8 @@ export function TextsPage(props: { project: string; locale: string }) {
   const project = () => projectOf(props.project);
   const filter = (): Filter => { const show = route().query.get("show"); return show === "look" || show === "unread" || show === "missing" ? show : "all"; };
   const query = () => route().query.get("q") ?? "";
+  /** Counted up when the list should let go of what has been dealt with. */
+  const [fresh, setFresh] = createSignal(0, writes);
   const [limit, setLimit] = createSignal(120, writes);
   let sentinel: HTMLElement | undefined;
   let scroller: HTMLElement | undefined;
@@ -36,7 +38,7 @@ export function TextsPage(props: { project: string; locale: string }) {
     const texts = list()?.texts ?? [];
     const wanted = matches[filter()];
     const search = query().trim();
-    const now = `${props.project} ${props.locale} ${filter()} ${search}`;
+    const now = `${props.project} ${props.locale} ${filter()} ${search} ${fresh()}`;
     if (now !== session) { session = now; stay = new Set(); }
     const found = texts.filter(text => {
       if (stay.has(text.key)) return true;
@@ -69,7 +71,7 @@ export function TextsPage(props: { project: string; locale: string }) {
     return result;
   });
 
-  const open = (key: string, how: "push" | "replace" = isNarrow() ? "push" : "replace") => go(withQuery({ text: key }), { replace: how === "replace" });
+  const open = (key: string, how: "push" | "replace" = "push") => go(withQuery({ text: key }), { replace: how === "replace" });
   const reveal = (key: string) => requestAnimationFrame(() => {
     const row = document.querySelector<HTMLElement>(`[data-text="${CSS.escape(key)}"]`);
     row?.scrollIntoView({ block: "nearest" });
@@ -95,6 +97,7 @@ export function TextsPage(props: { project: string; locale: string }) {
   async function readAll() {
     const texts = readable();
     if (await checkText(props.project, props.locale, texts)) {
+      setFresh(now => now + 1);
       pushToast(tn("markedRead", texts.length), "success", { label: t("undo"), run: () => void checkText(props.project, props.locale, texts, false) });
     }
   }

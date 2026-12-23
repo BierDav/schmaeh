@@ -26,12 +26,24 @@ const [liveConnected, setLiveConnected] = createSignal(false, writes);
 
 export { toasts, liveConnected };
 
+let lastUndo: { run: () => void; id: number; at: number } | undefined;
+/** Takes back the last thing that offered it, also when its message is gone. */
+export function undoLast(): boolean {
+  if (!lastUndo || Date.now() - lastUndo.at > 300_000) return false;
+  const { run, id } = lastUndo;
+  lastUndo = undefined;
+  dismissToast(id);
+  run();
+  return true;
+}
+
 export function dismissToast(id: number) {
   setToasts(list => list.filter(item => item.id !== id));
 }
 
 export function pushToast(text: string, kind: ToastKind = "info", undo?: ToastItem["undo"]) {
   const id = nextToastId++;
+  if (undo && !undo.during) lastUndo = { run: undo.run, id, at: Date.now() };
   // One message at a time: the latest is the one that matters, and only its undo makes sense.
   setToasts([{ id, kind, text, undo }]);
   setTimeout(() => dismissToast(id), kind === "error" || undo ? 9000 : 4500);

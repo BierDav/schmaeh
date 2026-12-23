@@ -207,12 +207,14 @@ export function Lately(props: { items: Happening[]; sign?: boolean }) {
       } else if (item.what === "language" && item.how === "removed") {
         await bringBack(item.project, item.locale, item.language);
       } else if (item.what === "language" && item.before) {
+        const run = languageOf(item.project, item.locale)?.run;
+        if (run) await callAction("jobs.cancel", { project: item.project, job: run.id });
         await callAction("languages.describe", { project: item.project, locale: item.locale, ...item.before });
         await loadWorkspace();
         const later = languageOf(item.project, item.locale)?.oldVoice ?? 0;
         const target = { project: item.project, locale: item.locale };
         // What AI wrote in the voice that was just taken back is still live, and only a rewrite changes that.
-        if (later) pushToast(`${t("voiceBack", { name: item.language })} ${tn("voiceBackTexts", later)}`, "success", { label: t("rewriteThem"), run: () => void (async () => {
+        if (later) pushToast(`${t("voiceBack", { name: item.language })}${run ? ` ${t("aiStoppedToo")}` : ""} ${tn("voiceBackTexts", later)}`, "success", { label: t("rewriteThem"), run: () => void (async () => {
           try { await callAction("languages.rewrite", target); pushToast(tn("rewriteStarted", later), "success", stopping([target])); setTimeout(refreshWorkspace, 400); } catch (cause) { sayError(cause); }
         })() });
         else pushToast(t("voiceBack", { name: item.language }), "success");

@@ -1,15 +1,15 @@
 /** One text: where it sits, what it says, why to look at it, and everything that can be done with it. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
-import { concernAbout, needsLook, plain, pluralCounts, templateSamples, unseen, withValues, type Concern, type Text } from "../shared/texts";
+import { concernAbout, meaningsOf, needsLook, plain, pluralCounts, templateSamples, unseen, withValues, type Concern, type Text } from "../shared/texts";
 import type { Change } from "../server/texts";
 import { keepUnsent, languageOf, unsentText, type TextList } from "./data";
 import { TextField, troubleWith } from "./field";
 import { languageName, t } from "./i18n";
-import { callAction, RequestError } from "./live";
+import { callAction, pushToast, RequestError } from "./live";
 import { problemText } from "./problems";
 import { Sketch } from "./sketch";
-import { checkText, saveText, undoText } from "./text-actions";
-import { Icon, Kbd, mod, Said, when } from "./ui";
+import { checkText, saveText, shortly, undoText } from "./text-actions";
+import { alt, Icon, Kbd, mod, Said, when } from "./ui";
 
 const writes = { ownedWrite: true };
 /** Whoever saved from the field goes on typing, when the next text is one to write. */
@@ -24,7 +24,10 @@ export function reasonFor(concern: Concern): string {
     case "glossary": return t("whyGlossary", { term, target });
     case "long": return t("whyLong");
     case "english": return t("whyEnglish");
-    case "ambiguous": return t("whyAmbiguous", { word });
+    case "ambiguous": {
+      const [one = "", other = ""] = meaningsOf(word) ?? [];
+      return one ? t("whyAmbiguous", { word, one, other }) : t("whyAmbiguousPlain", { word });
+    }
     case "replaced": return t("whyReplaced");
   }
 }
@@ -99,7 +102,12 @@ export function Desk(props: {
   }
 
   function keep() {
-    if (unseen(props.text)) void checkText(props.project, locale(), [props.text]);
+    if (unseen(props.text)) {
+      const { project, text } = props, at = locale();
+      void checkText(project, at, [text]).then(done => {
+        if (done) pushToast(t("foundRight", { text: shortly(plain(text.kind, text.value ?? "")) }), "success", { label: t("undo"), run: () => void checkText(project, at, [text], false) });
+      });
+    }
     props.onDone("kept", true);
   }
 
@@ -142,7 +150,13 @@ export function Desk(props: {
     if ((typing && props.text.value === null) || (props.writing && hasKeys)) field?.focus({ preventScroll: true });
     typing = false;
     const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (event.altKey) {
+        // Alt changes the letter on some keyboards, so go by the key itself.
+        const number = /^Digit([1-4])$/.exec(event.code)?.[1], picked = number && suggestions()?.[Number(number) - 1];
+        if (event.code === "KeyW") { event.preventDefault(); void ask(); } else if (picked) { event.preventDefault(); pick(picked); }
+        return;
+      }
       const target = event.target as Element | null;
       const inField = target?.closest?.("input, textarea, select, [contenteditable]");
       const key = event.key.toLowerCase();
@@ -291,7 +305,7 @@ export function Desk(props: {
             when={suggestions()}
             fallback={
               <button type="button" class="link" disabled={asking()} onClick={() => void ask()}>
-                {asking() ? t("asking") : t("showOther")}<Show when={!asking()}><Kbd keys="W" /></Show>
+                {asking() ? t("asking") : t("showOther")}<Show when={!asking()}><Kbd keys="W" typing={`${alt} W`} /></Show>
               </button>
             }
           >
@@ -303,7 +317,7 @@ export function Desk(props: {
                     <For each={list()}>{(item, i) => (
                       <li>
                         <button type="button" aria-pressed={value() === item ? "true" : "false"} onClick={() => pick(item)}>
-                          <Said kind={props.text.kind} value={item} count={count()} lang={locale()} /><Kbd keys={String(i() + 1)} />
+                          <Said kind={props.text.kind} value={item} count={count()} lang={locale()} /><Kbd keys={String(i() + 1)} typing={`${alt} ${i() + 1}`} />
                         </button>
                       </li>
                     )}</For>
@@ -321,7 +335,7 @@ export function Desk(props: {
         </section>
 
         <footer class="desk-about">
-          <Show when={originLine(props.text)}><p>{originLine(props.text)}</p></Show>
+          <Show when={originLine(props.text)}><p>{originLine(props.text)} <Show when={props.text.origin === "ai" && props.text.checkedAt}><button type="button" class="link" onClick={() => void checkText(props.project, locale(), [props.text], false)}>{t("unread")}</button></Show></p></Show>
           <details>
             <summary>{t("moreAbout")}<Icon name="down" size={12} /></summary>
             <Show when={history()?.length}>
