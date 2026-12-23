@@ -111,7 +111,7 @@ test("gives languages and dialects a tag", () => {
 
 test("reports each cause once, the worst first, and brings back what has grown", () => {
   const language = (locale: string, more: Partial<LanguageState> = {}): LanguageState => ({
-    locale, name: locale, parentLocale: "", missing: 0, rejected: 0, unseen: 0, odd: 0, examples: [], byAi: 0, byPeople: 0, oldVoice: 0, lastWrittenAt: null, run: null, problem: null, ...more,
+    locale, name: locale, parentLocale: "", voice: "", missing: 0, rejected: 0, unseen: 0, odd: 0, examples: [], byAi: 0, byPeople: 0, oldVoice: 0, lastWrittenAt: null, run: null, problem: null, ...more,
   });
   const project = (name: string, languages: LanguageState[], more: Partial<ProjectState> = {}): ProjectState => ({
     project: name, provider: "gitea", host: "", owner: "", repo: "", branch: "main", texts: 10, sourceLocale: "en", fetchedAt: null, fetching: false,
