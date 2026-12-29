@@ -27,7 +27,7 @@ const tight = ".sk-button, .sk-nav, .sk-field";
 
 /** Controls here change only this drawing. In particular, test values never become glossary terms or drafts. */
 export function SketchFrame(props: {
-  kind: SceneKind; lines: SketchLine[]; lang: string; count?: number; current?: string; onOpen?: (key: string) => void;
+  kind: SceneKind; lines: SketchLine[]; context?: string; sourceLang?: string; lang: string; count?: number; current?: string; onOpen?: (key: string) => void;
   /** Draws the whole screen as it would be, not one line among its faded neighbours. */
   complete?: boolean;
   /** More controls for the drawing. */
@@ -36,7 +36,7 @@ export function SketchFrame(props: {
   const [narrow, setNarrow] = createSignal(false, writes);
   const [values, setValues] = createSignal(new Map<string, string>(), writes);
   const [wrapped, setWrapped] = createSignal(0, writes);
-  const fields = createMemo(() => [...new Map(props.lines.flatMap(line => line.kind === "template" ? [...templateSamples(line.source)] : []))]);
+  const fields = createMemo(() => [...new Map(props.lines.flatMap(line => line.kind === "template" ? [...templateSamples(line.source, line.lang)] : []))]);
   const rtl = createMemo(() => {
     const script = new Intl.Locale(props.lang).maximize().script;
     return script && ["Arab", "Hebr", "Thaa", "Nkoo", "Adlm", "Syrc"].includes(script);
@@ -73,7 +73,9 @@ export function SketchFrame(props: {
         )}</For>
       </div>
       <Show when={wrapped()}>{amount => <p role="status" class="row-why">{tn("sceneWrap", amount())}</p>}</Show>
-      <figcaption>{props.kind === "alone" ? t("sketchAlone") : t("sketchCaption")}</figcaption>
+      <Show when={props.context} fallback={<figcaption>{props.kind === "alone" ? t("sketchAlone") : t("sketchCaption")}</figcaption>}>
+        {note => <figcaption class="usage" lang={props.sourceLang} dir="auto">{note()}</figcaption>}
+      </Show>
       <div class="sketch-tools">
         {props.children}
         <button type="button" class="plain" aria-pressed={narrow() ? "true" : "false"} onClick={() => setNarrow(!narrow())}><Icon name="phone" />{t("sceneNarrow")}</button>
@@ -99,12 +101,13 @@ export function SketchFrame(props: {
 
 /** One text in its likely surroundings. [value] is what it says right now, saved or not. */
 export function Sketch(props: {
-  texts: readonly Text[]; text: Text; value: string; lang: string; sourceLang: string; count?: number; onOpen?: (key: string) => void; children?: JSX.Element;
+  texts: readonly Text[]; text: Text; value: string; lang: string; sourceLang: string; parentLang: string; count?: number; onOpen?: (key: string) => void; children?: JSX.Element;
 }) {
-  const scene = createMemo(() => sceneFor(props.texts, props.text));
+  // With an author's note, show the example itself instead of guessing at adjacent controls.
+  const scene = createMemo(() => sceneFor(props.text.context ? [props.text] : props.texts, props.text));
   const lines = createMemo(() => scene().items.map(({ text, role }) => {
     const own = text.key === props.text.key ? props.value : text.value;
-    return { ...text, role, value: own || text.parentValue || text.source, lang: own ? props.lang : props.sourceLang, missing: !own };
+    return { ...text, role, value: own || text.parentValue || text.source, lang: own ? props.lang : text.parentValue ? props.parentLang : props.sourceLang, missing: !own };
   }));
-  return <SketchFrame kind={scene().kind} lines={lines()} lang={props.lang} count={props.count} current={props.text.key} onOpen={props.onOpen}>{props.children}</SketchFrame>;
+  return <SketchFrame context={props.text.context} sourceLang={props.sourceLang} kind={scene().kind} lines={lines()} lang={props.lang} count={props.count} current={props.text.key} onOpen={props.onOpen}>{props.children}</SketchFrame>;
 }

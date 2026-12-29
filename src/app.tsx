@@ -303,11 +303,12 @@ export function App() {
       </Show>
       <Scrollbar />
       <div class="toasts" role="status" aria-live="polite">
-        <For each={toasts()}>{toast => (
-          <div class="toast" data-kind={toast.kind}>
-            <span>{toast.text}</span>
-            <Show when={toast.undo}>{undo => <button type="button" onClick={() => { if (undo().during || !undoLast()) { dismissToast(toast.id); undo().run(); } }}>{undo().label}</button>}</Show>
-            <button type="button" class="toast-close" aria-label={t("close")} onClick={() => dismissToast(toast.id)}><Icon name="close" size={12} /></button>
+        <For each={toasts()} keyed={toast => toast.id}>{toast => (
+          <div class="toast" data-kind={toast().kind} inert={toast().leaving} aria-hidden={toast().leaving ? "true" : undefined}>
+            <Show when={toast().kind === "success"}><Icon name="check" size={18} /></Show>
+            <span>{toast().text}</span>
+            <Show when={toast().undo}>{undo => <button type="button" onClick={() => { if (undo().during || !undoLast()) { dismissToast(toast().id); undo().run(); } }}>{undo().label}</button>}</Show>
+            <button type="button" class="toast-close" aria-label={t("close")} onClick={() => dismissToast(toast().id)}><Icon name="close" size={14} /></button>
           </div>
         )}</For>
       </div>
