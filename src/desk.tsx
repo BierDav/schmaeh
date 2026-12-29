@@ -206,13 +206,17 @@ export function Desk(props: {
     // On short screens a sticky action bar can cover the translation. Scroll only as far as
     // needed to reveal the field and its examples, leaving the sketch within reach above.
     const detail = field?.closest<HTMLElement>(".detail");
-    if (detail) detail.scrollTop = 0;
+    let automatic = 0;
+    if (detail) detail.scrollTop = automatic;
     const observer = new ResizeObserver(() => {
-      if (!detail || detail.scrollTop || matchMedia("(max-width: 860px)").matches) return;
+      if (!detail || detail.scrollTop !== automatic || matchMedia("(max-width: 860px)").matches) return;
       const help = detail.querySelector(".desk-help"), actions = detail.querySelector(".desk-actions");
       if (help && actions) {
         const overlap = help.getBoundingClientRect().bottom - actions.getBoundingClientRect().top;
-        if (overlap > 0) detail.scrollTop = Math.min(overlap + 8, detail.querySelector(".desk-stage")?.clientHeight ?? 0);
+        if (overlap > 0) {
+          detail.scrollTop = Math.min(automatic + overlap + 8, detail.querySelector(".desk-stage")?.clientHeight ?? 0);
+          automatic = detail.scrollTop;
+        }
       }
     });
     if (detail) observer.observe(detail);

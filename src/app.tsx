@@ -1,5 +1,6 @@
 /** The frame around every page: where you can go, what you are looking for, and what just happened. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { Toast } from "./toast";
 import { Choice } from "./choice";
 import { AppIcon, Mark } from "./app-parts";
 import { AccountPage, chooseUiLocale } from "./account";
@@ -158,9 +159,9 @@ function Profile() {
       <Show when={user()?.picture} fallback={<span class="avatar">{name().slice(0, 1).toUpperCase()}</span>}>{src => <img class="avatar" src={src()} alt="" width="28" height="28" />}</Show>
       <span>{name()}</span>
     </>}>
-      <label>{t("language")}
+      <span class="choice-field">{t("language")}
         <Choice label={t("language")} value={locale()} options={Object.entries(languages())} onChoose={tag => chooseUiLocale(tag, true)} />
-      </label>
+      </span>
       <a href="/account">{t("account")}</a>
       <button type="button" class="only-keys" onClick={showKeys}>{t("keysTitle")}<Kbd keys="?" /></button>
       <button type="button" onClick={() => void leave()}>{t("signOut")}</button>
@@ -312,14 +313,7 @@ export function App() {
       </Show>
       <Scrollbar />
       <div class="toasts" ref={el => { notices = el; }} role="status" aria-live="polite">
-        <For each={toasts()} keyed={toast => toast.id}>{toast => (
-          <div class="toast" data-kind={toast().kind} inert={toast().leaving} aria-hidden={toast().leaving ? "true" : undefined}>
-            <Show when={toast().kind === "success"}><Icon name="check" size={18} /></Show>
-            <span>{toast().text}</span>
-            <Show when={toast().undo}>{undo => <button type="button" onClick={() => { if (undo().during || !undoLast()) { dismissToast(toast().id); undo().run(); } }}>{undo().label}</button>}</Show>
-            <button type="button" class="toast-close" aria-label={t("close")} onClick={() => dismissToast(toast().id)}><Icon name="close" size={14} /></button>
-          </div>
-        )}</For>
+        <For each={toasts()} keyed={toast => toast.id}>{toast => <Toast item={toast()} />}</For>
       </div>
     </>
   );

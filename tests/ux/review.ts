@@ -26,6 +26,7 @@ try {
   const [name, value] = cookieFor("resi").split("=");
   await context.addCookies([{ name, value, url: app.url }]);
   const page = await context.newPage();
+  await page.clock.install();
   watch(page);
   const errors: Error[] = [];
   page.on("pageerror", (e: Error) => errors.push(e));
@@ -53,6 +54,10 @@ try {
   assert.ok(box.x + box.width > 1400 && box.y + box.height > 860);
   assert.equal(await toast.evaluate((el: Element) => getComputedStyle(el).backgroundColor), "rgb(36, 45, 63)");
   await shot("toast");
+  await toast.hover();
+  await page.clock.fastForward(10_000);
+  assert.ok(await toast.isVisible());
+  assert.equal(await toast.locator("kbd").last().innerText(), "Z");
   await button("Undo").click();
   await quiet(page);
   assert.equal(await selected(), "formNamed");
@@ -66,6 +71,12 @@ try {
   assert.match(await usage.innerText(), /who wrote/);
   await quiet(page, 300);
   await shot("credit");
+  await toast.locator(".toast-action").focus();
+  await page.mouse.move(1, 1);
+  await page.clock.fastForward(10_000);
+  assert.ok(await toast.isVisible());
+  await page.keyboard.press("Escape");
+  await page.locator(".toast").waitFor({ state: "detached" });
   await field.fill("Gestern von Anna");
   await page.locator(".trouble").waitFor();
   await field.fill("Von Anna, gestern");
@@ -105,6 +116,10 @@ try {
     WHERE project = 'schmaeh' AND locale = 'de-AT' AND key IN ('aiWritingDone', 'sourceDetails')`, "review");
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
+  await page.route("**/texts/de-AT/check", async (route: any) => {
+    await page.waitForTimeout(300);
+    await route.continue();
+  });
   await page.goto(app.url + "/p/schmaeh/de-AT?show=look");
   await button("Sounds right").click();
   await quiet(page, 350);
@@ -115,10 +130,14 @@ try {
     return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   });
   assert.ok(await canAccept());
+  assert.ok(await page.locator(".desk-help").evaluate((el: Element) =>
+    el.getBoundingClientRect().bottom <= document.querySelector(".desk-actions")!.getBoundingClientRect().top + 1));
   await page.setViewportSize({ width: 1024, height: 768 });
   await quiet(page);
   await shot("narrow");
   assert.ok(await canAccept());
+  await page.clock.fastForward(10_000);
+  await page.locator(".toast").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
