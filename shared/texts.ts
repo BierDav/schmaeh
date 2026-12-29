@@ -17,6 +17,7 @@ export type Text = {
   key: string;
   kind: "text" | "template" | "icu";
   source: string;
+  context?: string;
   args?: { name: string; type: "string" | "number" }[];
   value: string | null;
   /** Whether apps show exactly this value right now. An agent's texts go live when it has finished. */
@@ -95,37 +96,56 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alone = (sample: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(sample)}(?![\\p{L}\\p{N}])`, "gu");
 const standsIn = (text: string, sample: string) => alone(sample).test(text);
 
-const samples: [words: string, sample: string][] = [
-  ["days", "3"], ["price|amount|cost|sum|fee|deposit", "12,50 €"], ["count|number|attempts?|tries|total|size|quantity|items|n", "3"],
-  ["hours", "4"], ["minutes", "20"], ["height|altitude", "1.830"], ["distance|km", "12"], ["date", "12. Mai"], ["day|weekday", "Freitag"],
-  ["time|from|start|opens", "9:00"], ["to|until|end|closes", "13:00"], ["e?mail", "anna@example.com"], ["summit|mountain|peak|hut", "Schneeberg"], ["region", "Waldviertel"],
-  ["village|city|town|place", "Retz"], ["farm|company|shop|host", "Hof Huber"], ["product|item", "Honig"], ["query|search|term", "Marille"], ["allergens", "Milch"],
-  ["film|movie", "Der dritte Mann"], ["language|locale", "Deutsch"], ["project|app|repo|repository", "Hofladen"], ["user|username|name|person|author|mechanic|friend", "Anna"],
+// Sample the same event, product and amount in each language. Names are proper names.
+const words: Record<string, [few: string, honey: string, apricot: string, milk: string]> = {
+  en: ["few", "honey", "apricot", "milk"], de: ["wenige", "Honig", "Marille", "Milch"],
+  fr: ["quelques-uns", "miel", "abricot", "lait"], es: ["pocos", "miel", "albaricoque", "leche"],
+  it: ["pochi", "miele", "albicocca", "latte"], pl: ["kilka", "miód", "morela", "mleko"],
+  pt: ["poucos", "mel", "damasco", "leite"], cs: ["několik", "med", "meruňka", "mléko"],
+  ru: ["несколько", "мёд", "абрикос", "молоко"],
+};
+const samples: [pattern: RegExp, example: string | ((locale: string) => string)][] = [
+  [/\bwhen\b/, locale => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-1, "day")],
+  [/\bdate\b/, locale => new Date(2026, 4, 15).toLocaleDateString(locale, { day: "numeric", month: "long" })],
+  [/\b(day|weekday)\b/, locale => new Date(2026, 4, 15).toLocaleDateString(locale, { weekday: "long" })],
+  [/\b(time|from|start|opens)\b/, locale => clock(9, locale)], [/\b(to|until|end|closes)\b/, locale => clock(13, locale)],
+  [/\b(price|amount|cost|sum|fee|deposit)\b/, locale => price(12.5, locale)],
+  [/\b(language|locale|parent)\b/, locale => new Intl.DisplayNames(locale, { type: "language" }).of("de")!],
+  [/^branch$/, "main"], [/^channel$/, "stable"], [/^host$/, "example.com"],
+  [/^form$/, locale => examples(locale)[0]], [/\b(product|item)\b/, locale => examples(locale)[1]],
+  [/\b(query|search|term)\b/, locale => examples(locale)[2]], [/\ballergens\b/, locale => examples(locale)[3]],
+  [/\b(days|count|number|attempts?|tries|size|quantity|items|n|at|done)\b/, "3"], [/\btotal\b/, "10"],
+  [/\bhours\b/, "4"], [/\bminutes\b/, "20"], [/\b(height|altitude)\b/, locale => (1830).toLocaleString(locale)], [/\b(distance|km)\b/, "12"],
+  [/\be?mail\b/, "anna@example.com"], [/\b(summit|mountain|peak|hut)\b/, "Schneeberg"], [/\bregion\b/, "Waldviertel"],
+  [/\b(village|city|town|place)\b/, "Retz"], [/\b(farm|company|shop|host)\b/, "Hof Huber"], [/\b(film|movie)\b/, "Casablanca"],
+  [/\b(project|app|repo|repository)\b/, "Hofladen"], [/\b(user|username|name|person|author|mechanic|friend)\b/, "Anna"],
 ];
+// Where no word is known, show a quantity or the item itself.
+const examples = (locale: string) => words[locale.split("-")[0]!] ?? [`${(2).toLocaleString(locale)}–${(4).toLocaleString(locale)}`, "🍯", "🍑", "🥛"] as const;
+const price = (amount: number, locale: string) => amount.toLocaleString(locale, { style: "currency", currency: "EUR" }).replace(/\u00a0/g, " ");
+const clock = (hour: number, locale: string) => new Date(2026, 4, 15, hour).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 
 /** A believable value for a placeholder, so people see a sentence instead of `{{ count }}`. */
-export function sampleValue(name: string): string {
-  // Whole words: a "summit" is no "sum".
-  const words = keyWords(name).join(" ");
-  return samples.find(([pattern]) => new RegExp(`\\b(${pattern})\\b`).test(words))?.[1] ?? (words || name);
+export function sampleValue(name: string, locale: string): string {
+  const label = keyWords(name).join(" ");
+  const sample = samples.find(([pattern]) => pattern.test(label))?.[1];
+  return typeof sample === "function" ? sample(locale) : sample ?? (label || name);
 }
 
-const instead: Record<string, string[]> = { "3": ["4", "5", "6", "7"], "12,50 €": ["8,90 €", "3,20 €"], "12": ["14", "16"], "4": ["5", "6"], Anna: ["Toni", "Mizzi"] };
-/**
- * A sample for each value of one text. No two are the same and none is already part of [fixed], what the text says
- * itself, so that a typed sample can be told apart from the rest.
- */
-function samplesFor(names: string[], fixed = ""): Map<string, string> {
+const instead: Record<string, string[]> = { "3": ["4", "5", "6", "7"], "12": ["14", "16"], "4": ["5", "6"], Anna: ["Toni", "Mizzi"] };
+/** Give each value a distinct sample that is not already part of the fixed text. */
+function samplesFor(names: string[], locale: string, fixed = ""): Map<string, string> {
   const result = new Map<string, string>();
   for (const name of [...new Set(names)].sort()) {
-    const first = sampleValue(name), taken = [...result.values()];
-    result.set(name, [first, ...(instead[first] ?? []), name].find(sample => !taken.includes(sample) && !standsIn(fixed, sample)) ?? name);
+    const first = sampleValue(name, locale), taken = [...result.values()];
+    const alternatives = first.includes("€") ? [price(8.9, locale), price(3.2, locale)] : instead[first] ?? [];
+    result.set(name, [first, ...alternatives, name].find(sample => !taken.includes(sample) && !standsIn(fixed, sample)) ?? name);
   }
   return result;
 }
 const valueIn = /\{\{\s*(\w+)\s*\}\}/g;
 /** The sample for every value of a template. */
-export const templateSamples = (source: string) => samplesFor([...source.matchAll(valueIn)].map(match => match[1]!), source.replace(valueIn, " "));
+export const templateSamples = (source: string, locale: string) => samplesFor([...source.matchAll(valueIn)].map(match => match[1]!), locale, source.replace(valueIn, " "));
 
 /** A stretch of readable text; `name` marks a value the app fills in. */
 export type Piece = { text: string; name?: string };
@@ -134,7 +154,7 @@ function icuPieces(nodes: IcuNode[], count: number, locale: string, arg?: string
   return nodes.flatMap((node): Piece[] => {
     if (node.type === IcuType.literal) return [{ text: node.value }];
     if (node.type === IcuType.pound) return [{ text: new Intl.NumberFormat(locale).format(count), name: arg }];
-    if (node.type === IcuType.argument) return [{ text: sampleValue(node.value), name: node.value }];
+    if (node.type === IcuType.argument) return [{ text: sampleValue(node.value, locale), name: node.value }];
     if (node.type === IcuType.plural || node.type === IcuType.select) {
       const options = node.options;
       const chosen = node.type === IcuType.select ? Object.values(options)[0]
@@ -151,11 +171,11 @@ export function readable(kind: Text["kind"], value: string, count = 3, locale = 
     try { return icuPieces(parseIcu(value, { requiresOtherClause: false }), count, locale); } catch { return [{ text: value }]; }
   }
   // Nobody types here, so a sample may well stand next to the same word.
-  return pieces(value, samplesFor([...value.matchAll(valueIn)].map(match => match[1]!)));
+  return pieces(value, samplesFor([...value.matchAll(valueIn)].map(match => match[1]!), locale));
 }
 
 /** A template as it is shown and typed: samples where the app fills values in. What the source does not know stays as it is. */
-export const fieldPieces = (source: string, value: string): Piece[] => pieces(value, templateSamples(source));
+export const fieldPieces = (source: string, value: string, locale = "de"): Piece[] => pieces(value, templateSamples(source, locale));
 
 function pieces(value: string, samples: Map<string, string>): Piece[] {
   return value.split(/(\{\{\s*\w+\s*\}\})/).filter(Boolean).map(part => {
@@ -164,7 +184,7 @@ function pieces(value: string, samples: Map<string, string>): Piece[] {
   });
 }
 
-export const plain = (kind: Text["kind"], value: string, count = 3) => readable(kind, value, count).map(piece => piece.text).join("");
+export const plain = (kind: Text["kind"], value: string, count = 3, locale = "en") => readable(kind, value, count, locale).map(piece => piece.text).join("");
 
 /** Which counts are worth showing for a plural: one and several, and none when the app treats it specially. */
 export function pluralCounts(source: string): number[] {
@@ -184,10 +204,10 @@ export const loosely = (word: string) => escape(word.toLowerCase()).replace(/ä|
  * How well a stored text matches what somebody saw in an app, 0 to 1. What they saw has real values in it, so a
  * placeholder matches anything and a plural matches each of its forms.
  */
-export function matchSeen(kind: Text["kind"], value: string, seen: string): number {
+export function matchSeen(kind: Text["kind"], value: string, seen: string, locale = "en"): number {
   const query = letters(seen);
   if (!query) return 0;
-  const forms = kind === "icu" ? [0, 1, 3].map(count => readable(kind, value, count)) : [readable(kind, value)];
+  const forms = kind === "icu" ? [0, 1, 3].map(count => readable(kind, value, count, locale)) : [readable(kind, value, 3, locale)];
   let best = 0;
   for (const pieces of forms) {
     const text = letters(pieces.map(piece => piece.text).join(""));
@@ -251,7 +271,7 @@ export function concernAbout(key: string, entry: Entry, value: string, voice: { 
     if (word) return { code: "formal", detail: { word } };
   }
   // A voice in the language of the source, such as British English, may well leave a text as it is.
-  if (value === source && voice.locale.split("-")[0] !== sourceLocale.split("-")[0] && source.trim().split(/\s+/).filter(word => /\p{L}{3}/u.test(word)).length >= 2) return { code: "english", detail: {} };
+  if (value === source && voice.locale.split("-")[0] !== sourceLocale.split("-")[0] && source.replace(valueIn, " ").trim().split(/\s+/).filter(word => /\p{L}{3}/u.test(word)).length >= 2) return { code: "english", detail: {} };
   for (const [term, target] of Object.entries(voice.glossary ?? {})) {
     if (!new RegExp(`(?<!\\p{L})${escape(term)}(?!\\p{L})`, "iu").test(source)) continue;
     if (!usesWord(value, target)) return { code: "glossary", detail: { term, target } };
@@ -292,10 +312,12 @@ const amountOf = (text: string, pattern: RegExp) => text.match(pattern)?.length 
  * People type what they see: "Noch 12,50 €", not "Noch {{ amount }}". Puts the placeholders where their samples were
  * typed, as often as the source or [before], the text so far, has them.
  */
-export function withValues(source: string, typed: string, before = ""): string {
+export function withValues(source: string, typed: string, before = "", locale = "de", sourceLocale = locale): string {
   let text = typed;
-  // "12" must not take the beginning of "12,50 €".
-  for (const [name, sample] of [...templateSamples(source)].sort((a, b) => b[1].length - a[1].length)) {
+  // People also copy the source. Recognise its examples as well, longest first so "12" cannot eat "12,50 €".
+  const samples = [...templateSamples(source, locale)];
+  if (sourceLocale !== locale) samples.push(...templateSamples(source, sourceLocale));
+  for (const [name, sample] of samples.sort((a, b) => b[1].length - a[1].length)) {
     const token = new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`, "g");
     text = put(text, sample, `{{ ${name} }}`, Math.max(1, amountOf(source, token), amountOf(before, token)) - amountOf(text, token));
   }
@@ -305,16 +327,16 @@ export function withValues(source: string, typed: string, before = ""): string {
 const numbers: Record<string, string[]> = { zero: ["0"], one: ["1"], two: ["2"], few: ["3", "4"], many: ["5", "6", "7"], other: ["3", "4", "5", "6"] };
 const argIn = /\{(\w+)\}/g;
 /** What one form of a plural is shown with: a number for `#` that belongs to this form, and samples for the other values. */
-function formSamples(form: string, forms: readonly string[], source: string) {
+function formSamples(form: string, forms: readonly string[], source: string, locale: string) {
   const texts = splitPlural(source)?.forms ?? {}, own = texts[form] ?? texts.other ?? "";
   const all = Object.values(texts).join(" "), fixed = own.replace(argIn, " ");
-  const fits = form.startsWith("=") ? [form.slice(1)] : form === "other" && forms.includes("few") ? ["1,5", "2,5"] : numbers[form] ?? ["3"];
-  return { own, number: fits.find(number => !standsIn(fixed, number)) ?? fits[0]!, values: samplesFor([...all.matchAll(argIn)].map(match => match[1]!), fixed) };
+  const fits = form.startsWith("=") ? [form.slice(1)] : form === "other" && forms.includes("few") ? [1.5, 2.5].map(n => n.toLocaleString(locale)) : numbers[form] ?? ["3"];
+  return { own, number: fits.find(number => !standsIn(fixed, number)) ?? fits[0]!, values: samplesFor([...all.matchAll(argIn)].map(match => match[1]!), locale, fixed) };
 }
 
 /** One form of a plural as it is shown and typed. */
-export function formPieces(form: string, forms: readonly string[], source: string, value: string): Piece[] {
-  const { number, values } = formSamples(form, forms, source);
+export function formPieces(form: string, forms: readonly string[], source: string, value: string, locale = "de"): Piece[] {
+  const { number, values } = formSamples(form, forms, source, locale);
   return value.split(/(#|\{\w+\})/).filter(Boolean).map(part => {
     const name = part === "#" ? part : part.slice(1, -1), sample = part === "#" ? number : values.get(name);
     return sample && (part === "#" || part.startsWith("{")) ? { text: sample, name } : { text: part };
@@ -322,8 +344,8 @@ export function formPieces(form: string, forms: readonly string[], source: strin
 }
 
 /** The way back from what was typed into one form of a plural. */
-export function withFormValues(form: string, forms: readonly string[], source: string, typed: string, before = ""): string {
-  const { own, number, values } = formSamples(form, forms, source);
+export function withFormValues(form: string, forms: readonly string[], source: string, typed: string, before = "", locale = "de"): string {
+  const { own, number, values } = formSamples(form, forms, source, locale);
   let text = typed;
   const tokens: [string, string][] = [...[...values].map(([name, value]): [string, string] => [`{${name}}`, value]), ["#", number]];
   for (const [token, sample] of tokens) {

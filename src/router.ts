@@ -1,13 +1,18 @@
 /** The address bar is the state: every screen, filter and text has an address that can be reloaded, shared and gone back to. */
 import { createSignal } from "solid-js";
 
-export type Route = { path: string; parts: string[]; query: URLSearchParams };
+export type Route = { path: string; parts: string[]; query: URLSearchParams; hash: string };
 
-const read = (): Route => ({
-  path: location.pathname,
-  parts: location.pathname.split("/").filter(Boolean).map(part => { try { return decodeURIComponent(part); } catch { return part; } }),
-  query: new URLSearchParams(location.search),
-});
+const read = (): Route => {
+  // Existing bookmarks and AI setup links used to point to a separate account page.
+  if (location.pathname === "/account") history.replaceState(history.state, "", "/settings" + location.search + location.hash);
+  return {
+    path: location.pathname,
+    parts: location.pathname.split("/").filter(Boolean).map(part => { try { return decodeURIComponent(part); } catch { return part; } }),
+    query: new URLSearchParams(location.search),
+    hash: location.hash,
+  };
+};
 
 const [route, setRoute] = createSignal<Route>(read(), { ownedWrite: true });
 export { route };
@@ -21,8 +26,8 @@ export function lastPlace(project: string, locale: string): string {
 
 export function go(to: string, options: { replace?: boolean } = {}) {
   const url = new URL(to, location.origin);
-  if (url.pathname === location.pathname && url.search === location.search) return;
-  history[options.replace ? "replaceState" : "pushState"]({}, "", url.pathname + url.search);
+  if (url.pathname === location.pathname && url.search === location.search && url.hash === location.hash) return;
+  history[options.replace ? "replaceState" : "pushState"]({}, "", url.pathname + url.search + url.hash);
   const next = read();
   setRoute(next);
   if (!options.replace && next.path !== lastPath) scrollTo({ top: 0 });
@@ -74,7 +79,7 @@ export function startRouter(): () => void {
     const link = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
     if (!link || link.target || link.hasAttribute("download") || link.origin !== location.origin || /^\/(api|v1)\//.test(link.pathname)) return;
     event.preventDefault();
-    go(link.pathname + link.search);
+    go(link.pathname + link.search + link.hash);
   };
   addEventListener("popstate", onPop);
   document.addEventListener("click", onClick);

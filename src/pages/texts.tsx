@@ -37,7 +37,7 @@ export function TextsPage(props: { project: string; locale: string }) {
 
   createEffect(() => [props.project, props.locale] as const, ([name, locale]) => { void loadTexts(name, locale); });
 
-  // A text that has just been dealt with stays in sight until the filter changes; vanishing would look like losing it.
+  // Keep the reading and writing lists stable. Worth a look is a queue of unresolved concerns.
   let session = "";
   let stay = new Set<string>();
   const shown = createMemo(() => {
@@ -49,8 +49,8 @@ export function TextsPage(props: { project: string; locale: string }) {
     const found = texts.filter(text => {
       if (stay.has(text.key)) return true;
       const ok = wanted(text) && (!search || byKey(text.key, search) ||
-        Math.max(text.value ? matchSeen(text.kind, text.value, search) : 0, matchSeen(text.kind, text.source, search)) >= 0.5);
-      if (ok && filter() !== "all") stay.add(text.key);
+        Math.max(text.value ? matchSeen(text.kind, text.value, search, props.locale) : 0, matchSeen(text.kind, text.source, search, list()!.sourceLocale)) >= 0.5);
+      if (ok && (filter() === "unread" || filter() === "missing")) stay.add(text.key);
       return ok;
     });
     return found;
@@ -92,7 +92,16 @@ export function TextsPage(props: { project: string; locale: string }) {
     reveal(next);
     return true;
   }
-  function done(how: Outcome, advance: boolean) {
+  function done(key: string, how: Outcome, advance: boolean) {
+    if (filter() === "look") {
+      // The write may already have removed this row. listTexts orders the remaining rows by key.
+      if (!advance) return open(key, "replace");
+      const next = shown().find(text => text.key > key) ?? shown().find(text => text.key !== key);
+      if (!next) return go(withQuery({ text: undefined }), { replace: true });
+      open(next.key, "replace");
+      reveal(next.key);
+      return;
+    }
     if (!advance) return;
     if (!step(1)) pushToast(how === "changed" ? t("lastSaved") : t("lastOne"), "success");
   }
@@ -111,7 +120,7 @@ export function TextsPage(props: { project: string; locale: string }) {
   onSettled(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (document.querySelector("dialog[open]") || (event.target as Element | null)?.closest?.("input, textarea, select, .menu")) return;
+      if (document.querySelector("dialog[open]") || (event.target as Element | null)?.closest?.("input, textarea, .choice, .menu")) return;
       const by = event.key === "ArrowDown" || event.key === "j" ? 1 : event.key === "ArrowUp" || event.key === "k" ? -1 : 0;
       if (by && step(by)) event.preventDefault();
     };
@@ -162,7 +171,7 @@ export function TextsPage(props: { project: string; locale: string }) {
             <div class="working failed">
               <p><strong>{tn("aiTrouble", language()!.missing)}</strong> {why().what} {t("happenedAt", { when: when(problem().at) })} {why().todo}</p>
               <div class="actions">
-                <Show when={why().help === "account"}><a class="button" href="/account#ai">{t("openAiSettings")}</a></Show>
+                <Show when={why().help === "account"}><a class="button" href="/settings#ai">{t("openAiSettings")}</a></Show>
                 <button type="button" onClick={() => void translate([{ project: project()!, language: language()! }])}>{t("tryAgain")}</button>
               </div>
             </div>
@@ -204,8 +213,8 @@ export function TextsPage(props: { project: string; locale: string }) {
           </section>
           <section class="detail" aria-label={t("chosenText")}>
             <Show when={asked()}><p class="whose"><AppName project={props.project} link /> {language()?.name ?? props.locale}</p></Show>
-            <Show when={selected()?.key} keyed fallback={<Show when={asked()} fallback={<p class="hint">{t("chooseText")}</p>}><Notice title={t("textGone")}>{t("textGoneText")}</Notice></Show>}>
-              {_key => <Show when={selected()}>{text => <Desk onward={filter() !== "all"} project={props.project} list={list()!} text={text()} onDone={done} onOpen={key => { open(key); reveal(key); }} />}</Show>}
+            <Show when={selected()?.key} keyed fallback={<Show when={asked()} fallback={<Show when={shown().length}><p class="hint">{t("chooseText")}</p></Show>}><Notice title={t("textGone")}>{t("textGoneText")}</Notice></Show>}>
+              {key => <Show when={selected()}>{text => <Desk onward={filter() !== "all"} project={props.project} list={list()!} text={text()} onDone={(how, advance) => done(key, how, advance)} onOpen={key => { open(key); reveal(key); }} />}</Show>}
             </Show>
           </section>
         </div>

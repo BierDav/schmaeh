@@ -8,7 +8,8 @@ import { actionUrl, callAction, pushToast } from "../live";
 import { openPalette } from "../palette";
 import { go } from "../router";
 import { sayError } from "../text-actions";
-import { Choice, Dialog, Failed, Icon, projectName, tn, Waiting, when } from "../ui";
+import { Choice } from "../choice";
+import { Dialog, Failed, Icon, projectName, tn, Waiting, when } from "../ui";
 import { reconnect } from "./today";
 
 const writes = { ownedWrite: true };

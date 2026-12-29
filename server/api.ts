@@ -12,7 +12,7 @@ import {
   type SessionUser,
 } from "./auth";
 import { createApiToken, getTokenSession, listApiTokens, revokeApiToken } from "./tokens";
-import { fetchRepoCatalog, listRepositories } from "./git";
+import { fetchRepoCatalog, isUsageNote, listRepositories } from "./git";
 import type { Icons } from "./icons";
 import { emitProjectEvent, EVERY_PROJECT, subscribeProjectEvents } from "./events";
 import { cancelTranslationJob, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
@@ -64,19 +64,22 @@ export function readCatalog(input: unknown): Catalog | undefined {
       path.pop();
       if (entryKeys.has(path.join("."))) return;
     }
+    if ("context" in entry && !isUsageNote(entry.context)) return;
+    const note = typeof entry.context === "string" ? { context: entry.context } : {};
+    const fields = Object.keys(entry).length - Object.keys(note).length;
     if (entry.kind === "local" && Object.keys(entry).length === 1) entries[key] = { kind: "local" };
-    else if (entry.kind === "icu" && Object.keys(entry).length === 3 && text(entry.source) &&
+    else if (entry.kind === "icu" && fields === 3 && text(entry.source) &&
         Array.isArray(entry.args) && entry.args.length <= 32) {
       if (entry.args.some(arg => !record(arg) || Object.keys(arg).length !== 2 ||
           typeof arg.name !== "string" || (arg.type !== "string" && arg.type !== "number"))) return;
       const args = entry.args as IcuArgument[];
       try { inspectIcu(entry.source, args); } catch { return; }
-      entries[key] = { kind: "icu", source: entry.source, args };
+      entries[key] = { kind: "icu", source: entry.source, args, ...note };
     }
-    else if ((entry.kind === "text" || entry.kind === "template") && Object.keys(entry).length === 2 && text(entry.source)) {
+    else if ((entry.kind === "text" || entry.kind === "template") && fields === 2 && text(entry.source)) {
       const hasArgs = placeholders(entry.source).length > 0;
       if (hasArgs !== (entry.kind === "template") || hasArgs && !compatible({ kind: "template", source: entry.source }, entry.source)) return;
-      entries[key] = { kind: entry.kind, source: entry.source };
+      entries[key] = { kind: entry.kind, source: entry.source, ...note };
     } else return;
   }
   return { v: 1, sourceLocale, entries };
@@ -353,12 +356,16 @@ export function createApi(
         if (!catalog || !Object.hasOwn(catalog.entries, key) || catalog.entries[key]!.kind === "local") return notFound();
         const translate = await translatorFor(access.user?.sub);
         if (!translate) return data({ error: NO_AI, problem: "ai_missing" }, 409);
-        const nearby = Object.keys(catalog.entries).filter(other => other !== key && placeOf(other) === placeOf(key)).slice(0, 12);
+        const nearby = Object.keys(catalog.entries).filter(other => other !== key && catalog.entries[other]!.kind !== "local" && placeOf(other) === placeOf(key)).slice(0, 12);
         const rows = nearby.length ? await db`SELECT key, value FROM drafts WHERE project = ${project} AND catalog = ${catalogId}
           AND locale = ${locale} AND key IN ${db(nearby)}` as { key: string; value: string }[] : [];
         try {
           const wish = typeof value.wish === "string" ? value.wish.slice(0, 300) : undefined;
-          return data({ suggestions: await suggest(translate, catalog, key, await loadVoice(db, project, locale), wish, Object.fromEntries(rows.map(row => [row.key, row.value]))) });
+          const neighbours = Object.fromEntries(nearby.map(other => {
+            const entry = catalog.entries[other]!;
+            return [other, { source: entry.kind === "local" ? "" : entry.source, translation: rows.find(row => row.key === other)?.value }];
+          }));
+          return data({ suggestions: await suggest(translate, catalog, key, await loadVoice(db, project, locale), wish, neighbours) });
         } catch (err) {
           return data({ error: "AI could not suggest anything", problem: aiProblem(err) }, 502);
         }

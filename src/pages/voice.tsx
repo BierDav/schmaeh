@@ -13,7 +13,8 @@ import { problemText } from "../problems";
 import { go, roundUrl, textsUrl } from "../router";
 import { glossaryOf, Terms, termsOf, type Term } from "../terms";
 import { sayError } from "../text-actions";
-import { Choice, Failed, Icon, projectName, Said, tn, Waiting } from "../ui";
+import { Choice } from "../choice";
+import { Failed, Icon, projectName, Said, tn, Waiting } from "../ui";
 import { LanguageHead } from "./place";
 import { stopping } from "./today";
 

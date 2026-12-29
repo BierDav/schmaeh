@@ -1,7 +1,9 @@
 /** The frame around every page: where you can go, what you are looking for, and what just happened. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { Toast } from "./toast";
+import { Choice } from "./choice";
 import { AppIcon, Mark } from "./app-parts";
-import { AccountPage, chooseUiLocale } from "./account";
+import { chooseUiLocale } from "./account";
 import mark from "./assets/mark.svg";
 import type { AuthConfig } from "./connect-types";
 import { auth, authError, forgetWorkspace, languageOf, loadWorkspace, onServerChange, projectOf, refreshWorkspace, setAuth, setAuthError, workspace, type LanguageState, type ProjectState } from "./data";
@@ -157,12 +159,10 @@ function Profile() {
       <Show when={user()?.picture} fallback={<span class="avatar">{name().slice(0, 1).toUpperCase()}</span>}>{src => <img class="avatar" src={src()} alt="" width="28" height="28" />}</Show>
       <span>{name()}</span>
     </>}>
-      <label>{t("language")}
-        <select value={locale()} onChange={event => chooseUiLocale(event.currentTarget.value, true)}>
-          <For each={Object.entries(languages())}>{([tag, label]) => <option value={tag} selected={tag === locale()}>{label}</option>}</For>
-        </select>
-      </label>
-      <a href="/account">{t("account")}</a>
+      <span class="choice-field">{t("language")}
+        <Choice label={t("language")} value={locale()} options={Object.entries(languages())} onChoose={tag => chooseUiLocale(tag, true)} />
+      </span>
+      <a href="/settings">{t("settings")}</a>
       <button type="button" class="only-keys" onClick={showKeys}>{t("keysTitle")}<Kbd keys="?" /></button>
       <button type="button" onClick={() => void leave()}>{t("signOut")}</button>
     </Menu>
@@ -174,7 +174,7 @@ function Profile() {
  * more: an open text covers its list there, and the menu, which has the name of the app and the way out of it, is closed.
  */
 function upFrom({ parts: [first, project, second], query }: Route): { up?: Way; phone?: Way } {
-  if (first === "account" || first === "settings") return { up: { to: "/", name: t("today") } };
+  if (first === "settings") return { up: { to: "/", name: t("today") } };
   const apps = { to: "/apps", name: t("allApps") };
   if (first === "connect") return { up: apps };
   if (first !== "p" || !project) return {};
@@ -194,7 +194,7 @@ function Page() {
   const page = () => {
     const [first, project, second, third] = route().parts;
     if (!first) return "today";
-    if (first === "connect" || first === "account" || first === "settings" || (first === "apps" && !project)) return first;
+    if (first === "connect" || first === "settings" || (first === "apps" && !project)) return first;
     if (first !== "p" || !project) return "none";
     if (!second) return `project ${project}`;
     if (second === "settings" || second === "new-language" || second === "source") return `${second} ${project}`;
@@ -209,7 +209,6 @@ function Page() {
         if (kind === "today") return <TodayPage />;
         if (kind === "apps") return <AppsPage />;
         if (kind === "connect") return <ConnectPage />;
-        if (kind === "account") return <AccountPage />;
         if (kind === "settings" && !project) return <GeneralPage />;
         if (kind === "none") return <div class="page"><Notice title={t("noPage")} action={<a class="button primary" href="/">{t("toToday")}</a>}>{t("noPageText")}</Notice></div>;
         if (kind === "project") return <ProjectPage project={project} />;
@@ -235,20 +234,30 @@ function Page() {
 const pageTitle = () => {
   const [first, project, locale, view] = route().parts;
   const language = workspace()?.projects.find(item => item.project === project)?.languages.find(item => item.locale === locale)?.name;
-  const names = first === "apps" ? [t("allApps")] : first === "connect" ? [t("connectTitle")] : first === "account" ? [t("account")] : first === "settings" ? [t("settings")] : first === "p" && project
+  const names = first === "apps" ? [t("allApps")] : first === "connect" ? [t("connectTitle")] : first === "settings" ? [t("settings")] : first === "p" && project
     ? [locale === "settings" ? t("settings") : locale === "new-language" ? t("newLanguageTitle") : locale === "source" ? t("sourceTexts") : view === "voice" ? `${t("voice")}, ${language ?? locale}` : language ?? locale ?? "", projectName(project)] : [];
   return [...names.filter(Boolean), "Schmäh"].join(" – ");
 };
 
 export function App() {
   const [menuOpen, setMenuOpen] = createSignal(false, writes);
+  let notices!: HTMLDivElement;
+  // Keep the sticky review buttons above a confirmation, including when its text wraps.
+  onSettled(() => {
+    const observer = new ResizeObserver(() => {
+      const box = notices.getBoundingClientRect();
+      document.documentElement.style.setProperty("--toast-space", box.height ? `${innerHeight - box.top}px` : "0px");
+    });
+    observer.observe(notices);
+    return () => observer.disconnect();
+  });
   onSettled(() => {
     const stop = startRouter();
     void initLocale().then(loadAuth);
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       // While something typed is not saved, the browser's own undo is the one that is meant.
-      const field = (event.target as Element | null)?.closest?.("input, textarea, select, dialog");
+      const field = (event.target as Element | null)?.closest?.("input, textarea, .choice, dialog");
       if (field && (!field.closest(".desk") || document.querySelector(".live-note[data-state=unsaved]"))) return;
       event.preventDefault();
       if (!undoLast()) pushToast(t("nothingToUndo"));
@@ -302,14 +311,8 @@ export function App() {
         </Show>
       </Show>
       <Scrollbar />
-      <div class="toasts" role="status" aria-live="polite">
-        <For each={toasts()}>{toast => (
-          <div class="toast" data-kind={toast.kind}>
-            <span>{toast.text}</span>
-            <Show when={toast.undo}>{undo => <button type="button" onClick={() => { if (undo().during || !undoLast()) { dismissToast(toast.id); undo().run(); } }}>{undo().label}</button>}</Show>
-            <button type="button" class="toast-close" aria-label={t("close")} onClick={() => dismissToast(toast.id)}><Icon name="close" size={12} /></button>
-          </div>
-        )}</For>
+      <div class="toasts" ref={el => { notices = el; }} role="status" aria-live="polite">
+        <For each={toasts()} keyed={toast => toast.id}>{toast => <Toast item={toast()} />}</For>
       </div>
     </>
   );

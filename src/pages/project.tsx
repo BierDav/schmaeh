@@ -101,7 +101,7 @@ function LanguageRow(props: { project: ProjectState; language: LanguageState; /*
       <div class="actions">
         <Show when={!props.language.run} fallback={<button type="button" onClick={() => void stop()}>{t("stop")}</button>}>
           <Show when={toLook(props.language)}>{amount => <a class="button primary" href={roundUrl(...at(), "look")}>{tn("lookHere", amount())}</a>}</Show>
-          <Show when={why()?.help === "account"}><a class="button primary" href="/account#ai">{t("openAiSettings")}</a></Show>
+          <Show when={why()?.help === "account"}><a class="button primary" href="/settings#ai">{t("openAiSettings")}</a></Show>
           <Show when={untouched(props.language) && !queued()}>
             <button type="button" class={props.many || toLook(props.language) || why()?.help === "account" ? "" : "primary"} disabled={busy()} onClick={start}>{why() ? t("tryAgain") : tn("letAiWrite", untouched(props.language))}</button>
             <a class="button plain" href={roundUrl(...at(), "missing")}>{t("writeYourself")}</a>

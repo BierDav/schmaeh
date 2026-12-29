@@ -68,7 +68,7 @@ export function Desk(props: {
   const saved = () => props.text.value ?? "";
   const value = () => draft() ?? saved();
   const dirty = () => draft() !== undefined && draft() !== saved();
-  const trouble = createMemo(() => troubleWith(props.text, value()));
+  const trouble = createMemo(() => troubleWith(props.text, value(), locale()));
   const [busy, setBusy] = createSignal(false, writes);
   const [count, setCount] = createSignal(3, writes);
   const [suggestions, setSuggestions] = createSignal<string[] | undefined>(undefined, writes);
@@ -79,7 +79,7 @@ export function Desk(props: {
 
   const parentName = () => { const parent = props.list.voice.parentLocale; return languageOf(props.project, parent)?.name ?? languageName(parent); };
   const counts = createMemo(() => pluralCounts(props.text.source));
-  const values = createMemo(() => (props.text.kind === "template" ? [...templateSamples(props.text.source)] : []));
+  const values = createMemo(() => (props.text.kind === "template" ? [...templateSamples(props.text.source, locale())] : []));
   /** Typing can settle what was odd, so the reason is looked for again in what is typed. */
   const concern = createMemo((): Concern | null => {
     const { concern } = props.text, { source, kind } = props.text;
@@ -120,7 +120,7 @@ export function Desk(props: {
     if (waits(props.text)) {
       const { project, text } = props, at = locale();
       void checkText(project, at, [text]).then(done => {
-        if (done) pushToast(t("foundRight", { text: shortly(plain(text.kind, text.value ?? "")) }), "success", { label: t("undo"), run: () => void unread(project, at, text) });
+        if (done) pushToast(t("foundRight", { text: shortly(plain(text.kind, text.value ?? "", 3, at)) }), "success", { label: t("undo"), run: () => void unread(project, at, text) });
       });
     }
     props.onDone("kept", true);
@@ -152,7 +152,7 @@ export function Desk(props: {
     if (token.test(value()) && start === end) return field.focus();
     const before = typed.slice(0, start), after = typed.slice(end);
     const added = `${/[\p{L}\p{N}]$/u.test(before) ? " " : ""}${sample}${/^[\p{L}\p{N}]/u.test(after) ? " " : ""}`;
-    edit(withValues(props.text.source, before + added + after, value()));
+    edit(withValues(props.text.source, before + added + after, value(), locale()));
     requestAnimationFrame(() => { field!.focus(); field!.setSelectionRange(start + added.length, start + added.length); });
   }
 
@@ -177,7 +177,7 @@ export function Desk(props: {
         return;
       }
       const target = event.target as Element | null;
-      const inField = target?.closest?.("input, textarea, select, [contenteditable]");
+      const inField = target?.closest?.("input, textarea, .choice, [contenteditable]");
       const key = event.key.toLowerCase();
       if (event.metaKey || event.ctrlKey) {
         // Saving works from anywhere but another field, such as the search.
@@ -203,8 +203,25 @@ export function Desk(props: {
       else if (event.key === "Escape" && props.onLeave && !document.querySelector(".menu[open]")) { event.preventDefault(); props.onLeave(); }
       else if (props.round && (key === "s" || event.key === "ArrowRight")) { event.preventDefault(); props.onDone("skipped", true); }
     };
+    // On short screens a sticky action bar can cover the translation. Scroll only as far as
+    // needed to reveal the field and its examples, leaving the sketch within reach above.
+    const detail = field?.closest<HTMLElement>(".detail");
+    let automatic = 0;
+    if (detail) detail.scrollTop = automatic;
+    const observer = new ResizeObserver(() => {
+      if (!detail || detail.scrollTop !== automatic || matchMedia("(max-width: 860px)").matches) return;
+      const help = detail.querySelector(".desk-help"), actions = detail.querySelector(".desk-actions");
+      if (help && actions) {
+        const overlap = help.getBoundingClientRect().bottom - actions.getBoundingClientRect().top;
+        if (overlap > 0) {
+          detail.scrollTop = Math.min(automatic + overlap + 8, detail.querySelector(".desk-stage")?.clientHeight ?? 0);
+          automatic = detail.scrollTop;
+        }
+      }
+    });
+    if (detail) observer.observe(detail);
     document.addEventListener("keydown", onKey);
-    return () => { clearTimeout(ready); document.removeEventListener("keydown", onKey); };
+    return () => { observer.disconnect(); clearTimeout(ready); document.removeEventListener("keydown", onKey); };
   });
 
   function fieldKeys(event: KeyboardEvent) {
@@ -212,11 +229,11 @@ export function Desk(props: {
   }
 
   return (
-    <article class="desk" data-round={props.round ? "" : undefined} aria-label={plain(props.text.kind, props.text.source)}>
+    <article class="desk" data-round={props.round ? "" : undefined} aria-label={plain(props.text.kind, props.text.source, 3, props.list.sourceLocale)}>
       <div class="desk-stage">
         <Sketch
           texts={props.list.texts} text={props.text} value={shown()} count={count()} lang={locale()} sourceLang={props.list.sourceLocale}
-          onOpen={props.onOpen}
+          onOpen={props.onOpen} parentLang={props.list.voice.parentLocale}
         >
           <Show when={counts().length}>
             <div class="counts" role="radiogroup" aria-label={t("tryNumber")}>
@@ -264,7 +281,7 @@ export function Desk(props: {
 
         <form onSubmit={event => { event.preventDefault(); void save(Boolean(props.round || props.onward)); }}>
           <TextField
-            ref={el => { field = el; }} text={props.text} value={value()} lang={locale()} invalid={Boolean(trouble())} describedby="desk-help"
+            ref={el => { field = el; }} text={props.text} value={value()} lang={locale()} sourceLang={props.list.sourceLocale} invalid={Boolean(trouble())} describedby="desk-help"
             placeholder={t("writeIn", { language: languageOf(props.project, locale())?.name ?? props.list.voice.name })} onInput={edit} onKeyDown={fieldKeys}
           />
           <div id="desk-help" class="desk-help">
@@ -276,7 +293,7 @@ export function Desk(props: {
                 </p>
               ) : (
                 <Show when={values().length} fallback={<Show when={props.text.source.includes("#") && counts().length}><p>{t("pluralHint")}</p></Show>}>
-                  <p class="values">{t("valuesHint")} <For each={values()}>{([name, sample]) => <button type="button" title={name} onClick={() => insert(name, sample)}>{sample}</button>}</For></p>
+                  <p class="values">{t("valuesHint")} <For each={values()}>{([name, sample]) => <button type="button" onClick={() => insert(name, sample)}><span>{name}</span><bdi lang={locale()}>{sample}</bdi></button>}</For></p>
                 </Show>
               )}
             >

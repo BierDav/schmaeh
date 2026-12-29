@@ -19,7 +19,7 @@ export const sayError = (cause: unknown, repo?: string) => {
 /** After something is taken back, the text it was about is the one to look at, not the one that came after it. */
 export function showAgain(project: string, locale: string, key: string) {
   const [, here, language, view] = route().parts, shown = route().query.get("text");
-  if (here === project && language === locale && (view === "round" || (!view && shown)) && shown !== key) go(withQuery({ text: key }), { replace: view === "round" });
+  if (here === project && language === locale && (view === "round" || (!view && (shown || route().query.get("show") === "look"))) && shown !== key) go(withQuery({ text: key }), { replace: view === "round" });
 }
 
 export async function saveText(project: string, list: TextList, text: Text, value: string): Promise<boolean> {
@@ -37,7 +37,7 @@ export async function saveText(project: string, list: TextList, text: Text, valu
   keepUnsent(project, locale, text.key, undefined);
   const now = new Date().toISOString();
   patchText(project, locale, text.key, { value, live: true, origin: "human", author: me(), updatedAt: now, checkedAt: now, checkedBy: me(), concern: null, rejected: null });
-  pushToast(t("textLive", { text: shortly(plain(text.kind, value)), project: projectName(project) }), "success", { label: t("undo"), run: () => void undoText(project, locale, text) });
+  pushToast(t("textLive", { text: shortly(plain(text.kind, value, 3, locale)), project: projectName(project) }), "success", { label: t("undo"), run: () => void undoText(project, locale, text) });
   return true;
 }
 
@@ -47,7 +47,7 @@ export async function undoText(project: string, locale: string, text: Text): Pro
     patchText(project, locale, text.key, text);
     refreshTexts(project, locale);
     showAgain(project, locale, text.key);
-    pushToast(text.value === null ? t("missingAgain", { text: shortly(plain(text.kind, text.source)) }) : t("liveAgain", { text: shortly(plain(text.kind, text.value)), project: projectName(project) }), "success");
+    pushToast(text.value === null ? t("missingAgain", { text: shortly(plain(text.kind, text.source)) }) : t("liveAgain", { text: shortly(plain(text.kind, text.value, 3, locale)), project: projectName(project) }), "success");
   } catch (cause) { sayError(cause); }
 }
 
@@ -55,7 +55,7 @@ export async function undoText(project: string, locale: string, text: Text): Pro
 export async function unread(project: string, locale: string, text: Text): Promise<void> {
   if (!await checkText(project, locale, [text], false)) return;
   showAgain(project, locale, text.key);
-  pushToast(t("waitsAgain", { text: shortly(plain(text.kind, text.value ?? "")) }), "success");
+  pushToast(t("waitsAgain", { text: shortly(plain(text.kind, text.value ?? "", 3, locale)) }), "success");
 }
 
 /** Says that AI's text is right as it is. */

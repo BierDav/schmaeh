@@ -67,15 +67,6 @@ export function Kbd(props: { keys: string; typing?: string }) {
   );
 }
 
-/** A choice in the middle of a sentence. */
-export function Choice(props: { label: string; value: string; options: [value: string, text: string][]; disabled?: boolean; onChoose: (value: string) => void }) {
-  return (
-    <select class="choice" aria-label={props.label} value={props.value} disabled={props.disabled} onChange={event => props.onChoose(event.currentTarget.value)}>
-      <For each={props.options}>{([value, text]) => <option value={value} selected={value === props.value}>{text}</option>}</For>
-    </select>
-  );
-}
-
 export function Progress(props: { done: number; total: number; label: string }) {
   const share = () => (props.total ? Math.min(100, Math.round((props.done / props.total) * 100)) : 0);
   return (
@@ -118,7 +109,7 @@ export function Menu(props: { label: string; button: JSX.Element; class?: string
   const close = (event: Event) => { if (box.open && !box.contains(event.target as Node)) box.open = false; };
   // Listens before everything else, wherever the focus is: Escape closes the menu and does nothing more.
   const escape = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || !box.open) return;
+    if (event.key !== "Escape" || !box.open || box.querySelector(".choice-list:popover-open")) return;
     event.stopPropagation();
     box.open = false;
     box.querySelector("summary")?.focus();

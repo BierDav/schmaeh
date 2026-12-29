@@ -1,7 +1,8 @@
-/** What is set for all apps: so far, the presets people made for languages. */
+/** Personal settings and the language presets shared across apps. */
 import { For, Show } from "solid-js";
 import { presetTitle, type Preset } from "../../shared/presets";
-import { t, tx } from "../i18n";
+import { AccountSettings } from "../account";
+import { t } from "../i18n";
 import { nameOf } from "../languages";
 import { callAction, pushToast } from "../live";
 import { keepPresets, loadPresets, makeUrl, PresetMaker, presets, presetsError } from "../presets";
@@ -23,7 +24,8 @@ export function GeneralPage() {
   return (
     <div class="page narrow">
       <header class="place"><h1>{t("settings")}</h1></header>
-      <section class="setting">
+      <AccountSettings />
+      <section class="setting" id="presets">
         <h2>{t("presetsTitle")}</h2>
         <p class="hint">{t("presetsText")}</p>
         <Show when={presets()} fallback={<Show when={presetsError()} fallback={<Waiting lines={3} />}><Failed what={presetsError()} retry={() => void loadPresets().catch(() => {})} /></Show>}>
@@ -46,9 +48,6 @@ export function GeneralPage() {
           <p class="hint">{tn("presetsBuiltIn", presets()!.length - own().length)}</p>
         </Show>
         <PresetMaker />
-      </section>
-      <section class="setting">
-        <p class="hint">{tx("settingsElsewhere", { account: <a href="/account">{t("account")}</a> })}</p>
       </section>
     </div>
   );

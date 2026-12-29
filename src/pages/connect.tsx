@@ -9,6 +9,7 @@ import { loadPresets } from "../presets";
 import { callAction, pushToast, RequestError } from "../live";
 import { problemText } from "../problems";
 import { go, projectUrl } from "../router";
+import { Choice } from "../choice";
 import { Icon, projectName, tn, Waiting } from "../ui";
 import { reconnect } from "./today";
 
@@ -135,13 +136,13 @@ export function ConnectPage(props: { first?: boolean }) {
   const other = () => (
     <div class="other-source">
       <div class="pair">
-        <label>{t("service")}
-          <select value={provider()} onChange={event => {
-            const next = event.currentTarget.value as GitProvider;
+        <span class="choice-field">{t("service")}
+          <Choice label={t("service")} value={provider()} options={[["github", "GitHub"], ["gitea", "Gitea"]]} onChoose={value => {
+            const next = value as GitProvider;
             setProvider(next);
             setHost(next === "github" ? "https://github.com" : auth()?.giteaUrl ?? "");
-          }}><option value="github">GitHub</option><option value="gitea">Gitea</option></select>
-        </label>
+          }} />
+        </span>
         <label>{t("server")}<input type="url" value={host()} onInput={event => setHost(event.currentTarget.value)} autocomplete="off" spellcheck={false} /></label>
       </div>
       <div class="pair">

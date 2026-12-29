@@ -12,7 +12,7 @@ All hashes below are lowercase SHA-256 hex of the UTF-8 bytes of [RFC 8785 canon
   "sourceLocale": "en",
   "entries": {
     "demo.title": {"kind": "text", "source": "Files"},
-    "demo.owner": {"kind": "template", "source": "Owned by {{ name }}"},
+    "demo.owner": {"kind": "template", "source": "Owned by {{ name }}", "context": "The name belongs to the owner of the file."},
     "demo.files": {"kind": "icu", "source": "{count, plural, one {# file} other {# files}}", "args": [{"name": "count", "type": "number"}]},
     "demo.localOnly": {"kind": "local"}
   }
@@ -20,6 +20,10 @@ All hashes below are lowercase SHA-256 hex of the UTF-8 bytes of [RFC 8785 canon
 ```
 
 A dotted key names a leaf; each segment matches `[A-Za-z0-9_$-]+` and cannot be `__proto__`, `constructor`, or `prototype`. Keys cannot be a prefix of other keys at a segment boundary. `text` is verbatim display text. `template` recognizes named `{{ name }}` slots; names match `[A-Za-z0-9_]+`. Translations may reorder or repeat a slot and must retain the set of names. Render static fragments as text. Rich slots refer to caller-supplied UI elements; the bundle supplies no markup or executable behavior. `local` marks an app-owned function and is never published. Its implementation can change independently of the catalog.
+
+An optional `context` string on a `text`, `template` or `icu` entry explains where it appears or what its arguments mean. Write up to 500 characters in the source language. Reviewers and the translation model see the note. It is part of the private catalog digest, but is omitted from the entry used for translation memory and never appears in public bundles.
+
+For a plain JSON dictionary in Git, put notes next to it in a separate file. For example, `en.context.json` beside `en.json` can contain `{"demo.owner": "The name belongs to the owner of the file."}`. Use the full dotted key even for a nested dictionary.
 
 ### ICU functions
 
