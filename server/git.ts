@@ -161,9 +161,15 @@ function flattenDictionary(obj: Record<string, unknown>, prefix = "", out: Recor
   return out;
 }
 
+export const isUsageNote = (note: unknown): note is string =>
+  typeof note === "string" && note.length <= 500 && Boolean(note.trim()) && !note.includes("\0") && wellFormed(note);
+
 export function normalizeCatalogJson(input: unknown, sourceLocale = "en"): Catalog | undefined {
   if (!record(input)) return undefined;
   if (input.v === 1 && record(input.entries) && typeof input.sourceLocale === "string") {
+    for (const entry of Object.values(input.entries)) {
+      if (record(entry) && "context" in entry && (entry.kind === "local" || !isUsageNote(entry.context))) return;
+    }
     return input as unknown as Catalog;
   }
   const flat = flattenDictionary(input);
@@ -233,7 +239,24 @@ export async function fetchRepoCatalog(options: {
     let parsed: unknown;
     try { parsed = JSON.parse(rawText); } catch { continue; }
     const catalog = normalizeCatalogJson(parsed);
-    if (catalog) return { catalog, commit, path };
+    if (!catalog) continue;
+    // A flat dictionary ships with the app, so keep translator notes in a sibling file.
+    if (path.endsWith(".json") && record(parsed) && parsed.v !== 1) {
+      const notes = await readRepoText(path.slice(0, -5) + ".context.json");
+      if (notes) {
+        let usage: unknown;
+        try { usage = JSON.parse(notes); } catch { throw new ProblemError("git_file", "Invalid translation notes file"); }
+        if (!record(usage)) throw new ProblemError("git_file", "Expected a dictionary of translation notes");
+        for (const [key, entry] of Object.entries(catalog.entries)) {
+          if (entry.kind !== "local" && Object.hasOwn(usage, key)) {
+            const note = usage[key];
+            if (!isUsageNote(note)) throw new ProblemError("git_file", "Each translation note must be a text of up to 500 characters");
+            entry.context = note;
+          }
+        }
+      }
+    }
+    return { catalog, commit, path };
   }
 
   const hint = token ? "" : ". Schmäh has no working Git login for it: if the repository is private, sign in to Schmäh again or pass a Git token";

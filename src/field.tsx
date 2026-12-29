@@ -8,7 +8,7 @@ import { tn } from "./ui";
 export type Trouble = { message: string; fix?: { label: string; value: string } };
 
 /** Why a text can't be saved, and how to repair it. */
-export function troubleWith(text: Text, value: string): Trouble | undefined {
+export function troubleWith(text: Text, value: string, locale: string): Trouble | undefined {
   if (!value) return undefined;
   if (!wellFormed(value)) return { message: t("brokenCharacter") };
   const entry = text.kind === "icu" ? { kind: "icu" as const, source: text.source, args: text.args ?? [] } : { kind: text.kind, source: text.source };
@@ -21,7 +21,7 @@ export function troubleWith(text: Text, value: string): Trouble | undefined {
   const lost = expected.filter(name => !found.includes(name));
   const extra = found.filter(name => !expected.includes(name));
   if (lost.length) {
-    const samples = templateSamples(text.source);
+    const samples = templateSamples(text.source, locale);
     return {
       message: tn("valueLost", lost.length, { sample: new Intl.ListFormat(region()).format(lost.map(name => `“${samples.get(name)}”`)) }),
       fix: { label: t("valuePutBack"), value: [value.trimEnd(), ...lost.map(name => `{{ ${name} }}`)].join(" ") },
@@ -60,11 +60,14 @@ function Area(props: {
 
 const formName = (form: string) => {
   const known: Record<string, Key> = { "=0": "formNone", one: "formOne", other: "formOther" };
-  return known[form] ? t(known[form]) : form.startsWith("=") ? t("formExact", { number: form.slice(1) }) : t("formNamed", { form });
+  if (known[form]) return t(known[form]);
+  if (form.startsWith("=")) return t("formExact", { number: form.slice(1) });
+  const named: Record<string, Key> = { zero: "formZero", two: "formTwo", few: "formFew", many: "formMany" };
+  return t("formNamed", { form: named[form] ? t(named[form]) : form });
 };
 
 export function TextField(props: {
-  text: Text; value: string; lang: string; invalid?: boolean; describedby?: string; placeholder?: string;
+  text: Text; value: string; lang: string; sourceLang: string; invalid?: boolean; describedby?: string; placeholder?: string;
   onInput: (value: string) => void; onKeyDown?: (event: KeyboardEvent) => void; ref?: (el: HTMLTextAreaElement) => void;
 }) {
   const source = createMemo(() => (props.text.kind === "icu" ? splitPlural(props.text.source) : null));
@@ -78,15 +81,15 @@ export function TextField(props: {
   // A text that isn't a simple plural any more can only be repaired as it is.
   const simple = () => source() && (!props.value || splitPlural(props.value));
   const template = () => props.text.kind === "template";
-  const pieces = (form: string, value: string) => formPieces(form, forms(), props.text.source, value);
+  const pieces = (form: string, value: string) => formPieces(form, forms(), props.text.source, value, props.lang);
   return (
     <Show
       when={simple()}
       fallback={
         <Area
-          ref={props.ref} pieces={template() ? fieldPieces(props.text.source, props.value) : [{ text: props.value }]} label={t("translationLabel")} lang={props.lang}
+          ref={props.ref} pieces={template() ? fieldPieces(props.text.source, props.value, props.lang) : [{ text: props.value }]} label={t("translationLabel")} lang={props.lang}
           invalid={props.invalid} describedby={props.describedby} placeholder={props.placeholder} onKeyDown={props.onKeyDown}
-          onInput={typed => props.onInput(template() ? withValues(props.text.source, typed, props.value) : typed)}
+          onInput={typed => props.onInput(template() ? withValues(props.text.source, typed, props.value, props.lang, props.sourceLang) : typed)}
         />
       }
     >
@@ -97,7 +100,7 @@ export function TextField(props: {
             <Area
               ref={el => { if (i() === 0) props.ref?.(el); }} pieces={pieces(form, current()[form] ?? "")} label={formName(form)} lang={props.lang} small invalid={props.invalid}
               placeholder={pieces(form, source()!.forms[form] ?? source()!.forms.other ?? "").map(piece => piece.text).join("")} onKeyDown={props.onKeyDown}
-              onInput={typed => write(form, withFormValues(form, forms(), props.text.source, typed, current()[form]))}
+              onInput={typed => write(form, withFormValues(form, forms(), props.text.source, typed, current()[form], props.lang))}
             />
           </label>
         )}</For>

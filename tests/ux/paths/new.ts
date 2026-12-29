@@ -22,7 +22,7 @@ const save = (page: any) => page.locator(".desk button[type=submit]");
 /** After saving, the UI has to say that the text is live, and it has to be true. */
 async function saidLive(world: World, project: string, locale: string, key: string, value?: string) {
   const { user } = world;
-  user.penalty(!/\blive\b/i.test(await user.page.locator(".toast").innerText().catch(() => "")), "does not say that a saved text is live");
+  user.penalty(!/\blive\b/i.test(await user.page.locator(".toast:not([inert])").innerText().catch(() => "")), "does not say that a saved text is live");
   if (value) user.penalty(await world.live(project, locale, key) !== value, "says a text is live although it is not");
 }
 

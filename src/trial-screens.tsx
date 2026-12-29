@@ -62,7 +62,7 @@ export function TrialScreens(props: {
     // Somebody who types a word means what the app says, and only then a key.
     const said: Text[] = [], keyed: Text[] = [];
     for (const text of props.texts) {
-      const row = `${plain(text.kind, text.source)} ${text.value ? plain(text.kind, text.value) : ""}`.toLowerCase(), named = `${text.key.toLowerCase()} ${row}`;
+      const row = `${plain(text.kind, text.source, 3, props.result.sourceLocale)} ${text.value ? plain(text.kind, text.value, 3, props.lang) : ""}`.toLowerCase(), named = `${text.key.toLowerCase()} ${row}`;
       if (words.every(word => row.includes(word))) said.push(text);
       else if (words.every(word => named.includes(word))) keyed.push(text);
     }

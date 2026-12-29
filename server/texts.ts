@@ -29,7 +29,10 @@ export async function stampVoice(db: SQL, project: string, locale: string) {
 export type Voice = { locale: string; name: string; parentLocale: string; instructions: string; glossary: Record<string, string> };
 
 export function entrySignature(catalog: Catalog, key: string) {
-  return sha(canonical({ key, sourceLocale: catalog.sourceLocale, entry: catalog.entries[key] }));
+  // Adding a note must not invalidate an existing translation.
+  const entry = { ...catalog.entries[key]! };
+  if (entry.kind !== "local") delete entry.context;
+  return sha(canonical({ key, sourceLocale: catalog.sourceLocale, entry }));
 }
 
 export function isValidText(input: unknown): input is string {
@@ -38,9 +41,10 @@ export function isValidText(input: unknown): input is string {
 
 export function translationInput(key: string, entry: Entry): TranslationInput {
   if (entry.kind === "local") throw new Error("Unexpected local entry");
+  const { source, context } = entry;
   return entry.kind === "icu"
-    ? { key, source: entry.source, format: "icu", args: entry.args }
-    : { key, source: entry.source, format: entry.kind, placeholders: placeholders(entry.source) };
+    ? { key, source, context, format: "icu", args: entry.args }
+    : { key, source, context, format: entry.kind, placeholders: placeholders(source) };
 }
 
 export async function latestCatalogId(db: SQL, project: string): Promise<string | undefined> {
@@ -162,7 +166,7 @@ export async function listTexts(db: SQL, project: string, locale: string): Promi
     if (entry.kind === "local") return [];
     const row = byKey.get(key);
     return [{
-      key, kind: entry.kind, source: entry.source, ...(entry.kind === "icu" ? { args: [...entry.args] } : {}),
+      key, kind: entry.kind, source: entry.source, context: entry.context, ...(entry.kind === "icu" ? { args: [...entry.args] } : {}),
       value: row?.value ?? null, live: row ? live[key] === row.value : false, origin: row?.origin ?? null, author: row?.author ?? null, updatedAt: row?.updated_at ?? null,
       concern: row?.concern ? { code: row.concern, detail: json<Record<string, string>>(row.concern_detail) ?? {} } : null,
       checkedAt: row?.checked_at ?? null, checkedBy: row?.checked_by ?? null,
@@ -197,7 +201,7 @@ export async function searchTexts(db: SQL, query: string, limit = 12): Promise<F
     WHERE e.value->>'kind' <> 'local' AND (e.value->>'source' ~* ANY(${db.array(like, "TEXT")}) OR e.key ~* ANY(${db.array(like, "TEXT")})) LIMIT 1000` as { project: string; catalog: string; key: string; source: string }[];
 
   const guess = (value: string): Text["kind"] => (/\{\w+, (plural|select|selectordinal),/.test(value) ? "icu" : placeholders(value).length ? "template" : "text");
-  const scored = translated.map(row => ({ ...row, score: matchSeen(guess(row.value), row.value, query) }))
+  const scored = translated.map(row => ({ ...row, score: matchSeen(guess(row.value), row.value, query, row.locale) }))
     .filter(row => row.score >= 0.34).sort((a, b) => b.score - a.score || a.value.length - b.value.length).slice(0, limit);
   const english = sources.map(row => ({ ...row, score: Math.max(matchSeen(guess(row.source), row.source, query), row.key.toLowerCase() === query.trim().toLowerCase() ? 1 : 0) * 0.95 }))
     .filter(row => row.score >= 0.45).sort((a, b) => b.score - a.score || a.source.length - b.source.length).slice(0, limit);
@@ -344,7 +348,7 @@ export async function recheckTexts(db: SQL, project: string, locale: string, bef
 }
 
 /** Other ways to say one text. Nothing is saved. */
-export async function suggest(translate: Translator, catalog: Catalog, key: string, voice: Voice, wish: string | undefined, neighbours: Record<string, string>): Promise<string[]> {
+export async function suggest(translate: Translator, catalog: Catalog, key: string, voice: Voice, wish: string | undefined, neighbours: LocaleContext["neighbours"]): Promise<string[]> {
   const entry = catalog.entries[key]!;
   const output = await translate(catalog.sourceLocale, voice.locale, [translationInput(key, entry)], { ...contextOf(voice), variants: 4, wish, neighbours });
   const answers = Array.isArray(output[key]) ? output[key] as unknown[] : [];
