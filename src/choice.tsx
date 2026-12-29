@@ -105,23 +105,33 @@ export function Choice(props: {
       if (event?.target instanceof Node && menu.contains(event.target)) return;
       const rect = control.getBoundingClientRect(), gap = 6, edge = 10;
       if (rect.bottom < 0 || rect.top > innerHeight || !rect.width) return close();
-      const below = innerHeight - rect.bottom - edge - gap, above = rect.top - edge - gap;
+      // The software keyboard can shrink the visible part of the window without a window resize.
+      const viewport = window.visualViewport;
+      const top = (viewport?.offsetTop ?? 0) + edge, bottom = top + (viewport?.height ?? innerHeight) - 2 * edge;
+      const below = bottom - rect.bottom - gap, above = rect.top - top - gap;
       menu.style.minWidth = `${Math.min(Math.max(240, rect.width), innerWidth - 2 * edge)}px`;
       const up = below < Math.min(menu.scrollHeight, 350) && above > below;
-      menu.style.maxHeight = `${Math.min(350, Math.max(0, up ? above : below))}px`;
-      menu.style.top = `${up ? rect.top - menu.offsetHeight - gap : rect.bottom + gap}px`;
+      const room = Math.max(above, below);
+      const height = Math.min(350, room < 160 ? bottom - top : room);
+      menu.style.maxHeight = `${Math.max(0, height)}px`;
+      const y = up ? rect.top - menu.offsetHeight - gap : rect.bottom + gap;
+      menu.style.top = `${Math.max(top, Math.min(y, bottom - menu.offsetHeight))}px`;
       menu.style.left = `${Math.max(edge, Math.min(rect.left, innerWidth - menu.offsetWidth - edge))}px`;
     };
     place();
-    search?.focus({ preventScroll: true });
+    if (search && document.activeElement !== search) search.focus({ preventScroll: true });
     const observer = new ResizeObserver(() => place());
     observer.observe(menu);
     window.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
     document.addEventListener("scroll", place, true);
     return () => {
       observer.disconnect();
       if (menu.matches(":popover-open")) menu.hidePopover();
       window.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("scroll", place);
       document.removeEventListener("scroll", place, true);
     };
   });
@@ -150,13 +160,12 @@ export function Choice(props: {
       <span class="choice-list" popover="manual" ref={el => { menu = el; }}>
         <Show when={!props.editable && expanded()}>
           <span class="choice-search">
-            <Icon name="search" />
-            <input ref={el => { search = el; }} type="search" aria-label={t("search")} placeholder={t("search")}
+            <input ref={el => { search = el; }} type="search" autofocus role="combobox" aria-expanded="true" aria-autocomplete="list" aria-label={t("search")} placeholder={t("search")}
               aria-controls={id} aria-activedescendant={activeId()} autocomplete="off" spellcheck={false}
               value={query()} onInput={event => show(0, event.currentTarget.value)} />
           </span>
         </Show>
-        <span class="choice-options" id={id} role="listbox" aria-label={props.label} onMouseDown={event => event.preventDefault()}>
+        <span class="choice-options" id={id} role="listbox" aria-label={props.label} onMouseDown={event => event.preventDefault()} onClick={event => event.preventDefault()}>
           <For each={expanded() ? groups() : []}>{group => (
             <span role={group.name ? "group" : undefined} aria-label={group.name}>
               <Show when={group.name}><span class="choice-group" aria-hidden="true">{group.name}</span></Show>
