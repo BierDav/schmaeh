@@ -48,6 +48,8 @@ public class SchmaehConfig(
     /** How long a release is used before it is revalidated (the server sends `max-age=60`). */
     public val revalidateAfter: Duration = 60.seconds,
     public val timeout: Duration = 4.seconds,
+    /** Stands in for what Schmäh does not offer or cannot be asked for. */
+    public val bundled: BundledTranslations? = null,
 ) {
     init {
         require(slugPattern.matches(project)) { "Invalid Schmäh project: $project" }
@@ -68,8 +70,9 @@ public class SchmaehConfig(
 /**
  * Fetches and caches Schmäh translations for one locale at a time.
  *
- * [translations] starts with the bundled source text, then switches to cached bundles and,
- * once verified, to freshly fetched ones. Failures never throw: they keep the last good state.
+ * [translations] starts with the bundled source text, then switches to cached bundles or the
+ * translations the app was built with and, once verified, to freshly fetched ones. Failures never
+ * throw: they keep the last good state.
  */
 public class SchmaehClient(
     public val config: SchmaehConfig,
@@ -80,7 +83,9 @@ public class SchmaehClient(
     private val root: String = config.baseUrl.trimEnd('/') + "/v1/projects/" + config.project.encodeURLPathPart() +
         "/channels/" + config.channel.encodeURLPathPart() + "/catalogs/" + config.catalog.digest + "/"
     private val state = MutableStateFlow(Translations(config.catalog.sourceLocale, config.catalog))
-    private val published = MutableStateFlow<Set<String>>(emptySet())
+    private val bundled = config.bundled?.takeIf { it.catalog == config.catalog.digest }
+    private val bundledLayers = HashMap<String, Layer>()
+    private val published = MutableStateFlow(offered(null))
     private val mutex = Mutex()
     private val memory = HashMap<String, Cached>()
     private var locale: String = config.catalog.sourceLocale
@@ -95,9 +100,9 @@ public class SchmaehClient(
 
     /**
      * Locales (BCP 47, sorted) that have a published bundle for this catalog, from the last
-     * validated `release.json`. Empty until the first [refresh] and when no release exists (404).
-     * Offline, it comes from the release cached in storage. A language picker usually offers
-     * [sourceLocale] plus these.
+     * validated `release.json`, and those the app was built with ([SchmaehConfig.bundled]). Only the
+     * latter until the first [refresh] and when no release exists (404). Offline, it comes from the
+     * release cached in storage. A language picker usually offers [sourceLocale] plus these.
      */
     public val availableLocales: StateFlow<Set<String>> = published.asStateFlow()
 
@@ -105,7 +110,8 @@ public class SchmaehClient(
     public suspend fun setLocale(tag: String) {
         mutex.withLock {
             locale = tag
-            if (state.value.locale != tag) state.value = Translations(tag, config.catalog)
+            // Before the network, which may be slow or missing.
+            if (state.value.locale != tag) state.value = Translations(tag, config.catalog, layers(tag) { localLayer(it) })
         }
         refresh()
     }
@@ -115,30 +121,24 @@ public class SchmaehClient(
         val tag = locale
         val fresh = !force && checkedAt?.let { it.elapsedNow() < config.revalidateAfter } == true
         // Offer the cached release's locales right away instead of after a slow or failing fetch.
-        if (release == null && published.value.isEmpty()) {
-            storedRelease()?.let { published.value = it.locales() }
-        }
+        if (release == null) storedRelease()?.let { published.value = offered(it) }
         if (!fresh) {
             when (val result = fetchRelease()) {
                 is Fetched.Ok -> {
                     release = result.value
                     checkedAt = timeSource.markNow()
-                    published.value = result.value.locales()
+                    published.value = offered(result.value)
                 }
                 Fetched.Missing -> {
                     release = Release(emptyMap())
                     checkedAt = timeSource.markNow()
-                    published.value = emptySet()
+                    published.value = offered(null)
                 }
                 // Offline before anything was fetched in this process: report the cached release.
-                is Fetched.Failed -> if (release == null) result.cached?.let { published.value = it.locales() }
+                is Fetched.Failed -> if (release == null) result.cached?.let { published.value = offered(it) }
             }
         }
-        val layers = ArrayList<Layer>()
-        for (link in localeChain(tag)) {
-            if (link == config.catalog.sourceLocale) continue
-            loadLayer(link)?.let(layers::add)
-        }
+        val layers = layers(tag) { loadLayer(it) }
         if (layers != state.value.layers || state.value.locale != tag) {
             state.value = Translations(tag, config.catalog, layers)
         }
@@ -152,19 +152,58 @@ public class SchmaehClient(
         }
     }
 
+    /** The locales of [release] and those the app was built with. */
+    private fun offered(release: Release?): Set<String> =
+        (release?.locales().orEmpty() + bundled?.locales?.keys.orEmpty()).sorted().toSet()
+
+    private inline fun layers(tag: String, load: (link: String) -> Layer?): List<Layer> =
+        localeChain(tag).filter { it != config.catalog.sourceLocale }.mapNotNull(load)
+
+    private fun storageKey(link: String): String = "schmaeh:$root:$link"
+
+    private suspend fun cachedBundle(link: String): Cached? =
+        memory[link] ?: readStorage(storageKey(link))?.let { parseCached(it, link) }?.also { memory[link] = it }
+
+    /** What the device already has: the last verified download, or else what the app was built with. */
+    private suspend fun localLayer(link: String): Layer? {
+        val withdrawn = release?.let { link !in it.bundles } == true
+        return (if (withdrawn) null else cachedBundle(link)?.layer) ?: bundledLayer(link)
+    }
+
+    private suspend fun bundledLayer(link: String): Layer? {
+        val digest = bundled?.locales?.get(link) ?: return null
+        bundledLayers[link]?.let { return it }
+        return try {
+            withTimeout(config.timeout) { bundled.read(link) }
+                ?.let { verifyBundle(Json.parseToJsonElement(it), link, digest) }
+                ?.also { bundledLayers[link] = it }
+        } catch (_: TimeoutCancellationException) {
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private suspend fun loadLayer(link: String): Layer? {
-        val key = "schmaeh:$root:$link"
-        val current = release
-        val cached = memory[link] ?: readStorage(key)?.let { parseCached(it, link) }?.also { memory[link] = it }
-        if (current == null) return cached?.layer // offline or not yet checked
+        val key = storageKey(link)
+        val current = release ?: return localLayer(link) // offline or not yet checked
+        val cached = cachedBundle(link)
         if (link !in current.bundles) {
             memory.remove(link)
             if (cached != null) removeStorage(key)
-            return null
+            return bundledLayer(link)
         }
         // A present but malformed pointer keeps the verified cache, as in the npm client.
-        val digest = current.bundles[link] ?: return cached?.layer
+        val digest = current.bundles[link] ?: return localLayer(link)
         if (cached != null && cached.revision == digest) return cached.layer
+        if (bundled?.locales?.get(link) == digest) bundledLayer(link)?.let {
+            // An older download must not win over this build when it is offline.
+            memory.remove(link)
+            if (cached != null) removeStorage(key)
+            return it
+        }
         val fetched = fetchBundle(link, digest)
         if (fetched != null) {
             val verified = Cached(digest, fetched.first)
@@ -172,7 +211,7 @@ public class SchmaehClient(
             writeStorage(key, buildJsonObject { put("revision", digest); put("bundle", fetched.second) }.toString())
             return verified.layer
         }
-        return cached?.layer
+        return localLayer(link)
     }
 
     /** Locale to bundle digest; `null` marks a locale whose pointer is malformed. */

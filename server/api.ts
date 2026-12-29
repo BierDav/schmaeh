@@ -19,14 +19,14 @@ import { cancelTranslationJob, runProjectMaintenance, translateLocaleRemaining }
 import { aiProblem, NO_AI, problemOf } from "./problems";
 import {
   channelOf, checkTexts, contextOf, entrySignature, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, previewVoice, publishLocaleBundle, recheckTexts,
-  searchTexts, sha, sortAnswers, stampVoice, suggest, textHistory, translationInput, undo, writeTexts, type Voice, type Writer,
+  searchTexts, sha, snapshotBundles, sortAnswers, stampVoice, suggest, textHistory, translationInput, unchangedMessages, undo, writeTexts, type Voice, type Writer,
 } from "./texts";
 import { createPreset, listPresets, readSamples, removePreset, updatePreset, writeSamples, type PresetInput } from "./presets";
 import { noteLanguage, putAside, readWorkspace } from "./workspace";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
 import { placeOf } from "../shared/texts";
 import { timingSafeEqual } from "node:crypto";
-import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release } from "../packages/client/src/protocol";
+import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, wellFormed, type Bundle, type Catalog, type Messages, type Release, type Snapshot } from "../packages/client/src/protocol";
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
 const fail = (error: string, status = 400) => Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
@@ -1007,6 +1007,20 @@ export function createApi(
         return row ? publicJson(request, row.body, "public, max-age=31536000, immutable") : notFound();
       }
 
+      const snapshot = /^\/v1\/projects\/([^/]+)\/channels\/([^/]+)\/snapshot$/.exec(path);
+      if (snapshot) {
+        const [, project, channel] = snapshot as unknown as [string, string, string];
+        if (!slug.test(project) || !slug.test(channel)) return notFound();
+        if (request.method !== "POST") return fail("Method not allowed", 405);
+        const value = await body(request);
+        const catalog = record(value) ? readCatalog(value.catalog) : undefined;
+        if (!catalog) return fail("Expected a v1 catalog");
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        const bundles = await snapshotBundles(db, project, channel, catalog);
+        if (!bundles) return fail(`Schmäh has no texts of a project called ${project}`, 404);
+        return data({ v: 1, catalog: sha(canonical(catalog)), bundles } satisfies Snapshot);
+      }
+
       const admin = /^\/api\/projects\/([^/]+)\/catalogs(?:\/([^/]+)(?:\/(drafts|publish|generate)(?:\/([^/]+))?)?)?$/.exec(path);
       if (!admin) return notFound();
       const [, project, revision, action, locale] = admin as unknown as [
@@ -1144,13 +1158,9 @@ export function createApi(
           if (previous && inheritFrom) {
             const prior = await releasedMessages(inheritFrom);
             if (!prior) return fail("Previous catalog has no release on this channel for this locale", 409);
-            for (const [key, translated] of Object.entries(prior)) {
-              const entry = Object.hasOwn(catalog.entries, key) ? catalog.entries[key] : undefined;
-              if (entry && Object.hasOwn(previous.entries, key) &&
-                  entrySignature(catalog, key) === entrySignature(previous, key) && compatible(entry, translated)) {
-                messages[key] = translated;
-                carried.add(key);
-              }
+            for (const [key, translated] of Object.entries(unchangedMessages(previous, catalog, prior))) {
+              messages[key] = translated;
+              carried.add(key);
             }
           }
           const current = await releasedMessages(revision);

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { latestCatalogId, loadCatalog, writeTexts } from "../server/texts";
 import { SQL } from "bun";
 import { createClient } from "../packages/client/src/index";
+import { canonical } from "../packages/client/src/protocol";
 import { main as cli } from "../cli/schmaeh";
 import { createApi } from "../server/api";
 import { getFederatedAccessToken, latestSession, maintainLogins, oauthConfig } from "../server/auth";
 import { runProjectMaintenance, syncSelfCatalog } from "../server/maintenance";
 import { AccountSettings } from "../server/settings";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { makeTranslator } from "../server/ai";
 
 if (!Bun.env.DATABASE_URL) throw new Error("DATABASE_URL is required; use a disposable database");
@@ -125,6 +126,23 @@ try {
     const tried = await presetApi(new Request(`${origin}/api/presets/try`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ name: "Oma", locale: "de-AT-x-oma", instructions: "Say du." }) }), "/api/presets/try");
     assert.deepEqual([await tried.json(), heard.locale, heard.context.instructions], [{ samples }, "de-AT-x-oma", "Say du."]);
     assert.equal((await presets()).length, before.length);
+  }
+
+  // A build ships what is published for its texts, also when it comes before its catalog. It never sees texts that are not live.
+  {
+    const snapshot = async (value: unknown, channel = "stable", of = project, status = 200) =>
+      (await (await expectStatus(await request(`/v1/projects/${of}/channels/${channel}/snapshot`, "POST", { catalog: value }, false), status)).json());
+    const known = await snapshot(revised);
+    assert.equal(known.catalog, next.catalog);
+    assert.equal(createHash("sha256").update(canonical(known.bundles["de-AT"])).digest("hex"), inherited.bundle);
+    const { "app.draft": _, ...others } = revised.entries;
+    const early = await snapshot({ ...revised, entries: { ...others, "app.greet": { kind: "template", source: "Welcome {{ person }}" }, "app.later": { kind: "text", source: "Later" } } });
+    assert.deepEqual(early.bundles["de-AT"].messages, { "app.files": "{count, plural, one {# Datei} other {# Dateien}}" });
+    assert.equal(early.bundles["de-AT"].catalog, early.catalog);
+    assert.equal((await request(`${catalogs}/${early.catalog}`)).status, 404);
+    assert.deepEqual((await snapshot(revised, "preview")).bundles, {});
+    await snapshot(revised, "stable", `${project}-unknown`, 404);
+    await snapshot({ v: 1 }, "stable", project, 400);
   }
 
   await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "preview" }), 409);
@@ -255,6 +273,9 @@ try {
   assert.deepEqual([(await state()).own.languages.length, (await state()).own.removed], [0, [{ locale: "de-AT", name: "Deutsch" }]]);
   assert.deepEqual((await ok("delivery", "languages", project)).locales, []);
   assert.equal(await live(), undefined);
+  // Nor does a new build ship a language that was removed.
+  const build = await ok("delivery", "snapshot", project, "beta", "--catalog", JSON.stringify(await ok("catalogs", "get", project, "latest")));
+  assert.equal(build.bundles["de-AT"], undefined);
   const back = (await ok("languages", "describe", project, "de-AT")).locale;
   assert.deepEqual([back.name, back.instructions, back.glossary], ["Deutsch", "Du", { File: "Datei" }]);
   assert.equal((await state()).own.languages[0].missing, 2);
@@ -396,11 +417,11 @@ try {
   await db`DELETE FROM sessions WHERE subject = ${other}`;
 
   // The running build's own catalog is the latest one of Schmäh's own project.
-  const build = "b".repeat(40);
-  await syncSelfCatalog(db, undefined, build);
-  const [own] = await db`SELECT catalog FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${build}`;
+  const ownBuild = "b".repeat(40);
+  await syncSelfCatalog(db, undefined, ownBuild);
+  const [own] = await db`SELECT catalog FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${ownBuild}`;
   assert.equal((await (await expectStatus(await request("/api/projects/schmaeh/latest"), 200)).json()).catalog, own.catalog);
-  await db`DELETE FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${build}`;
+  await db`DELETE FROM catalog_commits WHERE project = 'schmaeh' AND git_commit = ${ownBuild}`;
   console.log("PostgreSQL smoke passed: import, AI/reuse, review, immutable publication, history, report, ETag, SDK delivery, API tokens, CLI and lasting logins.");
 } finally {
   await db.begin(async tx => {

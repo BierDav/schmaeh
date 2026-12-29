@@ -55,6 +55,8 @@ Common positional function messages, including plural branches, become ICU patte
 
 The [npm client workspace](packages/client/README.md) explains how to consume published translations while keeping Heller's existing `t`, `tx`, and design-system locale signal. The [draft protocol](docs/protocol.md) defines client and admin APIs so future Kotlin and Rust SDKs can use the same data. The [Kotlin Multiplatform SDK](packages/kotlin/README.md) consumes the same data on Android, the JVM and Compose Multiplatform, and its Gradle plugin builds catalogs from Compose `strings.xml`.
 
+An app can also ship the translations that are current when CI builds it, so that it is translated before it reaches Schmäh. Native apps contain every language, and web apps load only the one they show. See [npm](packages/client/README.md#bundled-translations) and [Kotlin](packages/kotlin/README.md#bundled-translations). For anything else, `schmaeh delivery snapshot <project> <channel> --catalog @catalog.json` prints the same data.
+
 ## AI
 
 Set `CLIPROXY_URL`, `CLIPROXY_MODEL`, and a dedicated `CLIPROXY_API_KEY` to let AI translate. [CLIProxyAPI's management key](https://help.router-for.me/management/apiv8) grants administrative access; use it in CLIProxyAPI to provision a client key. Schmäh sends the client key only to the configured inference endpoint. Without AI, people can still write every text themselves.
