@@ -171,7 +171,7 @@ export function TextsPage(props: { project: string; locale: string }) {
             <div class="working failed">
               <p><strong>{tn("aiTrouble", language()!.missing)}</strong> {why().what} {t("happenedAt", { when: when(problem().at) })} {why().todo}</p>
               <div class="actions">
-                <Show when={why().help === "account"}><a class="button" href="/account#ai">{t("openAiSettings")}</a></Show>
+                <Show when={why().help === "account"}><a class="button" href="/settings#ai">{t("openAiSettings")}</a></Show>
                 <button type="button" onClick={() => void translate([{ project: project()!, language: language()! }])}>{t("tryAgain")}</button>
               </div>
             </div>

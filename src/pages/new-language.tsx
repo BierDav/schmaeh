@@ -82,7 +82,7 @@ function Picker(props: { project: string }) {
         </div>
         <For each={groups()} keyed={item => item.id} fallback={<div class="notice"><h2>{t("nothingFound", { query: query() })}</h2><p>{t("presetNoneText")}</p><div class="actions"><button type="button" class="primary" onClick={make}>{t("presetMakeNamed", { name: query().trim() })}</button></div></div>}>{item => (
           <section class="part">
-            <h2>{groupName(item().group)}<Show when={!item().group}><a href="/settings">{t("settings")}</a></Show></h2>
+            <h2>{groupName(item().group)}<Show when={!item().group}><a href="/settings#presets">{t("settings")}</a></Show></h2>
             <ul><For each={item().presets} keyed={preset => preset.id}>{preset => (
               <li><button type="button" class="row" aria-current={selected()?.id === preset().id ? "true" : undefined} onClick={() => open(preset().id)} onDblClick={() => use(preset())}>
                 <span class="row-text"><strong>{presetTitle(preset())}</strong><span class="said" lang={preset().locale} dir="auto">{preset().samples[1] ?? preset().instructions}</span></span>

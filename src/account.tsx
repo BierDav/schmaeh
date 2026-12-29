@@ -1,10 +1,11 @@
 /** What belongs to a person and not to an app: their language, Git accounts, AI connection and tokens. */
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { ActionInput } from "../shared/actions";
 import type { AuthUser, GitProvider } from "./connect-types";
 import { auth } from "./data";
 import { languages, locale, region, setLocale, t, tx } from "./i18n";
 import { callAction, pushToast } from "./live";
+import { route } from "./router";
 import { sayError } from "./text-actions";
 import { Choice } from "./choice";
 import { Dialog, Failed, Waiting } from "./ui";
@@ -123,7 +124,7 @@ function AccountLink() {
   return <Show when={auth()?.issuer} fallback={name()}>{issuer => <a href={new URL(issuer()).origin} target="_blank" rel="noreferrer">{name()}</a>}</Show>;
 }
 
-export function AccountPage() {
+export function AccountSettings() {
   const [view, setView] = createSignal<AccountView | undefined>(undefined, writes);
   const [loadError, setLoadError] = createSignal("", writes);
   const [baseUrl, setBaseUrl] = createSignal("", writes);
@@ -148,7 +149,6 @@ export function AccountPage() {
     setLoadError("");
     try {
       apply(await callAction("account.get"));
-      if (location.hash) requestAnimationFrame(() => document.querySelector(location.hash)?.scrollIntoView());
     } catch (cause) { setLoadError(cause instanceof Error ? cause.message : t("unexpectedError")); }
   }
   async function save(ai: AiPatch, message = t("settingsSaved")) {
@@ -158,82 +158,85 @@ export function AccountPage() {
   }
   const dirty = createMemo(() => { const now = view(); return Boolean(now) && (baseUrl().trim() !== now!.ai.baseUrl || model().trim() !== now!.ai.model || apiKey().trim() !== ""); });
   onSettled(() => { void load(); });
+  createEffect(() => view() && route().hash, hash => {
+    if (!hash) return;
+    const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView());
+    return () => cancelAnimationFrame(frame);
+  });
 
   return (
-    <div class="page narrow">
-      <header class="place"><h1>{t("account")}</h1></header>
-      <Show when={view()} fallback={<Show when={loadError()} fallback={<Waiting />}><Failed what={loadError()} retry={() => void load()} /></Show>}>
-        {current => (
-          <>
-            <section class="setting">
-              <div class="person">
-                <Show when={current().user.picture} fallback={<span class="avatar large" aria-hidden="true">{(current().user.name || current().user.username || current().user.email || "S").slice(0, 1).toUpperCase()}</span>}>
-                  {src => <img class="avatar large" src={src()} alt="" width="56" height="56" />}
-                </Show>
-                <div>
-                  <p><strong>{current().user.name || current().user.username || current().user.sub}</strong></p>
-                  <p class="hint">{current().user.email}</p>
-                  <p class="hint">{t("signedInWith", { provider: provider() })}</p>
-                </div>
-              </div>
-              <p class="sentence">{tx("speaks", { language: <Choice label={t("language")} value={locale()} options={Object.entries(languages())} onChoose={tag => chooseUiLocale(tag, true)} /> })}</p>
-            </section>
-
-            <section class="setting" id="ai">
-              <h2>{t("aiTitle")}</h2>
-              <p class="sentence">
-                <Show when={current().ai.source === "account"}>{t("aiOwn", { host: host(current().ai.baseUrl), model: current().ai.effectiveModel })}</Show>
-                <Show when={current().ai.source === "server"}>{t("aiServer", { host: current().ai.server.host, model: current().ai.effectiveModel })}</Show>
-                <Show when={current().ai.source === "none"}>{t("aiNone")}</Show>
-              </p>
-              <Show when={current().ai.baseUrl && !current().ai.hasApiKey}><p class="trouble">{t("aiKeyMissing")}</p></Show>
-              <Show when={editing() || current().ai.baseUrl || current().ai.hasApiKey || current().ai.model || current().ai.source === "none"} fallback={<div class="actions"><button type="button" onClick={() => setEditing(true)}>{t("aiUseOwn")}</button></div>}>
-              <form onSubmit={event => {
-                event.preventDefault();
-                void save({ aiBaseUrl: baseUrl().trim(), aiModel: model().trim(), ...(apiKey().trim() ? { aiApiKey: apiKey().trim() } : {}) });
-              }}>
-                <label>{t("aiUrl")}
-                  <input type="url" value={baseUrl()} onInput={event => setBaseUrl(event.currentTarget.value)} placeholder={current().ai.server.host ? `https://${current().ai.server.host}/v1` : "https://ai.example.com/v1"} autocomplete="off" spellcheck={false} />
-                </label>
-                <p class="hint">{t("aiUrlHint")}</p>
-                <div class="pair">
-                  <label>{t("aiKey")}
-                    <input
-                      type="password" value={apiKey()} onInput={event => setApiKey(event.currentTarget.value)} disabled={!current().ai.canStoreApiKey}
-                      placeholder={current().ai.hasApiKey ? t("aiKeySaved", { hint: current().ai.apiKeyHint }) : t("aiKeyNeeded")} autocomplete="new-password" spellcheck={false}
-                    />
-                  </label>
-                  <label>{t("aiModel")}
-                    <Choice editable label={t("aiModel")} value={model()} onChoose={setModel}
-                      options={models().map(name => [name, name])} placeholder={current().ai.server.model} />
-                  </label>
-                </div>
-                <Show when={!current().ai.canStoreApiKey}><p class="hint">{t("aiKeyDisabled")}</p></Show>
-                <div class="actions">
-                  <button type="submit" class="primary" disabled={saving() || !dirty()}>{t("save")}</button>
-                  <Show when={current().ai.hasApiKey}><button type="button" disabled={saving()} onClick={() => void save({ aiApiKey: "" }, t("aiKeyRemoved"))}>{t("aiRemoveKey")}</button></Show>
-                  <Show when={current().ai.baseUrl || current().ai.model || current().ai.hasApiKey} fallback={<Show when={editing()}><button type="button" onClick={() => apply(current())}>{t("cancel")}</button></Show>}><button type="button" disabled={saving()} onClick={() => void save({ aiBaseUrl: "", aiApiKey: "", aiModel: "" })}>{t("aiUseServer")}</button></Show>
-                </div>
-              </form>
+    <Show when={view()} fallback={<Show when={loadError()} fallback={<Waiting />}><Failed what={loadError()} retry={() => void load()} /></Show>}>
+      {current => (
+        <>
+          <section class="setting" id="account">
+            <h2>{t("account")}</h2>
+            <div class="person">
+              <Show when={current().user.picture} fallback={<span class="avatar large" aria-hidden="true">{(current().user.name || current().user.username || current().user.email || "S").slice(0, 1).toUpperCase()}</span>}>
+                {src => <img class="avatar large" src={src()} alt="" width="56" height="56" />}
               </Show>
-            </section>
+              <div>
+                <p><strong>{current().user.name || current().user.username || current().user.sub}</strong></p>
+                <p class="hint">{current().user.email}</p>
+                <p class="hint">{t("signedInWith", { provider: provider() })}</p>
+              </div>
+            </div>
+            <p class="sentence">{tx("speaks", { language: <Choice label={t("language")} value={locale()} options={Object.entries(languages())} onChoose={tag => chooseUiLocale(tag, true)} /> })}</p>
+          </section>
 
-            <section class="setting">
-              <h2>{t("gitAccounts")}</h2>
-              <ul class="accounts">
-                <For each={["gitea", "github"] as GitProvider[]}>{kind => (
-                  <li><strong>{kind === "gitea" ? "Gitea" : "GitHub"}</strong>
-                    <Show when={current().user.linkedAccounts?.[kind]} fallback={<span class="hint">{t("notLinked")}</span>}>{account => <span>{account().username || account().userId}, {host(account().host)}</span>}</Show>
-                  </li>
-                )}</For>
-              </ul>
-              <Show when={!current().user.linkedAccounts?.gitea || !current().user.linkedAccounts?.github}><p class="hint">{tx("linkHint", { account: <AccountLink /> })}</p></Show>
-            </section>
+          <section class="setting" id="ai">
+            <h2>{t("aiTitle")}</h2>
+            <p class="sentence">
+              <Show when={current().ai.source === "account"}>{t("aiOwn", { host: host(current().ai.baseUrl), model: current().ai.effectiveModel })}</Show>
+              <Show when={current().ai.source === "server"}>{t("aiServer", { host: current().ai.server.host, model: current().ai.effectiveModel })}</Show>
+              <Show when={current().ai.source === "none"}>{t("aiNone")}</Show>
+            </p>
+            <Show when={current().ai.baseUrl && !current().ai.hasApiKey}><p class="trouble">{t("aiKeyMissing")}</p></Show>
+            <Show when={editing() || current().ai.baseUrl || current().ai.hasApiKey || current().ai.model || current().ai.source === "none"} fallback={<div class="actions"><button type="button" onClick={() => setEditing(true)}>{t("aiUseOwn")}</button></div>}>
+            <form onSubmit={event => {
+              event.preventDefault();
+              void save({ aiBaseUrl: baseUrl().trim(), aiModel: model().trim(), ...(apiKey().trim() ? { aiApiKey: apiKey().trim() } : {}) });
+            }}>
+              <label>{t("aiUrl")}
+                <input type="url" value={baseUrl()} onInput={event => setBaseUrl(event.currentTarget.value)} placeholder={current().ai.server.host ? `https://${current().ai.server.host}/v1` : "https://ai.example.com/v1"} autocomplete="off" spellcheck={false} />
+              </label>
+              <p class="hint">{t("aiUrlHint")}</p>
+              <div class="pair">
+                <label>{t("aiKey")}
+                  <input
+                    type="password" value={apiKey()} onInput={event => setApiKey(event.currentTarget.value)} disabled={!current().ai.canStoreApiKey}
+                    placeholder={current().ai.hasApiKey ? t("aiKeySaved", { hint: current().ai.apiKeyHint }) : t("aiKeyNeeded")} autocomplete="new-password" spellcheck={false}
+                  />
+                </label>
+                <label>{t("aiModel")}
+                  <Choice editable label={t("aiModel")} value={model()} onChoose={setModel}
+                    options={models().map(name => [name, name])} placeholder={current().ai.server.model} />
+                </label>
+              </div>
+              <Show when={!current().ai.canStoreApiKey}><p class="hint">{t("aiKeyDisabled")}</p></Show>
+              <div class="actions">
+                <button type="submit" class="primary" disabled={saving() || !dirty()}>{t("save")}</button>
+                <Show when={current().ai.hasApiKey}><button type="button" disabled={saving()} onClick={() => void save({ aiApiKey: "" }, t("aiKeyRemoved"))}>{t("aiRemoveKey")}</button></Show>
+                <Show when={current().ai.baseUrl || current().ai.model || current().ai.hasApiKey} fallback={<Show when={editing()}><button type="button" onClick={() => apply(current())}>{t("cancel")}</button></Show>}><button type="button" disabled={saving()} onClick={() => void save({ aiBaseUrl: "", aiApiKey: "", aiModel: "" })}>{t("aiUseServer")}</button></Show>
+              </div>
+            </form>
+            </Show>
+          </section>
 
-            <ApiTokens />
-          </>
-        )}
-      </Show>
-    </div>
+          <section class="setting">
+            <h2>{t("gitAccounts")}</h2>
+            <ul class="accounts">
+              <For each={["gitea", "github"] as GitProvider[]}>{kind => (
+                <li><strong>{kind === "gitea" ? "Gitea" : "GitHub"}</strong>
+                  <Show when={current().user.linkedAccounts?.[kind]} fallback={<span class="hint">{t("notLinked")}</span>}>{account => <span>{account().username || account().userId}, {host(account().host)}</span>}</Show>
+                </li>
+              )}</For>
+            </ul>
+            <Show when={!current().user.linkedAccounts?.gitea || !current().user.linkedAccounts?.github}><p class="hint">{tx("linkHint", { account: <AccountLink /> })}</p></Show>
+          </section>
+
+          <ApiTokens />
+        </>
+      )}
+    </Show>
   );
 }

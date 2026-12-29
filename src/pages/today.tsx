@@ -135,7 +135,7 @@ function ItemRow(props: { item: Item; named: boolean; aside?: boolean; /** Somet
           <p>{why.what} {t("happenedAt", { when: when(item.trouble.at) })} {more ? "" : parent ? t("seeInstead", { language: parent.name }) : t("seeEnglish")} {why.todo}</p>
           <div class="actions">
             <Show when={why.help === "account"} fallback={<button type="button" class="primary" disabled={busy()} onClick={() => act(() => translate(item.places))}>{t("tryAgain")}</button>}>
-              <a class="button primary" href="/account#ai">{t("openAiSettings")}</a>
+              <a class="button primary" href="/settings#ai">{t("openAiSettings")}</a>
               <button type="button" disabled={busy()} onClick={() => act(() => translate(item.places))}>{t("tryAgain")}</button>
             </Show>
             <Show when={item.places.length === 1}><a class="button" href={roundUrl(item.places[0]!.project.project, item.places[0]!.language.locale, "missing")}>{t("writeYourself")}</a></Show>

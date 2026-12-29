@@ -36,12 +36,19 @@ try {
   };
   await page.route("**/api/account/models", (route: any) =>
     route.fulfill({ json: { models: ["alpha", "echo", "echo2", "kaffeehaus-7b"] } }));
-  await visit("/account");
+  await visit("/account#ai");
+  assert.ok(page.url().endsWith("/settings#ai"));
+  assert.equal(await page.locator("h1").innerText(), "Settings");
+  assert.ok(await page.locator("#ai").evaluate((el: Element) => Math.abs(el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).scrollMarginTop)) < 1));
+  assert.equal(await page.locator("#account, #tokens, #presets").count(), 3);
+  await visit("/settings");
   const language = pick("Language of Schmäh");
   await language.click();
   await checkList("language");
   const search = page.locator(".choice-search input");
   assert.ok(await search.evaluate((el: Element) => el === document.activeElement));
+  assert.equal(await page.locator(".choice-search svg").count(), 0);
+  assert.equal((await search.boundingBox()).x, (await list.locator('[role="option"] > span').first().boundingBox()).x);
   await search.fill("unknown");
   assert.equal(await list.getByRole("option").count(), 0);
   await page.locator(".choice-empty").waitFor();
@@ -60,6 +67,7 @@ try {
   await model.fill("kaffee");
   await option("kaffeehaus-7b").click();
   assert.equal(await model.inputValue(), "kaffeehaus-7b");
+  await list.waitFor({ state: "hidden" });
   await model.fill("my-other-model");
   assert.equal(await list.count(), 0);
   assert.equal(await model.inputValue(), "my-other-model");
@@ -103,6 +111,14 @@ try {
   assert.ok(await page.locator(".profile[open]").count());
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".profile[open]").count(), 0);
+  await page.locator(".profile > summary").click();
+  await page.locator(".profile a").click();
+  await page.locator("#presets").waitFor();
+  assert.ok(page.url().endsWith("/settings"));
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.locator(".palette input").fill("account");
+  await page.locator(".palette .found-name", { hasText: "Settings" }).waitFor();
+  await page.keyboard.press("Escape");
 
   await page.setViewportSize({ width: 375, height: 700 });
   await page.emulateMedia({ colorScheme: "light" });

@@ -728,36 +728,51 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 .icon-setting > div { display: grid; gap: .2rem; }
 .sentence { max-width: 40rem; font-size: 1.5rem; line-height: 1.8; font-weight: 500; letter-spacing: -.01em; }
 .choice {
-  display: inline-flex; vertical-align: baseline; max-width: 100%; min-height: 0; gap: .4em; padding: .08em .4em; border: 0;
-  border-radius: .35rem .35rem .15rem .15rem; border-bottom: 2px solid color-mix(in srgb, var(--enamel-ink) 45%, transparent);
-  background: var(--enamel-wash); color: var(--enamel-ink); font: inherit; line-height: 1.4; letter-spacing: inherit; text-align: start;
+  display: inline-flex; align-items: center; vertical-align: baseline; max-width: 100%; min-height: 0;
+  gap: .35em; padding: .08em .4em; border: 0; border-radius: .35rem; background: var(--enamel-wash);
+  color: var(--enamel-ink); font: inherit; line-height: 1.4; letter-spacing: inherit; text-align: start;
 }
 .choice > span { min-width: 0; overflow-wrap: anywhere; }
 .choice > .icon { width: .8em; height: .8em; transition: transform var(--ease); }
 .choice[aria-expanded=true] > .icon { transform: rotate(180deg); }
-.choice:hover:not(:disabled), .choice[aria-expanded=true] { background: color-mix(in srgb, var(--enamel-ink) 20%, var(--paper)); }
+.choice:hover:not(:disabled), .choice[aria-expanded=true] { background: color-mix(in srgb, var(--enamel-ink) 16%, var(--paper)); }
 .choice-field { display: grid; gap: .35rem; min-width: 0; font-size: .9375rem; font-weight: 500; }
-.choice-field .choice { width: 100%; border-radius: 6px; min-height: 2.75rem; justify-content: space-between; padding: .55rem .75rem; font-size: 1rem; font-weight: 400; color: var(--ink); background: var(--paper); border: 1px solid var(--line-strong); }
-.choice-field .choice[aria-expanded=true] { border-color: var(--focus); }
+.choice-field .choice { width: 100%; min-height: 2.75rem; justify-content: space-between; padding: .55rem .75rem; font-size: 1rem; font-weight: 400; color: var(--ink); background: var(--paper); border: 1px solid var(--line-strong); }
+.choice-field .choice > .icon { width: 1rem; height: 1rem; color: var(--slate); }
+.choice-field .choice:hover:not(:disabled), .choice-field .choice[aria-expanded=true] { background: var(--sunk); }
 .choice-list {
-  position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(26rem, 100vw - 20px); overflow: hidden; overscroll-behavior: contain;
-  border: 1px solid var(--line-strong); border-radius: .75rem; padding: .35rem; background: var(--paper); box-shadow: var(--lift);
-  color: var(--ink); font: 400 1rem/1.35 var(--sans); letter-spacing: normal; text-align: start; scroll-padding: .35rem;
+  --inset: .3125rem;
+  --indent: .5625rem;
+  position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(26rem, 100vw - 20px);
+  overflow: hidden; overscroll-behavior: contain; padding: var(--inset);
+  border: 1px solid color-mix(in srgb, var(--ink) 15%, var(--paper)); border-radius: .75rem;
+  background: var(--paper); box-shadow: var(--lift); color: var(--ink);
+  font: 400 1rem/1.35 var(--sans); letter-spacing: normal; text-align: start;
 }
-.choice-search { display: flex; flex: none; align-items: center; gap: .55rem; margin-bottom: .35rem; padding: 0 .65rem .25rem; color: var(--slate); border-bottom: 1px solid var(--line); }
-.choice-search input[type=search] { min-width: 0; min-height: 2.4rem; padding: .3rem 0; font: inherit; color: var(--ink); background: transparent; outline: 0; border: 0; }
-.choice-list:focus-within { border-color: var(--focus); }
-.choice-options { display: block; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding: .25rem; }
-.choice-empty { padding: .65rem; color: var(--slate); overflow-wrap: anywhere; }
 .choice-list:popover-open { display: flex; flex-direction: column; animation: choice-open 140ms ease-out; }
 @keyframes choice-open { from { opacity: 0; transform: translateY(-.2rem); } }
-.choice-list [role=option] { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.6rem; padding: .5rem .7rem; border-radius: .45rem; overflow-wrap: anywhere; cursor: pointer; }
-.choice-list [role=option] > span { min-width: 0; }
-.choice-list [aria-selected=true] { color: var(--enamel-ink); font-weight: 600; }
-.choice-list [data-active] { background: var(--enamel-wash); }
-.choice-group { display: block; padding: .5rem .7rem .25rem; font-size: .875rem; font-weight: 500; color: var(--slate); }
+.choice-search {
+  flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--line);
+  margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--inset); padding-inline: calc(var(--inset) + var(--indent));
+}
+.choice-search input[type=search] {
+  appearance: none; min-width: 0; min-height: 2.625rem; padding: 0; border: 0; outline: 0;
+  background: transparent; color: var(--ink); caret-color: var(--ink); font: inherit;
+}
+.choice-search input::-webkit-search-cancel-button { appearance: none; }
+.choice-options { display: block; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding: .25rem; }
+.choice-options > span, .choice-group { display: block; }
+.choice-list [role=option] {
+  display: grid; grid-template-columns: minmax(0, 1fr) 1rem; gap: 1rem; align-items: center;
+  min-height: 2.25rem; padding: .4rem var(--indent); border-radius: .4375rem; overflow-wrap: anywhere; cursor: pointer;
+}
+.choice-list [aria-selected=true] { font-weight: 500; }
+.choice-list [data-active] { background: color-mix(in srgb, var(--ink) 8%, var(--paper)); }
+.choice-list [role=option] .icon { justify-self: center; }
+.choice-empty { padding: .65rem var(--indent); color: var(--slate); overflow-wrap: anywhere; }
+.choice-group { padding: .5rem var(--indent) .25rem; font-size: .875rem; font-weight: 500; color: var(--slate); }
 .choice-options > span + span .choice-group { margin-top: .3rem; padding-top: .75rem; border-top: 1px solid var(--line); }
-@media (hover: none) { .choice-list [role=option] { min-height: 2.9rem; } }
+@media (pointer: coarse) { .choice-list [role=option], .choice-search input[type=search] { min-height: 2.75rem; } }
 .setting form { display: grid; gap: 1rem; margin-top: .4rem; }
 .keys-list { font: .875rem/1.7 var(--mono); overflow-wrap: anywhere; }
 .person { display: flex; align-items: center; gap: 1rem; margin-bottom: .4rem; }

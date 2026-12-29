@@ -712,7 +712,6 @@
   "toneCalm": "Sachlich|Ruhig und sachlich, keine Rufzeichen.",
   "toneEasy": "Einfache Wörter|Einfache Wörter, die eine Zehnjährige kennt.",
   "toneFormal": "Höflich|Höflich, wie zu jemandem, den man gerade erst kennenlernt.",
-  "settingsElsewhere": "Deine Sprache, die Verbindung zur KI und deine Tokens sind in deinem {{ account }}.",
   "factVoice": "Anweisungen für die KI",
   "presetBuiltIn": "Mitgelieferte Vorlage",
   "presetSharing": "Alle im Arbeitsbereich können diese Vorlage verwenden und ändern.",
