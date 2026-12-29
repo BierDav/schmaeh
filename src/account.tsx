@@ -39,7 +39,7 @@ export function chooseUiLocale(tag: string, signedIn: boolean) {
 const host = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 const day = (value: string) => new Date(value).toLocaleDateString(region(), { day: "numeric", month: "long", year: "numeric" });
 
-function ApiTokens() {
+function ApiTokens(props: { onReady: () => void }) {
   const [tokens, setTokens] = createSignal<ApiToken[]>([], writes);
   const [name, setName] = createSignal("", writes);
   const [expiry, setExpiry] = createSignal("365", writes);
@@ -73,7 +73,7 @@ function ApiTokens() {
       if (created()?.id === token.id) setCreated(undefined);
     });
   };
-  onSettled(() => { void run(async () => {}); });
+  onSettled(() => { void run(async () => {}).then(props.onReady); });
 
   return (
     <section class="setting" id="tokens">
@@ -126,6 +126,7 @@ function AccountLink() {
 
 export function AccountSettings() {
   const [view, setView] = createSignal<AccountView | undefined>(undefined, writes);
+  const [tokensReady, setTokensReady] = createSignal(false, writes);
   const [loadError, setLoadError] = createSignal("", writes);
   const [baseUrl, setBaseUrl] = createSignal("", writes);
   const [apiKey, setApiKey] = createSignal("", writes);
@@ -158,7 +159,12 @@ export function AccountSettings() {
   }
   const dirty = createMemo(() => { const now = view(); return Boolean(now) && (baseUrl().trim() !== now!.ai.baseUrl || model().trim() !== now!.ai.model || apiKey().trim() !== ""); });
   onSettled(() => { void load(); });
-  createEffect(() => view() && route().hash, hash => {
+  createEffect(() => {
+    const hash = route().hash;
+    // Presets sit below the token list, which loads after the account.
+    if (hash === "#presets") return tokensReady() && hash;
+    return view() && hash;
+  }, hash => {
     if (!hash) return;
     const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView());
     return () => cancelAnimationFrame(frame);
@@ -234,7 +240,7 @@ export function AccountSettings() {
             <Show when={!current().user.linkedAccounts?.gitea || !current().user.linkedAccounts?.github}><p class="hint">{tx("linkHint", { account: <AccountLink /> })}</p></Show>
           </section>
 
-          <ApiTokens />
+          <ApiTokens onReady={() => setTokensReady(true)} />
         </>
       )}
     </Show>

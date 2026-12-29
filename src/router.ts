@@ -27,10 +27,11 @@ export function lastPlace(project: string, locale: string): string {
 export function go(to: string, options: { replace?: boolean } = {}) {
   const url = new URL(to, location.origin);
   if (url.pathname === location.pathname && url.search === location.search && url.hash === location.hash) return;
+  const leavingSection = location.hash && !url.hash && !url.search;
   history[options.replace ? "replaceState" : "pushState"]({}, "", url.pathname + url.search + url.hash);
   const next = read();
   setRoute(next);
-  if (!options.replace && next.path !== lastPath) scrollTo({ top: 0 });
+  if (!options.replace && (next.path !== lastPath || leavingSection)) scrollTo({ top: 0 });
   remember(next);
 }
 
