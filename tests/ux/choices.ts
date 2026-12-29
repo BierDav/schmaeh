@@ -36,6 +36,26 @@ try {
   };
   await page.route("**/api/account/models", (route: any) =>
     route.fulfill({ json: { models: ["alpha", "echo", "echo2", "kaffeehaus-7b"] } }));
+  // Let the account render before the token list pushes Presets down.
+  await page.route("**/api/account/tokens", async (route: any) => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const tokens = Array.from({ length: 10 }, (_, id) => ({ id: String(id), name: `CLI ${id}`, hint: "example" }));
+    await route.fulfill({ json: { tokens } });
+  }, { times: 1 });
+  await visit("/settings#presets");
+  assert.equal(await page.locator(".tokens li").count(), 10);
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/settings-presets.png" });
+  const heading = await page.locator("#presets h2").boundingBox();
+  assert.ok(heading.y >= 0 && heading.y + heading.height <= page.viewportSize().height);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.locator(".palette input").fill("account");
+  await page.locator(".palette .found-name", { hasText: "Settings" }).waitFor();
+  await page.keyboard.press("Enter");
+  await quiet(page);
+  assert.ok(page.url().endsWith("/settings"));
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/settings-account.png" });
+  assert.equal(await page.evaluate(() => scrollY), 0);
+
   await visit("/account#ai");
   assert.ok(page.url().endsWith("/settings#ai"));
   assert.equal(await page.locator("h1").innerText(), "Settings");
@@ -115,10 +135,6 @@ try {
   await page.locator(".profile a").click();
   await page.locator("#presets").waitFor();
   assert.ok(page.url().endsWith("/settings"));
-  await page.keyboard.press("ControlOrMeta+k");
-  await page.locator(".palette input").fill("account");
-  await page.locator(".palette .found-name", { hasText: "Settings" }).waitFor();
-  await page.keyboard.press("Escape");
 
   await page.setViewportSize({ width: 375, height: 700 });
   await page.emulateMedia({ colorScheme: "light" });
