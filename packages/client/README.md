@@ -29,12 +29,35 @@ locale signal. Existing `t`, `tx`, source function calls and key types still
 work. Missing entries use the original bundled dictionary. An optional
 `storage` argument supports previously verified bundles across reloads.
 
+## Bundled translations
+
+Without them, an app shows its source texts until Schmäh answers. To ship the current translations with the app, let CI download them before the build:
+
+```sh
+schmaeh-extract-heller --repo . --ref HEAD --format import > catalog.json # or your own v1 catalog
+schmaeh-bundle --url https://translations.example --project heller --catalog catalog.json --out src/translations
+```
+
+The command needs no token. It also works before Schmäh has imported the commit: texts that did not change have their translations. It fails when Schmäh cannot be reached, so a release never goes out without them by accident. Ignore the directory in Git, and run `schmaeh-bundle --empty --out src/translations` for local development, which uses no network.
+
+```ts
+import { bundled } from "./translations/index.js";
+
+const client = createClient({ baseUrl, project, channel, catalog: sourceCatalogDigest, bundled });
+
+show(await client.loadLocalLayers(locale)); // at once: the last download, or what the build has
+show(await client.loadLayers(locale));      // then what is published now
+```
+
+Each language is a module behind a dynamic `import()`, which bundlers turn into a chunk of its own. On the web, a browser loads only the language it shows. An app that packages its web build, such as with Tauri or Capacitor, contains all of them. The digest in `bundled` must be the one passed as `catalog`; otherwise the client ignores the translations, since they belong to other texts.
+
 ## Published languages
 
 `await client.availableLocales({ signal })` returns the sorted locales that have a published
 bundle for this catalog, for example to fill a language picker together with your source locale.
 It is `[]` when nothing is published (`404`). When the release cannot be fetched, it returns the
-list from the last release seen with the same `storage`, or `[]` without one.
+list from the last release seen with the same `storage`, or `[]` without one. Languages in `bundled`
+are always in the list.
 
 ## Function messages
 

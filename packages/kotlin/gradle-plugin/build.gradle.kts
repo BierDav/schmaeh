@@ -25,4 +25,5 @@ gradlePlugin {
 
 tasks.test {
     systemProperty("schmaeh.fixtures", rootProject.projectDir.resolve("../../tests/fixtures").canonicalPath)
+    systemProperty("schmaeh.kotlin", libs.versions.kotlin.get())
 }

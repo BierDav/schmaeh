@@ -8,7 +8,7 @@ It speaks the same protocol as the npm client in [`packages/client`](../client/R
 | --- | --- | --- |
 | `runtime` | `io.github.bierdav.schmaeh:runtime` | Fetching, ETag revalidation, offline cache, locale fallback, ICU formatting (JVM, Android, iOS, macOS, wasmJs, JS) |
 | `compose` | `io.github.bierdav.schmaeh:compose` | `schmaehString(Res.string.x)` / `schmaehPluralString(Res.plurals.x, n)` for Compose Multiplatform |
-| `gradle-plugin` | plugin id `io.github.bierdav.schmaeh` | Converts `composeResources/values/strings.xml` into a v1 catalog, generates `SchmaehCatalog`, uploads the catalog |
+| `gradle-plugin` | plugin id `io.github.bierdav.schmaeh` | Converts `composeResources/values/strings.xml` into a v1 catalog, generates `SchmaehCatalog`, uploads the catalog, bundles translations |
 
 ## Install
 
@@ -90,6 +90,37 @@ SCHMAEH_ADMIN_TOKEN=… ./gradlew uploadSchmaehCatalog
 The token is read from the environment only. The git commit comes from `-Pschmaeh.gitCommit`,
 `GITHUB_SHA`, or `git rev-parse HEAD`.
 
+## Bundled translations
+
+Without them, an app shows its source strings until it has reached Schmäh once. To ship the current
+translations, let CI bundle them:
+
+```kotlin
+schmaeh {
+    // …
+    bundleTranslations = providers.environmentVariable("CI").isPresent
+}
+```
+
+and pass the generated `schmaehTranslations` to the client:
+
+```kotlin
+SchmaehConfig(/* … */ bundled = schmaehTranslations)
+```
+
+`bundleSchmaehTranslations` then runs before compilation. It sends the catalog to Schmäh and gets the
+published translations of these strings. It needs no token, and Schmäh does not need to have imported
+the commit yet: strings that did not change have their translations. If Schmäh cannot be reached, the
+build fails, so a release never goes out without them by accident. With `false`, `schmaehTranslations`
+is empty and the build needs no network. If `bundleTranslations` is not set, nothing is generated.
+
+- **Android, iOS, macOS and JVM** have every language compiled in, and work offline from the first start.
+- **wasmJs and JS** get one file per language, `schmaeh/<locale>.<digest>.json`, in the resources of the
+  module. A browser loads only the languages it shows, relative to the page's base URL. Apply the plugin
+  in the module that builds the web app, because Kotlin does not copy the resources of other modules.
+
+Published translations replace bundled ones as soon as the client has them.
+
 ## Runtime
 
 ```kotlin
@@ -99,6 +130,7 @@ val client = SchmaehClient(
         project = SchmaehCatalog.PROJECT,
         channel = SchmaehCatalog.CHANNEL,
         catalog = Catalog.parse(SchmaehCatalog.JSON),
+        bundled = schmaehTranslations, // with bundleTranslations, see above
     ),
     http = HttpClient(),
     storage = defaultStorage("my-app"), // JVM, Apple, web; Android: defaultStorage(context)
@@ -127,8 +159,8 @@ instead, as with the npm client.
 so the first frame never waits for the network. For each key it walks the RFC 4647 lookup chain
 (`de-AT-x-formal` → `de-AT-x-formal`, `de-AT`, `de`) down to the source, ignores unknown keys and
 values whose placeholders or ICU branches don't match the catalog, and formats with the source
-when a translation fails. A release 404 means "no translations"; network errors keep the cached
-bundle. Bundles are verified against their digest before they are used or stored.
+when a translation fails. A release 404 means "no published translations"; network errors keep the cached
+bundle. Bundled translations stand in for a language that Schmäh does not offer or that was never downloaded. Bundles are verified against their digest before they are used or stored.
 
 Storage is pluggable (`SchmaehStorage`). `defaultStorage` is provided on JVM, Apple (iOS/macOS) and
 web targets with the same signature, `defaultStorage(app: String)`; Android takes a `Context`
@@ -144,7 +176,7 @@ On Android, the `actual` passes in the application `Context`.
 
 `client.availableLocales` is a `StateFlow<Set<String>>` of the locales (sorted BCP 47 tags) that
 have a published bundle for this catalog, taken from the last valid `release.json`. It is empty
-before the first refresh and when nothing is published (404). Offline, it comes from the release
+before the first refresh and when nothing is published (404), apart from bundled languages. Offline, it comes from the release
 cached in storage. `client.sourceLocale` is the locale of the bundled strings. A language picker
 offers both, so it follows what is actually published:
 

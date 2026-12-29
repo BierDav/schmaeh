@@ -97,6 +97,41 @@ export async function publishLocaleBundle(db: SQL, project: string, channel: str
   return rows.length;
 }
 
+/** Of [messages], published for [previous], those whose text is the same in [catalog]. */
+export function unchangedMessages(previous: Catalog, catalog: Catalog, messages: Messages): Messages {
+  return Object.fromEntries(Object.entries(messages).filter(([key, value]) =>
+    Object.hasOwn(catalog.entries, key) && Object.hasOwn(previous.entries, key) &&
+    entrySignature(catalog, key) === entrySignature(previous, key) && compatible(catalog.entries[key]!, value)));
+}
+
+/**
+ * The published translations a build with [catalog] starts with. A build often comes before its texts were imported from Git:
+ * then each language has what the last version of the app that has it says, where the text is still the same.
+ * Undefined for a project without any texts.
+ */
+export async function snapshotBundles(db: SQL, project: string, channel: string, catalog: Catalog): Promise<Record<string, Bundle> | undefined> {
+  if (!await latestCatalogId(db, project)) return;
+  const catalogId = sha(canonical(catalog));
+  const rows = await db`SELECT latest.locale, latest.catalog, b.body FROM (
+      SELECT DISTINCT ON (locale) project, channel, catalog, locale, digest FROM releases r
+      WHERE project = ${project} AND channel = ${channel}
+        AND NOT EXISTS (SELECT FROM project_locales l WHERE l.project = r.project AND l.locale = r.locale AND l.removed_at IS NOT NULL)
+      ORDER BY locale, catalog = ${catalogId} DESC,
+        (SELECT max(imported_at) FROM catalog_commits c WHERE c.project = r.project AND c.catalog = r.catalog) DESC NULLS LAST, catalog
+    ) latest JOIN bundles b USING (project, channel, catalog, locale, digest) ORDER BY latest.locale` as { locale: string; catalog: string; body: string }[];
+  const sources = new Map<string, Catalog>();
+  const bundles: Record<string, Bundle> = {};
+  for (const row of rows) {
+    let { messages } = JSON.parse(row.body) as Bundle;
+    if (row.catalog !== catalogId) {
+      if (!sources.has(row.catalog)) sources.set(row.catalog, (await loadCatalog(db, project, row.catalog))!);
+      messages = unchangedMessages(sources.get(row.catalog)!, catalog, messages);
+    }
+    if (Object.keys(messages).length) bundles[row.locale] = { v: 1, catalog: catalogId, locale: row.locale, messages };
+  }
+  return bundles;
+}
+
 export async function channelOf(db: SQL, project: string): Promise<string> {
   const [conn] = await db`SELECT default_channel FROM project_connections WHERE project = ${project}`;
   return (conn?.default_channel as string) || "stable";

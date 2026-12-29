@@ -2,9 +2,15 @@ import { localizedFunction, type FunctionBinding } from "./icu.js";
 import { canonical, compatible, digest, localeTag, placeholders, record, safePart, slug, type Bundle, type Entry, type Messages } from "./protocol.js";
 
 export type { FunctionBinding, IcuArgument, IcuEntry } from "./icu.js";
-export type { Bundle, Catalog, Entry, Messages, Release } from "./protocol.js";
+export type { Bundle, Catalog, Entry, Messages, Release, Snapshot } from "./protocol.js";
 
 export type LocaleLayer = { locale: string; messages: Messages };
+
+/** The translations `schmaeh-bundle` put into this build. Each language is its own chunk and loads only when it is used. */
+export type BundledTranslations = {
+  catalog: string;
+  locales: Record<string, { revision: string; load: () => Promise<{ default: Messages }> }>;
+};
 
 export type ClientOptions = {
   baseUrl: string;
@@ -13,6 +19,8 @@ export type ClientOptions = {
   catalog: string;
   fetch?: typeof fetch;
   storage?: Pick<Storage, "getItem" | "setItem">;
+  /** Stands in for what Schmäh does not offer or cannot be asked for. Ignored when it was made for another catalog. */
+  bundled?: BundledTranslations;
 };
 
 export function createClient(options: ClientOptions) {
@@ -26,6 +34,15 @@ export function createClient(options: ClientOptions) {
   root.pathname = root.pathname.replace(/\/$/, "") + `/v1/projects/${options.project}/channels/${options.channel}/catalogs/${options.catalog}/`;
   const memory = new Map<string, Messages>();
   const fetcher = options.fetch ?? globalThis.fetch;
+  const bundled = options.bundled?.catalog === options.catalog ? options.bundled.locales : {};
+
+  async function loadBundled(locale: string): Promise<Messages | undefined> {
+    if (!Object.hasOwn(bundled, locale)) return;
+    try {
+      const { default: messages } = await bundled[locale]!.load();
+      return acceptBundle({ v: 1, catalog: options.catalog, locale, messages }, locale).messages;
+    } catch { /* A chunk may be gone after a new deployment. */ }
+  }
 
   function acceptBundle(bundle: unknown, locale: string): Bundle {
     if (!record(bundle) || bundle.v !== 1 || bundle.catalog !== options.catalog || bundle.locale !== locale ||
@@ -79,9 +96,18 @@ export function createClient(options: ClientOptions) {
     if (release && !Object.hasOwn(release, locale)) {
       memory.delete(locale);
       try { options.storage?.setItem(storageKey, ""); } catch { /* Storage is optional. */ }
-      return {};
+      return await loadBundled(locale) ?? {};
     }
     const revision = release?.[locale];
+    if (typeof revision === "string" && Object.hasOwn(bundled, locale) && bundled[locale]!.revision === revision) {
+      const messages = await loadBundled(locale);
+      if (messages) {
+        // An older download must not win over this build when it is offline.
+        memory.delete(locale);
+        try { options.storage?.setItem(storageKey, ""); } catch { /* Storage is optional. */ }
+        return messages;
+      }
+    }
     if (typeof revision === "string" && digest.test(revision)) {
       try {
         const response = await fetcher(new URL(`locales/${locale}/${revision}.json`, root), { signal, credentials: "omit" });
@@ -93,21 +119,23 @@ export function createClient(options: ClientOptions) {
         return bundle.messages;
       } catch { /* Fall back to a validated cached bundle. */ }
     }
-    if (memory.has(locale)) return memory.get(locale)!;
-    try {
-      const cached = options.storage?.getItem(storageKey);
-      if (!cached) return {};
-      const envelope: unknown = JSON.parse(cached);
-      if (!record(envelope) || typeof envelope.revision !== "string" || !digest.test(envelope.revision)) return {};
-      return (await checkedBundle(envelope.bundle, locale, envelope.revision)).messages;
-    } catch {
-      return {};
-    }
+    return loadLocal(locale);
   }
 
-  async function loadLayers(locale: string, { signal }: { signal?: AbortSignal } = {}): Promise<LocaleLayer[]> {
-    const active = signal ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000);
-    // RFC 4647 lookup for the base locale, plus optional private-use -x- dialect tag on top.
+  /** The last verified download, or else what this build came with. */
+  async function loadLocal(locale: string): Promise<Messages> {
+    if (memory.has(locale)) return memory.get(locale)!;
+    try {
+      const envelope: unknown = JSON.parse(options.storage?.getItem(`schmaeh:${root.href}:${locale}`) || "null");
+      if (record(envelope) && typeof envelope.revision === "string" && digest.test(envelope.revision)) {
+        return (await checkedBundle(envelope.bundle, locale, envelope.revision)).messages;
+      }
+    } catch { /* Storage is optional. */ }
+    return await loadBundled(locale) ?? {};
+  }
+
+  /** RFC 4647 lookup for the base locale, plus optional private-use -x- dialect tag on top. */
+  function chainOf(locale: string): string[] {
     const canonical = Intl.getCanonicalLocales(locale)[0];
     if (!canonical) throw new RangeError("Use a valid BCP 47 locale tag");
     const baseName = new Intl.Locale(canonical).baseName;
@@ -119,6 +147,12 @@ export function createClient(options: ClientOptions) {
     }
     const privateMatch = /-x(?:-[A-Za-z0-9]{1,8})+$/.exec(canonical);
     if (privateMatch) chain.push(localeTag(baseName + privateMatch[0]));
+    return chain;
+  }
+
+  async function loadLayers(locale: string, { signal }: { signal?: AbortSignal } = {}): Promise<LocaleLayer[]> {
+    const active = signal ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000);
+    const chain = chainOf(locale);
     const release = await loadRelease(active);
     signal?.throwIfAborted();
     const layers = await Promise.all(chain.map(async tag => ({ locale: tag, messages: await loadLocale(tag, release, active) })));
@@ -127,23 +161,33 @@ export function createClient(options: ClientOptions) {
   }
 
   /**
-   * Locales that have a published bundle for this catalog, sorted. Empty when nothing is published
-   * (404); offline, the list from the last release seen by this storage, or empty.
+   * The layers this device already has, without asking Schmäh: the last verified downloads, or else what this build came with.
+   * Show them first, then apply `loadLayers`.
+   */
+  async function loadLocalLayers(locale: string): Promise<LocaleLayer[]> {
+    return Promise.all(chainOf(locale).map(async tag => ({ locale: tag, messages: await loadLocal(tag) })));
+  }
+
+  /**
+   * Locales that this build came with or that have a published bundle for this catalog, sorted. Nothing is published
+   * on a 404; offline, the list is from the last release seen by this storage.
    */
   async function availableLocales({ signal }: { signal?: AbortSignal } = {}): Promise<string[]> {
     const active = signal ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : AbortSignal.timeout(4000);
     const release = await loadRelease(active);
     signal?.throwIfAborted();
-    if (release) return publishedLocales(release);
+    const withBundled = (locales: string[]) => [...new Set([...locales, ...Object.keys(bundled)])].sort();
+    if (release) return withBundled(publishedLocales(release));
     try {
       const cached: unknown = JSON.parse(options.storage?.getItem(localesKey) || "[]");
-      if (Array.isArray(cached) && cached.every(locale => typeof locale === "string")) return cached as string[];
+      if (Array.isArray(cached) && cached.every(locale => typeof locale === "string")) return withBundled(cached as string[]);
     } catch { /* Storage is optional. */ }
-    return [];
+    return withBundled([]);
   }
 
   return {
     loadLayers,
+    loadLocalLayers,
     availableLocales,
     async load(locale: string, options?: { signal?: AbortSignal }): Promise<Messages> {
       const layers = await loadLayers(locale, options);

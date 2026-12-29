@@ -266,6 +266,10 @@ export const actions = {
   "delivery.languages": { help: "Show a project's public language list", method: "GET", path: "/v1/projects/{project}/locales" },
   "delivery.release": { help: "Show what a channel serves for a catalog", method: "GET", path: "/v1/projects/{project}/channels/{channel}/catalogs/{catalog}/release.json" },
   "delivery.bundle": { help: "Show a published bundle", method: "GET", path: "/v1/projects/{project}/channels/{channel}/catalogs/{catalog}/locales/{locale}/{bundle}.json" },
+  "delivery.snapshot": {
+    help: "Show the published translations for a build to ship; the server does not need to know its catalog yet", method: "POST", path: "/v1/projects/{project}/channels/{channel}/snapshot",
+    params: { catalog: { type: "json", required: true, help: "The v1 catalog of the build (docs/protocol.md)" } },
+  },
 
   "server.health": { help: "Check the server and its database", method: "GET", path: "/api/health" },
 } as const satisfies Record<`${string}.${string}`, ActionSpec>;

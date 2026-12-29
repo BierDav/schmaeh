@@ -5,6 +5,8 @@ export type Entry = { kind: "local" } | (({ kind: "text" | "template"; source: s
 export type Catalog = { v: 1; sourceLocale: string; entries: Record<string, Entry> };
 export type Bundle = { v: 1; catalog: string; locale: string; messages: Messages };
 export type Release = { v: 1; catalog: string; bundles: Record<string, string> };
+/** The published translations for a build to ship, by locale. */
+export type Snapshot = { v: 1; catalog: string; bundles: Record<string, Bundle> };
 
 export function record(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object") return false;
