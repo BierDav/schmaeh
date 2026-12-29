@@ -16,6 +16,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -72,14 +73,18 @@ class SchmaehClientTest {
         }
     }
 
-    private fun config(revalidateAfter: kotlin.time.Duration = 60.seconds, timeout: kotlin.time.Duration = 4.seconds) =
-        SchmaehConfig(
+    private fun config(
+        revalidateAfter: kotlin.time.Duration = 60.seconds,
+        timeout: kotlin.time.Duration = 4.seconds,
+        bundled: BundledTranslations? = null,
+    ) = SchmaehConfig(
             baseUrl = "https://translations.example.test/subpath/",
             project = "pilot",
             channel = "stable",
             catalog = catalog,
             revalidateAfter = revalidateAfter,
             timeout = timeout,
+            bundled = bundled,
         )
 
     @Test
@@ -422,6 +427,78 @@ class SchmaehClientTest {
         val afterRemoval = SchmaehClient(config(), http, storage, time)
         afterRemoval.refresh()
         assertEquals(emptySet(), afterRemoval.availableLocales.value)
+    }
+
+    @Test
+    fun bundledTranslationsCoverWhatSchmaehDoesNotOffer() = runTest {
+        val (builtDigest, builtBody) = bundleJson("de", mapOf("app.title" to "Dateien"))
+        val (frDigest, frBody) = bundleJson("fr", mapOf("app.title" to "Fichiers"))
+        val (freshDigest, freshBody) = bundleJson("de", mapOf("app.title" to "Akten"))
+        val reads = ArrayList<String>()
+        fun bundle(catalog: String = this@SchmaehClientTest.catalog.digest) =
+            BundledTranslations(catalog, mapOf("de" to builtDigest, "fr" to frDigest)) {
+                reads += it
+                if (it == "de") builtBody else frBody
+            }
+        var release: String? = null // null: this build is unknown to Schmäh
+        var offline = true
+        var downloads = 0
+        val http = mockHttp { req ->
+            when {
+                offline -> { delay(3.seconds); throw RuntimeException("Network unavailable") }
+                req.url.encodedPath.endsWith("/release.json") ->
+                    release?.let { respond(it, HttpStatusCode.OK) } ?: respond("", HttpStatusCode.NotFound)
+                req.url.encodedPath.endsWith("/locales/de/$freshDigest.json") -> { downloads++; respond(freshBody, HttpStatusCode.OK) }
+                else -> { downloads++; respond("", HttpStatusCode.NotFound) }
+            }
+        }
+        val storage = MemoryStorage()
+        suspend fun title(tag: String = "de-AT", bundled: BundledTranslations = bundle()): String {
+            val client = SchmaehClient(config(bundled = bundled), http, storage, testScheduler.timeSource)
+            client.setLocale(tag)
+            return client.translations.value.text("app.title")
+        }
+
+        // A first start without a network is translated at once, not after the request has failed.
+        val first = SchmaehClient(config(bundled = bundle()), http, storage, testScheduler.timeSource)
+        assertEquals(listOf("de", "fr"), first.availableLocales.value.toList())
+        val refreshing = first.start(this) // as apps do, before they know the language
+        runCurrent()
+        val job = launch { first.setLocale("de-AT") }
+        runCurrent()
+        assertEquals("Dateien", first.translations.value.text("app.title"))
+        job.join()
+        refreshing.cancel()
+        assertEquals("Dateien", first.translations.value.text("app.title"))
+        assertEquals(listOf("de"), reads) // and only that language was read
+
+        // Schmäh does not know the build yet, or has other languages only.
+        offline = false
+        assertEquals("Dateien", title())
+        release = releaseJson(mapOf("it" to frDigest))
+        assertEquals("Dateien", title())
+        first.refresh(force = true)
+        assertEquals(listOf("de", "fr", "it"), first.availableLocales.value.toList())
+
+        // What the build has is not downloaded; what was published since then is, and stays offline.
+        release = releaseJson(mapOf("de" to builtDigest))
+        assertEquals("Dateien", title())
+        assertEquals(0, downloads)
+        release = releaseJson(mapOf("de" to freshDigest))
+        assertEquals("Akten", title())
+        offline = true
+        assertEquals("Akten", title())
+        // A newer build that has the current texts is not held back by that download.
+        offline = false
+        release = releaseJson(mapOf("de" to builtDigest))
+        assertEquals("Dateien", title())
+        offline = true
+        assertEquals("Dateien", title())
+
+        // Translations made for other texts, or damaged ones, are not used.
+        assertEquals("Files", title("fr", bundle("0".repeat(64))))
+        assertEquals("Files", title("fr", BundledTranslations(catalog.digest, mapOf("fr" to builtDigest)) { frBody }))
+        assertEquals("Fichiers", title("fr"))
     }
 
     @Test

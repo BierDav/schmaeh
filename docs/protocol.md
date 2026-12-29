@@ -1,6 +1,6 @@
 # Draft delivery protocol v1
 
-The application ships its source dictionary and the digest of the source catalog built from the same Git commit. If there is no published translation for that catalog, the application runs with its bundled source. A translation correction can ship without rebuilding the application. Older app versions keep their own release pointers and bundles.
+The application ships its source dictionary and the digest of the source catalog built from the same Git commit. It can also ship [the translations published when it was built](#bundled-translations). If there is no published translation for that catalog, the application runs with those and its bundled source. A translation correction can ship without rebuilding the application. Older app versions keep their own release pointers and bundles.
 
 All hashes below are lowercase SHA-256 hex of the UTF-8 bytes of [RFC 8785 canonical JSON](https://www.rfc-editor.org/rfc/rfc8785). Git commits record provenance and are excluded from content hashes. Projects and channels are 1–64 lowercase letters, digits or hyphens, starting and ending with a letter or digit. Locales are canonical BCP 47 base tags without extensions or private use.
 
@@ -53,7 +53,25 @@ A release pointer is mutable and returned only after an explicit publication. Ea
 
 Both responses expose a strong `ETag` over the canonical bytes, return `304` for a matching `If-None-Match`, and allow anonymous cross-origin reads. The routes do not answer CORS preflights, so browser clients must send only CORS-safelisted headers and leave revalidation to the browser's HTTP cache instead of setting `If-None-Match` themselves. Release pointers cache for 60 seconds and must revalidate. Bundles cache for one year with `immutable`. A missing release or bundle returns `404`.
 
-Clients fetch a release once per refresh, then overlay the requested locale's bundle over parent locales using RFC 4647 lookup. Fallback is per key, from the most specific compatible translation to a parent translation, then to the bundled source. Clients should ignore unknown keys and incompatible values. A temporary fetch or validation failure can use the last verified bundle for the same project, channel, catalog and locale. A successful release response with no entry for that locale has no translations to apply. Apps can render their source before fetching anything.
+Clients fetch a release once per refresh, then overlay the requested locale's bundle over parent locales using RFC 4647 lookup. Fallback is per key, from the most specific compatible translation to a parent translation, then to the bundled source. Clients should ignore unknown keys and incompatible values. A temporary fetch or validation failure can use the last verified bundle for the same project, channel, catalog and locale. A successful release response with no entry for that locale has no published translations to apply. Apps can render their source before fetching anything.
+
+## Bundled translations
+
+```
+POST /v1/projects/{project}/channels/{channel}/snapshot
+```
+
+A build sends `{"catalog": <its v1 catalog>}` and gets the published translations to ship, without credentials:
+
+```json
+{"v":1,"catalog":"<catalog digest>","bundles":{"de-AT":{"v":1,"catalog":"<catalog digest>","locale":"de-AT","messages":{"demo.owner":"{{ name }} ist verantwortlich"}}}}
+```
+
+If the channel has a release of that catalog and locale, the bundle is the published one, with the same digest. A build often comes before its catalog was imported from Git. Then the bundle has the messages of the most recently imported catalog with a release for the locale, limited to entries with an identical source signature. The request stores nothing. Languages without messages and removed languages are left out, so `bundles` can be empty. The server returns `400` for an invalid catalog and `404` for a project without texts. A build that was told to bundle translations should fail when it cannot get them.
+
+At run time, a bundled translation is the fallback for its whole locale: clients use the published bundle, or the last verified one while offline, then the bundled one, then the parent locale and the source. This also holds when the release is missing (`404`) or has no entry for the locale, because an app can be out before Schmäh knows its catalog. So removing a language, or taking back its only translation, does not reach apps that were built with it. Corrections and taking back single messages do. Clients ignore translations bundled for another catalog, and need not download a bundle whose digest they were built with.
+
+A native app contains every language. A web build has each language as a separate file, and a browser loads only what it shows.
 
 ## Administration
 

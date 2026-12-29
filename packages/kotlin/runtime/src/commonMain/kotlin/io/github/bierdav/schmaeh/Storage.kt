@@ -1,6 +1,9 @@
 package io.github.bierdav.schmaeh
 
-/** Where verified releases and bundles are kept for offline use. */
+/**
+ * Where verified releases and bundles are kept for offline use. Reads can overlap with a write or
+ * removal of another key.
+ */
 public interface SchmaehStorage {
     public suspend fun read(key: String): String?
     public suspend fun write(key: String, value: String)

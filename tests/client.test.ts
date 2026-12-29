@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { flatten, resolveRichTemplate, resolveTemplate, template, translator } from "@solid-primitives/i18n";
-import { createClient, overlayDictionary } from "../packages/client/src/index";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createClient, overlayDictionary, type BundledTranslations, type ClientOptions } from "../packages/client/src/index";
 import { canonical, type Bundle } from "../packages/client/src/protocol";
 
 const catalog = "a".repeat(64);
@@ -135,4 +138,81 @@ test("explicit function binding adapts object arguments and keeps a local rich r
   const t = translator(() => flatten(dictionary), resolveTemplate);
   expect(t("app.details", { label: "Ada" })).toEqual(["Informationen: Ada", link]);
   expect(t("app.details", {})).toEqual(["Informationen: Standard", link]);
+});
+
+test("schmaeh-bundle puts each language into the build as its own module, and the client falls back to it", async () => {
+  const source = { v: 1, sourceLocale: "en", entries: { "app.title": { kind: "text", source: "Bookkeeping" } } };
+  const id = digest(canonical(source));
+  const bundle = (locale: string, title: string): Bundle => ({ v: 1, catalog: id, locale, messages: { "app.title": title } });
+  const built = { de: bundle("de", "Buchhaltung"), fr: bundle("fr", "Comptabilité") };
+  let sent: unknown;
+  const server = Bun.serve({ port: 0, async fetch(request) {
+    if (new URL(request.url).pathname !== "/v1/projects/pilot/channels/stable/snapshot") return Response.json({ error: "No such project" }, { status: 404 });
+    sent = await request.json();
+    return Response.json({ v: 1, catalog: id, bundles: built });
+  } });
+  const dir = await mkdtemp(join(tmpdir(), "schmaeh-bundle-"));
+  try {
+    const out = join(dir, "translations");
+    const run = async (...args: string[]) => {
+      const child = Bun.spawn([process.execPath, "scripts/bundle-translations.ts", "--out", out, ...args], { stdin: new Blob([JSON.stringify({ catalog: source })]), stderr: "pipe", stdout: "ignore" });
+      return { code: await child.exited, err: await new Response(child.stderr).text() };
+    };
+    const from = (project: string) => ["--url", server.url.href, "--project", project, "--catalog", "-"];
+    expect((await run(...from("unknown"))).err).toContain("No such project");
+    expect(await run(...from("pilot"))).toEqual({ code: 0, err: "" });
+    expect(sent).toEqual({ catalog: source });
+    const { bundled } = await import(join(out, "index.js")) as { bundled: BundledTranslations };
+    expect(Object.keys(bundled.locales)).toEqual(["de", "fr"]);
+
+    const loaded: string[] = [];
+    const watched: BundledTranslations = { ...bundled, locales: Object.fromEntries(Object.entries(bundled.locales).map(([locale, item]) =>
+      [locale, { ...item, load: () => { loaded.push(locale); return item.load(); } }])) };
+    const fresh = bundle("de", "Buchführung");
+    let release: Record<string, string> | "offline" | "missing" = "offline";
+    const fetched: string[] = [];
+    const mock = (async (url: URL) => {
+      if (release === "offline") throw new TypeError("Offline");
+      if (release === "missing") return new Response("", { status: 404 });
+      if (url.pathname.endsWith("release.json")) return Response.json({ v: 1, catalog: id, bundles: release });
+      fetched.push(url.pathname);
+      return Response.json(fresh);
+    }) as typeof fetch;
+    const cache = new Map<string, string>();
+    const start = (options: Partial<ClientOptions> = {}) => createClient({
+      baseUrl: "https://example.test/", project: "pilot", channel: "stable", catalog: id, fetch: mock, bundled: watched,
+      storage: { getItem: key => cache.get(key) ?? null, setItem: (key, value) => cache.set(key, value) }, ...options,
+    });
+    const title = async (client = start()) => (await client.load("de-AT"))["app.title"];
+
+    // Nothing but the language in use is loaded, also when Schmäh does not know this build yet or has no such language.
+    expect(await title()).toBe("Buchhaltung");
+    release = "missing";
+    expect(await title()).toBe("Buchhaltung");
+    release = { it: "a".repeat(64) };
+    expect(await title()).toBe("Buchhaltung");
+    expect(await start().availableLocales()).toEqual(["de", "fr", "it"]);
+    expect(new Set(loaded)).toEqual(new Set(["de"]));
+    // What is in the build is not downloaded again; what was published since then is, and stays offline.
+    release = { de: digest(canonical(built.de)) };
+    expect([await title(), fetched]).toEqual(["Buchhaltung", []]);
+    release = { de: digest(canonical(fresh)) };
+    expect([await title(), fetched.length]).toEqual(["Buchführung", 1]);
+    release = "offline";
+    expect(await title()).toBe("Buchführung");
+    expect((await start().loadLocalLayers("de")).map(layer => layer.messages["app.title"])).toEqual(["Buchführung"]);
+    // A newer build that has the current texts is not held back by that download.
+    release = { de: digest(canonical(built.de)) };
+    expect(await title()).toBe("Buchhaltung");
+    release = "offline";
+    expect(await title()).toBe("Buchhaltung");
+    // Translations of other texts are not used.
+    expect(await title(start({ bundled: { ...watched, catalog } }))).toBeUndefined();
+
+    expect((await run("--empty")).code).toBe(0);
+    expect((await readdir(out)).sort()).toEqual(["index.d.ts", "index.js"]);
+  } finally {
+    server.stop(true);
+    await rm(dir, { recursive: true });
+  }
 });

@@ -13,6 +13,7 @@
     "access": "public"
   },
   "bin": {
+    "schmaeh-bundle": "./dist/bundle.js",
     "schmaeh-extract-heller": "./dist/extract-heller.js"
   },
   "files": ["dist"],
@@ -24,7 +25,7 @@
     "./extract-heller": "./dist/extract-heller.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && bun build ../../scripts/extract-heller.ts --target=node --outfile=dist/extract-heller.js --banner=\"#!/usr/bin/env node\" && cp ../../LICENSE dist/LICENSE",
+    "build": "tsc -p tsconfig.build.json && bun build ../../scripts/extract-heller.ts --target=node --outfile=dist/extract-heller.js --banner=\"#!/usr/bin/env node\" && bun build ../../scripts/bundle-translations.ts --target=node --outfile=dist/bundle.js --banner=\"#!/usr/bin/env node\" && cp ../../LICENSE dist/LICENSE",
     "prepack": "bun run build"
   },
   "dependencies": {

@@ -10,9 +10,11 @@ import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.Directory
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
@@ -21,7 +23,6 @@ import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
-import org.gradle.api.tasks.TaskProvider
 
 /** `schmaeh { … }` in the consuming build. */
 abstract class SchmaehExtension {
@@ -32,6 +33,12 @@ abstract class SchmaehExtension {
     abstract val keyPrefix: Property<String>
     abstract val sourceLocale: Property<String>
     abstract val stringsFiles: ConfigurableFileCollection
+
+    /**
+     * Generates `schmaehTranslations`, and downloads the published translations into it when `true`.
+     * Usually `providers.environmentVariable("CI").isPresent`, so that other builds need no network.
+     */
+    abstract val bundleTranslations: Property<Boolean>
 }
 
 class SchmaehPlugin : Plugin<Project> {
@@ -80,20 +87,55 @@ class SchmaehPlugin : Plugin<Project> {
                     ),
             )
         }
-        target.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
-            addSource(target, "commonMain", generate)
+        val bundle = target.tasks.register("bundleSchmaehTranslations", BundleTranslationsTask::class.java) { task ->
+            task.group = "schmaeh"
+            task.description = "Downloads the published translations of this build's texts, for the app to ship"
+            task.catalog.set(generate.flatMap { it.catalogDir.file("catalog.json") })
+            task.download.set(extension.bundleTranslations)
+            task.baseUrl.set(extension.baseUrl)
+            task.projectName.set(extension.project)
+            task.channel.set(extension.channel)
+            task.packageName.set(extension.packageName)
+            task.kotlinDir.set(target.layout.buildDirectory.dir("generated/schmaeh/translations"))
+            task.webDir.set(target.layout.buildDirectory.dir("generated/schmaeh/web"))
         }
-        target.pluginManager.withPlugin("org.jetbrains.kotlin.jvm") { addSource(target, "main", generate) }
-        target.pluginManager.withPlugin("org.jetbrains.kotlin.android") { addSource(target, "main", generate) }
+        target.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
+            addSource(target, "commonMain", generate.flatMap { it.kotlinDir })
+            addSource(target, "commonMain", bundle.flatMap { it.kotlinDir.dir("commonMain") })
+            forEachTarget(target) { name, platform ->
+                val sourceSet = "${name}Main"
+                val web = platform == "js" || platform == "wasm"
+                bundle.configure { (if (web) it.webSourceSets else it.nativeSourceSets).add(sourceSet) }
+                addSource(target, sourceSet, bundle.flatMap { it.kotlinDir.dir(sourceSet) })
+                if (web) addSource(target, sourceSet, bundle.flatMap { it.webDir }, "getResources")
+            }
+        }
+        for (plugin in listOf("org.jetbrains.kotlin.jvm", "org.jetbrains.kotlin.android")) target.pluginManager.withPlugin(plugin) {
+            bundle.configure { it.nativeSourceSets.add("main") }
+            addSource(target, "main", generate.flatMap { it.kotlinDir })
+            addSource(target, "main", bundle.flatMap { it.kotlinDir.dir("main") })
+        }
     }
 
-    /** Adds the generated directory to a Kotlin source set without a compile-time Kotlin plugin dependency. */
-    private fun addSource(project: Project, sourceSet: String, task: TaskProvider<GenerateCatalogTask>) {
+    // The Kotlin plugin is reached by reflection: this one has no compile-time dependency on it.
+
+    /** Adds a generated directory to the Kotlin sources (or resources) of a source set. */
+    private fun addSource(project: Project, sourceSet: String, dir: Provider<Directory>, kind: String = "getKotlin") {
         val kotlin = project.extensions.getByName("kotlin")
         val sets = kotlin.javaClass.getMethod("getSourceSets").invoke(kotlin) as org.gradle.api.NamedDomainObjectContainer<*>
         sets.matching { (it as org.gradle.api.Named).name == sourceSet }.configureEach { set ->
-            val dirs = set.javaClass.getMethod("getKotlin").invoke(set) as org.gradle.api.file.SourceDirectorySet
-            dirs.srcDir(task.flatMap { it.kotlinDir })
+            val dirs = set.javaClass.getMethod(kind).invoke(set) as org.gradle.api.file.SourceDirectorySet
+            dirs.srcDir(dir)
+        }
+    }
+
+    /** Calls [action] with the name and platform (`jvm`, `androidJvm`, `native`, `js`, `wasm`) of every target. */
+    private fun forEachTarget(project: Project, action: (name: String, platform: String) -> Unit) {
+        val kotlin = project.extensions.getByName("kotlin")
+        val targets = kotlin.javaClass.getMethod("getTargets").invoke(kotlin) as org.gradle.api.NamedDomainObjectCollection<*>
+        targets.configureEach { target ->
+            val platform = target.javaClass.getMethod("getPlatformType").invoke(target).toString()
+            if (platform != "common") action((target as org.gradle.api.Named).name, platform)
         }
     }
 }
@@ -118,8 +160,7 @@ abstract class GenerateCatalogTask : DefaultTask() {
         catalogDir.get().file("catalog.sha256").asFile.writeText(digest + "\n")
         val pkg = packageName.get()
         val out = kotlinDir.get().asFile.resolve(pkg.replace('.', '/')).apply { mkdirs() }
-        // Split the JSON into string literals that each stay well below the 65535-byte class-file limit.
-        val chunks = codePointChunks(json, 16_000).joinToString(",\n        ") { chunk -> buildString { string(chunk) }.replace("$", "\${'$'}") }
+        val chunks = literals(json)
         out.resolve("SchmaehCatalog.kt").writeText(
             """
             |// Generated by the Schmäh Gradle plugin. Do not edit.
@@ -138,9 +179,12 @@ abstract class GenerateCatalogTask : DefaultTask() {
             |""".trimMargin(),
         )
     }
-
-    private fun lit(value: String?): String = buildString { string(value ?: "") }.replace("$", "\${'$'}")
 }
+
+internal fun lit(value: String?): String = buildString { string(value ?: "") }.replace("$", "\${'$'}")
+
+/** [text] as string literals that each stay well below the 65535-byte class-file limit. */
+internal fun literals(text: String): String = codePointChunks(text, 16_000).joinToString(",\n        ", transform = ::lit)
 
 abstract class UploadCatalogTask : DefaultTask() {
     @get:InputFile abstract val catalog: RegularFileProperty
@@ -157,7 +201,7 @@ abstract class UploadCatalogTask : DefaultTask() {
         val commit = gitCommit.get()
         if (!Regex("^(?:[a-f0-9]{40}|[a-f0-9]{64})$").matches(commit)) throw GradleException("Invalid git commit: $commit")
         val body = buildString { append("{\"gitCommit\":"); string(commit); append(",\"catalog\":"); append(catalog.get().asFile.readText()); append('}') }
-        val url = baseUrl.get().trimEnd('/') + "/api/projects/" + java.net.URLEncoder.encode(projectName.get(), "UTF-8").replace("+", "%20") + "/catalogs"
+        val url = baseUrl.get().trimEnd('/') + "/api/projects/" + pathPart(projectName.get()) + "/catalogs"
         val response = HttpClient.newHttpClient().send(
             HttpRequest.newBuilder(URI(url))
                 .header("authorization", "Bearer $token")
@@ -169,6 +213,8 @@ abstract class UploadCatalogTask : DefaultTask() {
         logger.lifecycle("Uploaded Schmäh catalog (HTTP ${response.statusCode()})")
     }
 }
+
+internal fun pathPart(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
 /** Splits [text] into pieces of at most [size] chars without separating a surrogate pair. */
 internal fun codePointChunks(text: String, size: Int): List<String> {

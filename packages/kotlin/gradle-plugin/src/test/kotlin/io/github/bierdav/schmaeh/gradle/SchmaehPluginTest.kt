@@ -155,4 +155,68 @@ class SchmaehPluginTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun bundlesEveryLanguageIntoNativeAppsAndOneFilePerLanguageOnWeb() {
+        val dir = Files.createTempDirectory("schmaeh-plugin-bundle").toFile()
+        val catalog = File(fixtures, "catalog.sha256").readText().trim()
+        fun bundle(locale: String, title: String) =
+            """{"catalog":"$catalog","locale":"$locale","messages":{"a.first":"Zwei\\n\"Zeilen\"","title":"$title"},"v":1}"""
+        val bundles = mapOf("de" to bundle("de", "Für ${'$'}5"), "fr" to bundle("fr", "Accueil"))
+        var status = 200
+        var received: String? = null
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { ex ->
+            received = "${ex.requestMethod} ${ex.requestURI.rawPath} ${ex.requestBody.readBytes().toString(Charsets.UTF_8)}"
+            val body = if (status == 200) """{"v":1,"catalog":"$catalog","bundles":{${bundles.entries.joinToString { (locale, json) -> "\"$locale\": $json" }}}}""" else """{"error":"No such project"}"""
+            ex.sendResponseHeaders(status, body.toByteArray().size.toLong())
+            ex.responseBody.use { it.write(body.toByteArray()) }
+        }
+        server.start()
+        try {
+            fun build(bundle: String) {
+                setupProject(dir, """schmaeh { baseUrl = "http://127.0.0.1:${server.address.port}"; $bundle }""")
+                val script = dir.resolve("build.gradle.kts")
+                script.writeText(
+                    script.readText().replace("plugins {", "plugins {\n    kotlin(\"multiplatform\") version \"${System.getProperty("schmaeh.kotlin")}\"") +
+                        "\nrepositories { mavenCentral() }\nkotlin { jvm(); js { browser() } }\n",
+                )
+            }
+            val runner = GradleRunner.create().withProjectDir(dir).withPluginClasspath()
+                .withArguments("bundleSchmaehTranslations", "jsProcessResources", "--configuration-cache")
+            val sources = dir.resolve("build/generated/schmaeh/translations")
+            fun source(set: String) = sources.resolve("$set/com/example/i18n/SchmaehTranslations.kt")
+            val files = dir.resolve("build/processedResources/js/main/schmaeh")
+
+            // Without the setting there is nothing that would need the runtime.
+            build("")
+            runner.build()
+            assertTrue(sources.walk().none { it.isFile })
+
+            build("bundleTranslations = true")
+            runner.build()
+            assertEquals("POST /v1/projects/quay/channels/stable/snapshot {\"catalog\":${dir.resolve("build/schmaeh/catalog.json").readText()}}", received)
+            val digests = bundles.mapValues { CatalogJson.digest(it.value) }
+            assertTrue("public expect val schmaehTranslations: BundledTranslations" in source("commonMain").readText())
+            val native = source("jvmMain").readText()
+            for ((locale, digest) in digests) assertTrue("\"$locale\" to \"$digest\"" in native)
+            assertTrue("Accueil" in native && """Für ${'$'}{'${'$'}'}5""" in native)
+            val web = source("jsMain").readText()
+            assertTrue("bundledFiles(\"$catalog\", mapOf(\"de\" to \"${digests["de"]}\"" in web && "Accueil" !in web)
+            assertEquals(digests.map { (locale, digest) -> "$locale.$digest.json" }.toSet(), files.list()!!.toSet())
+            assertEquals(bundles["de"], files.resolve("de.${digests["de"]}.json").readText())
+
+            // A build that should have translations fails without them.
+            status = 404
+            assertTrue("No such project" in runner.buildAndFail().output)
+
+            build("bundleTranslations = false")
+            runner.build()
+            assertTrue("Accueil" !in source("jvmMain").readText())
+            assertTrue(files.list().isNullOrEmpty())
+        } finally {
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
 }
