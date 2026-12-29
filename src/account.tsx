@@ -104,10 +104,10 @@ function ApiTokens() {
       <form onSubmit={create}>
         <div class="pair">
           <label>{t("tokensName")}<input value={name()} onInput={event => setName(event.currentTarget.value)} maxlength={80} placeholder={t("tokensNameExample")} required autocomplete="off" /></label>
-          <label>{t("tokensExpiry")}
+          <span class="choice-field">{t("tokensExpiry")}
             <Choice label={t("tokensExpiry")} value={expiry()} onChoose={setExpiry}
               options={["30", "90", "365", ""].map(days => [days, days ? t("tokensDays", { days }) : t("tokensNever")])} />
-          </label>
+          </span>
         </div>
         <div class="actions"><button type="submit" class="primary" disabled={busy() || !name().trim()}>{t("tokensCreate")}</button><button type="button" onClick={() => setMaking(false)}>{t("cancel")}</button></div>
       </form>

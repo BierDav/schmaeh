@@ -42,7 +42,7 @@ export function dismissToast(id: number) {
   const active = toasts()[0];
   if (!active || active.id !== id || active.leaving) return;
   setToasts([{ ...active, leaving: true }]);
-  setTimeout(() => setToasts(list => list.filter(item => item.id !== id)), 180);
+  setTimeout(() => setToasts(list => list.filter(item => item.id !== id)), 250);
 }
 
 export function pushToast(text: string, kind: ToastKind = "info", undo?: ToastItem["undo"]) {
@@ -52,7 +52,6 @@ export function pushToast(text: string, kind: ToastKind = "info", undo?: ToastIt
   const previous = toasts()[0];
   if (previous) dismissToast(previous.id);
   setToasts(list => [{ id, kind, text, undo }, ...list]);
-  setTimeout(() => dismissToast(id), kind === "error" || undo ? 9000 : 4500);
 }
 
 /** The URL of an action the browser opens itself, such as the sign-in redirect or a picture. */

@@ -136,13 +136,13 @@ export function ConnectPage(props: { first?: boolean }) {
   const other = () => (
     <div class="other-source">
       <div class="pair">
-        <label>{t("service")}
+        <span class="choice-field">{t("service")}
           <Choice label={t("service")} value={provider()} options={[["github", "GitHub"], ["gitea", "Gitea"]]} onChoose={value => {
             const next = value as GitProvider;
             setProvider(next);
             setHost(next === "github" ? "https://github.com" : auth()?.giteaUrl ?? "");
           }} />
-        </label>
+        </span>
         <label>{t("server")}<input type="url" value={host()} onInput={event => setHost(event.currentTarget.value)} autocomplete="off" spellcheck={false} /></label>
       </div>
       <div class="pair">

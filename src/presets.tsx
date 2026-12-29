@@ -202,10 +202,10 @@ function Maker(props: { make: string; project: string; basis: string; onSaved: (
       <div class="maker">
         <label>{t("nameLabel")}<input value={name()} onInput={event => setName(event.currentTarget.value)} placeholder={t("presetNamePlaceholder")} required maxlength={120} autocomplete="off" /></label>
         <Show when={!known()}>
-          <label>{t("presetKind")}
+          <span class="choice-field">{t("presetKind")}
             <Choice label={t("presetKind")} value={kind()} onChoose={changeBasis}
               options={kinds().flatMap(({ group, presets }) => presets.map(preset => [preset.id, presetTitle(preset), groupName(group)]))} />
-          </label>
+          </span>
         </Show>
         <div class="tones">
           <label>{t("howItSounds")}<textarea class="spoken-to" rows={4} maxlength={4000} value={instructions()} onInput={event => setTyped(event.currentTarget.value)} placeholder={t("howItSoundsPlaceholder")} /></label>
