@@ -6,7 +6,8 @@ import { auth } from "./data";
 import { languages, locale, region, setLocale, t, tx } from "./i18n";
 import { callAction, pushToast } from "./live";
 import { sayError } from "./text-actions";
-import { Choice, Dialog, Failed, Waiting } from "./ui";
+import { Choice } from "./choice";
+import { Dialog, Failed, Waiting } from "./ui";
 
 type AccountView = {
   user: AuthUser;
@@ -104,10 +105,8 @@ function ApiTokens() {
         <div class="pair">
           <label>{t("tokensName")}<input value={name()} onInput={event => setName(event.currentTarget.value)} maxlength={80} placeholder={t("tokensNameExample")} required autocomplete="off" /></label>
           <label>{t("tokensExpiry")}
-            <select value={expiry()} onChange={event => setExpiry(event.currentTarget.value)}>
-              <For each={["30", "90", "365"]}>{days => <option value={days} selected={expiry() === days}>{t("tokensDays", { days })}</option>}</For>
-              <option value="">{t("tokensNever")}</option>
-            </select>
+            <Choice label={t("tokensExpiry")} value={expiry()} onChoose={setExpiry}
+              options={["30", "90", "365", ""].map(days => [days, days ? t("tokensDays", { days }) : t("tokensNever")])} />
           </label>
         </div>
         <div class="actions"><button type="submit" class="primary" disabled={busy() || !name().trim()}>{t("tokensCreate")}</button><button type="button" onClick={() => setMaking(false)}>{t("cancel")}</button></div>
@@ -205,8 +204,8 @@ export function AccountPage() {
                     />
                   </label>
                   <label>{t("aiModel")}
-                    <input value={model()} onInput={event => setModel(event.currentTarget.value)} list="models" placeholder={current().ai.server.model} autocomplete="off" spellcheck={false} />
-                    <datalist id="models"><For each={models()}>{name => <option value={name} />}</For></datalist>
+                    <Choice editable label={t("aiModel")} value={model()} onChoose={setModel}
+                      options={models().map(name => [name, name])} placeholder={current().ai.server.model} />
                   </label>
                 </div>
                 <Show when={!current().ai.canStoreApiKey}><p class="hint">{t("aiKeyDisabled")}</p></Show>

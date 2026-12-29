@@ -120,7 +120,7 @@ export function TextsPage(props: { project: string; locale: string }) {
   onSettled(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (document.querySelector("dialog[open]") || (event.target as Element | null)?.closest?.("input, textarea, select, .menu")) return;
+      if (document.querySelector("dialog[open]") || (event.target as Element | null)?.closest?.("input, textarea, .choice, .menu")) return;
       const by = event.key === "ArrowDown" || event.key === "j" ? 1 : event.key === "ArrowUp" || event.key === "k" ? -1 : 0;
       if (by && step(by)) event.preventDefault();
     };

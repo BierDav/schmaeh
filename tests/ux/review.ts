@@ -97,6 +97,28 @@ try {
   assert.ok(phone.x >= 0 && phone.x + phone.width <= 375 && phone.y + phone.height <= (await page.locator(".desk-actions").boundingBox()).y);
   await toast.locator(".toast-close").click();
   await page.locator(".toast").waitFor({ state: "detached" });
+  await button("Sounds right").click();
+  await quiet(page);
+
+  // A long confirmation beside a long next text used to cover the next decision.
+  await admin(pg, db => db`UPDATE drafts SET origin = 'ai', checked_at = NULL, concern = 'english'
+    WHERE project = 'schmaeh' AND locale = 'de-AT' AND key IN ('aiWritingDone', 'sourceDetails')`, "review");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
+  await page.goto(app.url + "/p/schmaeh/de-AT?show=look");
+  await button("Sounds right").click();
+  await quiet(page, 350);
+  assert.equal(await selected(), "sourceDetails");
+  await shot("compact");
+  const canAccept = () => button("Sounds right").evaluate((el: Element) => {
+    const rect = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  });
+  assert.ok(await canAccept());
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await quiet(page);
+  await shot("narrow");
+  assert.ok(await canAccept());
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

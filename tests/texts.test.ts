@@ -29,6 +29,8 @@ test("examples follow the text's language and turn back into the original placeh
     expect(withValues(source, shown, source, locale, "en")).toBe(source);
     expect(plain("icu", "{name}, {when}", 3, locale)).toBe(shown);
   }
+  expect(withValues("today at {{ time }}", "heute um 9:00 AM", "", "de-AT", "en")).toBe("heute um {{ time }}");
+  for (const locale of ["cs", "ru", "pt-BR", "ar", "ja"]) expect(plain("template", english.formNamed, 3, locale)).not.toContain("few");
   const price = "{{ product }} now costs {{ price }}.";
   expect(withValues(price, plain("template", price, 3, "en"), "", "de-AT", "en")).toBe(price);
   expect(withValues(price, "Honig kostet € 12,50.", "", "de-AT", "en")).toBe("{{ product }} kostet {{ price }}.");
