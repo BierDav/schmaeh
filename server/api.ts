@@ -1012,13 +1012,12 @@ export function createApi(
         const [, project, channel] = snapshot as unknown as [string, string, string];
         if (!slug.test(project) || !slug.test(channel)) return notFound();
         if (request.method !== "POST") return fail("Method not allowed", 405);
+        if (!db) return fail("PostgreSQL unavailable", 503);
+        if (!await latestCatalogId(db, project)) return fail(`Schmäh has no texts of a project called ${project}`, 404);
         const value = await body(request);
         const catalog = record(value) ? readCatalog(value.catalog) : undefined;
         if (!catalog) return fail("Expected a v1 catalog");
-        if (!db) return fail("PostgreSQL unavailable", 503);
-        const bundles = await snapshotBundles(db, project, channel, catalog);
-        if (!bundles) return fail(`Schmäh has no texts of a project called ${project}`, 404);
-        return data({ v: 1, catalog: sha(canonical(catalog)), bundles } satisfies Snapshot);
+        return data({ v: 1, catalog: sha(canonical(catalog)), bundles: await snapshotBundles(db, project, channel, catalog) } satisfies Snapshot);
       }
 
       const admin = /^\/api\/projects\/([^/]+)\/catalogs(?:\/([^/]+)(?:\/(drafts|publish|generate)(?:\/([^/]+))?)?)?$/.exec(path);

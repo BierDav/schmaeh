@@ -24,7 +24,7 @@ async function download(url: string, project: string, channel: string, catalog: 
   const base = url.replace(/\/+$/, "");
   const response = await fetch(`${base}/v1/projects/${encodeURIComponent(project)}/channels/${encodeURIComponent(channel)}/snapshot`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ catalog }), signal: AbortSignal.timeout(60_000),
-  });
+  }).catch((error: Error) => { throw new Error(`Could not reach ${base}: ${error.cause ?? error}`); });
   if (!response.ok) throw new Error(`${base} answered ${response.status}: ${(await response.text()).slice(0, 500)}`);
   const snapshot: unknown = await response.json();
   const id = sha(canonical(catalog));

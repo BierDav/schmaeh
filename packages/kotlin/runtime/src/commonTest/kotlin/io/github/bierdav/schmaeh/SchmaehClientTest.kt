@@ -462,10 +462,13 @@ class SchmaehClientTest {
         // A first start without a network is translated at once, not after the request has failed.
         val first = SchmaehClient(config(bundled = bundle()), http, storage, testScheduler.timeSource)
         assertEquals(listOf("de", "fr"), first.availableLocales.value.toList())
+        val refreshing = first.start(this) // as apps do, before they know the language
+        runCurrent()
         val job = launch { first.setLocale("de-AT") }
         runCurrent()
         assertEquals("Dateien", first.translations.value.text("app.title"))
         job.join()
+        refreshing.cancel()
         assertEquals("Dateien", first.translations.value.text("app.title"))
         assertEquals(listOf("de"), reads) // and only that language was read
 

@@ -86,6 +86,8 @@ public class SchmaehClient(
     private val bundled = config.bundled?.takeIf { it.catalog == config.catalog.digest }
     private val bundledLayers = HashMap<String, Layer>()
     private val published = MutableStateFlow(offered(null))
+    /** One refresh at a time. Taken before [mutex], which guards the state and is free while the release is fetched. */
+    private val refreshing = Mutex()
     private val mutex = Mutex()
     private val memory = HashMap<String, Cached>()
     private var locale: String = config.catalog.sourceLocale
@@ -117,17 +119,17 @@ public class SchmaehClient(
     }
 
     /** Revalidates the release when it is older than [SchmaehConfig.revalidateAfter] (or always, with [force]). */
-    public suspend fun refresh(force: Boolean = false): Unit = mutex.withLock {
-        val tag = locale
+    public suspend fun refresh(force: Boolean = false): Unit = refreshing.withLock {
         val fresh = !force && checkedAt?.let { it.elapsedNow() < config.revalidateAfter } == true
         // Offer the cached release's locales right away instead of after a slow or failing fetch.
         if (release == null) storedRelease()?.let { published.value = offered(it) }
-        if (!fresh) {
-            when (val result = fetchRelease()) {
+        val fetched = if (fresh) null else fetchRelease()
+        mutex.withLock {
+            when (fetched) {
                 is Fetched.Ok -> {
-                    release = result.value
+                    release = fetched.value
                     checkedAt = timeSource.markNow()
-                    published.value = offered(result.value)
+                    published.value = offered(fetched.value)
                 }
                 Fetched.Missing -> {
                     release = Release(emptyMap())
@@ -135,12 +137,14 @@ public class SchmaehClient(
                     published.value = offered(null)
                 }
                 // Offline before anything was fetched in this process: report the cached release.
-                is Fetched.Failed -> if (release == null) result.cached?.let { published.value = offered(it) }
+                is Fetched.Failed -> if (release == null) fetched.cached?.let { published.value = offered(it) }
+                null -> Unit
             }
-        }
-        val layers = layers(tag) { loadLayer(it) }
-        if (layers != state.value.layers || state.value.locale != tag) {
-            state.value = Translations(tag, config.catalog, layers)
+            val tag = locale
+            val layers = layers(tag) { loadLayer(it) }
+            if (layers != state.value.layers || state.value.locale != tag) {
+                state.value = Translations(tag, config.catalog, layers)
+            }
         }
     }
 
