@@ -1,5 +1,6 @@
 /** The frame around every page: where you can go, what you are looking for, and what just happened. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { Choice } from "./choice";
 import { AppIcon, Mark } from "./app-parts";
 import { AccountPage, chooseUiLocale } from "./account";
 import mark from "./assets/mark.svg";
@@ -158,9 +159,7 @@ function Profile() {
       <span>{name()}</span>
     </>}>
       <label>{t("language")}
-        <select value={locale()} onChange={event => chooseUiLocale(event.currentTarget.value, true)}>
-          <For each={Object.entries(languages())}>{([tag, label]) => <option value={tag} selected={tag === locale()}>{label}</option>}</For>
-        </select>
+        <Choice label={t("language")} value={locale()} options={Object.entries(languages())} onChoose={tag => chooseUiLocale(tag, true)} />
       </label>
       <a href="/account">{t("account")}</a>
       <button type="button" class="only-keys" onClick={showKeys}>{t("keysTitle")}<Kbd keys="?" /></button>
@@ -242,13 +241,23 @@ const pageTitle = () => {
 
 export function App() {
   const [menuOpen, setMenuOpen] = createSignal(false, writes);
+  let notices!: HTMLDivElement;
+  // Keep the sticky review buttons above a confirmation, including when its text wraps.
+  onSettled(() => {
+    const observer = new ResizeObserver(() => {
+      const box = notices.getBoundingClientRect();
+      document.documentElement.style.setProperty("--toast-space", box.height ? `${innerHeight - box.top}px` : "0px");
+    });
+    observer.observe(notices);
+    return () => observer.disconnect();
+  });
   onSettled(() => {
     const stop = startRouter();
     void initLocale().then(loadAuth);
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       // While something typed is not saved, the browser's own undo is the one that is meant.
-      const field = (event.target as Element | null)?.closest?.("input, textarea, select, dialog");
+      const field = (event.target as Element | null)?.closest?.("input, textarea, .choice, dialog");
       if (field && (!field.closest(".desk") || document.querySelector(".live-note[data-state=unsaved]"))) return;
       event.preventDefault();
       if (!undoLast()) pushToast(t("nothingToUndo"));
@@ -302,7 +311,7 @@ export function App() {
         </Show>
       </Show>
       <Scrollbar />
-      <div class="toasts" role="status" aria-live="polite">
+      <div class="toasts" ref={el => { notices = el; }} role="status" aria-live="polite">
         <For each={toasts()} keyed={toast => toast.id}>{toast => (
           <div class="toast" data-kind={toast().kind} inert={toast().leaving} aria-hidden={toast().leaving ? "true" : undefined}>
             <Show when={toast().kind === "success"}><Icon name="check" size={18} /></Show>

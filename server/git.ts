@@ -207,9 +207,10 @@ export async function fetchRepoCatalog(options: {
         "i18n/en.json",
       ];
 
-  async function readRepoText(filePath: string): Promise<string | undefined> {
+  async function readRepoText(filePath: string, optionalNote = false): Promise<string | undefined> {
     const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
     const res = await get(`contents/${encodedPath}?ref=${encodeURIComponent(options.branch)}`);
+    if (optionalNote && !res.ok && res.status !== 404) throw new ProblemError("git_down", `${host} answered HTTP ${res.status} for translation notes`);
     if (!res.ok) return undefined;
     const fileData = (await res.json()) as { content?: string; encoding?: string };
     if (!fileData.content) return undefined;
@@ -242,7 +243,7 @@ export async function fetchRepoCatalog(options: {
     if (!catalog) continue;
     // A flat dictionary ships with the app, so keep translator notes in a sibling file.
     if (path.endsWith(".json") && record(parsed) && parsed.v !== 1) {
-      const notes = await readRepoText(path.slice(0, -5) + ".context.json");
+      const notes = await readRepoText(path.slice(0, -5) + ".context.json", true);
       if (notes) {
         let usage: unknown;
         try { usage = JSON.parse(notes); } catch { throw new ProblemError("git_file", "Invalid translation notes file"); }

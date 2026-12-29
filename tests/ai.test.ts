@@ -11,14 +11,17 @@ const good = { choices: [{ message: { content: JSON.stringify({ "app.title": "Da
 const says = (content: unknown, finish_reason?: string) => ({ choices: [{ message: { content }, finish_reason }] });
 
 test("syncing the flat dictionary and building the app produce the same catalog with notes", async () => {
-  const { catalog } = await fetchRepoCatalog({
+  const sync = (status = 200) => fetchRepoCatalog({
     provider: "github", host: "https://github.com", owner: "example", repo: "demo", branch: "main", catalogPath: "src/i18n/en.json",
     fetcher: (async url => {
       const path = new URL(String(url)).pathname.split("/contents/")[1];
+      if (path?.endsWith(".context.json") && status !== 200) return new Response(null, { status });
       return Response.json(path ? { content: await Bun.file(path).text() } : { commit: { sha: "1".repeat(40) } });
     }) as typeof fetch,
   });
-  expect(readCatalog(catalog)).toEqual(createCatalog(english));
+  expect(readCatalog((await sync()).catalog)).toEqual(createCatalog(english));
+  expect((await sync(404)).catalog).toEqual(createCatalog(english, {}));
+  await expect(sync(503)).rejects.toThrow("HTTP 503");
 });
 
 test("usage notes survive import without changing which translations can be reused", () => {

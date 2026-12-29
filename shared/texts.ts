@@ -101,6 +101,8 @@ const words: Record<string, [few: string, honey: string, apricot: string, milk: 
   en: ["few", "honey", "apricot", "milk"], de: ["wenige", "Honig", "Marille", "Milch"],
   fr: ["quelques-uns", "miel", "abricot", "lait"], es: ["pocos", "miel", "albaricoque", "leche"],
   it: ["pochi", "miele", "albicocca", "latte"], pl: ["kilka", "miód", "morela", "mleko"],
+  pt: ["poucos", "mel", "damasco", "leite"], cs: ["několik", "med", "meruňka", "mléko"],
+  ru: ["несколько", "мёд", "абрикос", "молоко"],
 };
 const samples: [pattern: RegExp, example: string | ((locale: string) => string)][] = [
   [/\bwhen\b/, locale => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-1, "day")],
@@ -109,7 +111,8 @@ const samples: [pattern: RegExp, example: string | ((locale: string) => string)]
   [/\b(time|from|start|opens)\b/, locale => clock(9, locale)], [/\b(to|until|end|closes)\b/, locale => clock(13, locale)],
   [/\b(price|amount|cost|sum|fee|deposit)\b/, locale => price(12.5, locale)],
   [/\b(language|locale|parent)\b/, locale => new Intl.DisplayNames(locale, { type: "language" }).of("de")!],
-  [/\bform\b/, locale => examples(locale)[0]], [/\b(product|item)\b/, locale => examples(locale)[1]],
+  [/^branch$/, "main"], [/^channel$/, "stable"], [/^host$/, "example.com"],
+  [/^form$/, locale => examples(locale)[0]], [/\b(product|item)\b/, locale => examples(locale)[1]],
   [/\b(query|search|term)\b/, locale => examples(locale)[2]], [/\ballergens\b/, locale => examples(locale)[3]],
   [/\b(days|count|number|attempts?|tries|size|quantity|items|n|at|done)\b/, "3"], [/\btotal\b/, "10"],
   [/\bhours\b/, "4"], [/\bminutes\b/, "20"], [/\b(height|altitude)\b/, locale => (1830).toLocaleString(locale)], [/\b(distance|km)\b/, "12"],
@@ -117,7 +120,8 @@ const samples: [pattern: RegExp, example: string | ((locale: string) => string)]
   [/\b(village|city|town|place)\b/, "Retz"], [/\b(farm|company|shop|host)\b/, "Hof Huber"], [/\b(film|movie)\b/, "Casablanca"],
   [/\b(project|app|repo|repository)\b/, "Hofladen"], [/\b(user|username|name|person|author|mechanic|friend)\b/, "Anna"],
 ];
-const examples = (locale: string) => words[locale.split("-")[0]!] ?? words.en!;
+// Where no word is known, show a quantity or the item itself.
+const examples = (locale: string) => words[locale.split("-")[0]!] ?? [`${(2).toLocaleString(locale)}–${(4).toLocaleString(locale)}`, "🍯", "🍑", "🥛"] as const;
 const price = (amount: number, locale: string) => amount.toLocaleString(locale, { style: "currency", currency: "EUR" }).replace(/\u00a0/g, " ");
 const clock = (hour: number, locale: string) => new Date(2026, 4, 15, hour).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 
@@ -311,12 +315,11 @@ const amountOf = (text: string, pattern: RegExp) => text.match(pattern)?.length 
 export function withValues(source: string, typed: string, before = "", locale = "de", sourceLocale = locale): string {
   let text = typed;
   // People also copy the source. Recognise its examples as well, longest first so "12" cannot eat "12,50 €".
-  for (const language of new Set([locale, sourceLocale])) {
-    const samples = [...templateSamples(source, language)];
-    for (const [name, sample] of samples.sort((a, b) => b[1].length - a[1].length)) {
-      const token = new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`, "g");
-      text = put(text, sample, `{{ ${name} }}`, Math.max(1, amountOf(source, token), amountOf(before, token)) - amountOf(text, token));
-    }
+  const samples = [...templateSamples(source, locale)];
+  if (sourceLocale !== locale) samples.push(...templateSamples(source, sourceLocale));
+  for (const [name, sample] of samples.sort((a, b) => b[1].length - a[1].length)) {
+    const token = new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`, "g");
+    text = put(text, sample, `{{ ${name} }}`, Math.max(1, amountOf(source, token), amountOf(before, token)) - amountOf(text, token));
   }
   return text;
 }

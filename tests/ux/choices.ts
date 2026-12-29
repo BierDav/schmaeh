@@ -1,0 +1,118 @@
+/** The same choice inside a sentence, a form, a menu and a dialog. */
+import assert from "node:assert/strict";
+import { launchBrowser, quiet, watch } from "./browser";
+import { startFakes } from "./fakes";
+import { seed, seedInterface } from "./seed";
+import { admin, cookieFor, migrate, repoRoot, startApp, startPostgres } from "./stack";
+
+const pg = await startPostgres(), fakes = startFakes();
+await admin(pg, db => db.unsafe("CREATE DATABASE choices"));
+const databaseUrl = pg.url("choices");
+migrate(repoRoot, databaseUrl);
+const app = await startApp({ root: repoRoot, databaseUrl, fakes: fakes.url });
+const browser = await launchBrowser();
+try {
+  await seed(app, fakes);
+  await seedInterface(app, repoRoot);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-GB", colorScheme: "dark" });
+  context.setDefaultTimeout(5000);
+  await context.route(/fonts\.(googleapis|gstatic)\.com/, (route: any) => route.abort());
+  const [name, value] = cookieFor("resi").split("=");
+  await context.addCookies([{ name, value, url: app.url }]);
+  const page = await context.newPage();
+  const errors: Error[] = [];
+  page.on("pageerror", (e: Error) => errors.push(e));
+  watch(page);
+  const visit = async (path: string) => { await page.goto(app.url + path); await quiet(page); };
+  const pick = (label: string) => page.getByRole("combobox", { name: label, exact: true });
+  const option = (name: string) => page.getByRole("option", { name, exact: true });
+  const list = page.getByRole("listbox");
+  const checkList = async (name: string) => {
+    await list.waitFor();
+    await quiet(page, 220);
+    const box = await list.boundingBox(), size = page.viewportSize();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width && box.y + box.height <= size.height);
+    if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/" + name + ".png" });
+  };
+  await visit("/account");
+  const language = pick("Language of Schmäh");
+  await language.click();
+  await checkList("language");
+  await language.press("End");
+  await language.press("Escape");
+  assert.equal(await language.innerText(), "English");
+  await page.getByText("Use your own AI service", { exact: true }).click();
+  const model = pick("Model");
+  await model.fill("kaffee");
+  await option("kaffeehaus-7b").click();
+  assert.equal(await model.inputValue(), "kaffeehaus-7b");
+  await model.fill("my-other-model");
+  assert.equal(await list.count(), 0);
+  assert.equal(await model.inputValue(), "my-other-model");
+  await page.getByRole("button", { name: "Make a token" }).click();
+  const expiry = pick("Stops working after");
+  await expiry.click();
+  await option("Never").click();
+  assert.equal(await expiry.innerText(), "Never");
+  await expiry.click();
+  await page.locator("h1").click();
+  await list.waitFor({ state: "hidden" });
+
+  await visit("/connect");
+  await page.getByText("Another account or server").click();
+  await pick("Service").click();
+  await option("Gitea").click();
+  assert.equal(await pick("Service").innerText(), "Gitea");
+  await pick("Service").click();
+  await option("GitHub").click();
+  assert.equal(await page.getByLabel("Server address").inputValue(), "https://github.com");
+
+  await visit("/p/hofladen/source");
+  await pick("Language to open the texts in").click();
+  await option("Viennese").click();
+  assert.equal(await pick("Language to open the texts in").innerText(), "Viennese");
+  await visit("/p/hofladen/de-AT-x-wien/voice");
+  const fallback = pick("What people see where a text is missing");
+  await fallback.click();
+  await option("English").click();
+  assert.equal(await fallback.innerText(), "English");
+
+  await visit("/p/hofladen/settings");
+  await pick("How often to look for new texts").click();
+  await checkList("schedule");
+  await page.keyboard.press("Tab");
+  await list.waitFor({ state: "hidden" });
+  await page.locator(".profile > summary").click();
+  await language.click();
+  await checkList("profile");
+  await page.keyboard.press("Escape");
+  assert.ok(await page.locator(".profile[open]").count());
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".profile[open]").count(), 0);
+
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await visit("/p/hofladen/new-language?make=viennese");
+  const basis = pick("Starts from");
+  await basis.click();
+  await checkList("presets");
+  assert.ok(await list.locator(".choice-group").count() > 1);
+  await page.keyboard.press("Escape");
+  await basis.press("ArrowDown");
+  await page.keyboard.type("fren");
+  await page.keyboard.press("Enter");
+  assert.match(await basis.innerText(), /French/);
+  assert.ok(await page.locator("dialog[open]").count());
+  await visit("/account");
+  await language.click();
+  await checkList("phone-language");
+  await page.keyboard.type("deu");
+  await page.keyboard.press("Enter");
+  await page.locator('html[lang="de-AT"]').waitFor();
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+  await app.stop();
+  fakes.stop();
+  pg.stop();
+}

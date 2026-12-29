@@ -177,7 +177,7 @@ export function Desk(props: {
         return;
       }
       const target = event.target as Element | null;
-      const inField = target?.closest?.("input, textarea, select, [contenteditable]");
+      const inField = target?.closest?.("input, textarea, .choice, [contenteditable]");
       const key = event.key.toLowerCase();
       if (event.metaKey || event.ctrlKey) {
         // Saving works from anywhere but another field, such as the search.
@@ -203,8 +203,21 @@ export function Desk(props: {
       else if (event.key === "Escape" && props.onLeave && !document.querySelector(".menu[open]")) { event.preventDefault(); props.onLeave(); }
       else if (props.round && (key === "s" || event.key === "ArrowRight")) { event.preventDefault(); props.onDone("skipped", true); }
     };
+    // On short screens a sticky action bar can cover the translation. Scroll only as far as
+    // needed to reveal the field and its examples, leaving the sketch within reach above.
+    const detail = field?.closest<HTMLElement>(".detail");
+    if (detail) detail.scrollTop = 0;
+    const observer = new ResizeObserver(() => {
+      if (!detail || detail.scrollTop || matchMedia("(max-width: 860px)").matches) return;
+      const help = detail.querySelector(".desk-help"), actions = detail.querySelector(".desk-actions");
+      if (help && actions) {
+        const overlap = help.getBoundingClientRect().bottom - actions.getBoundingClientRect().top;
+        if (overlap > 0) detail.scrollTop = Math.min(overlap + 8, detail.querySelector(".desk-stage")?.clientHeight ?? 0);
+      }
+    });
+    if (detail) observer.observe(detail);
     document.addEventListener("keydown", onKey);
-    return () => { clearTimeout(ready); document.removeEventListener("keydown", onKey); };
+    return () => { observer.disconnect(); clearTimeout(ready); document.removeEventListener("keydown", onKey); };
   });
 
   function fieldKeys(event: KeyboardEvent) {

@@ -208,7 +208,7 @@ export function Palette() {
   });
   onSettled(() => {
     const onKey = (event: KeyboardEvent) => {
-      const typing = (event.target as Element | null)?.closest?.("input, textarea, select");
+      const typing = (event.target as Element | null)?.closest?.("input, textarea, .choice");
       const asks = (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey);
       // A question that waits for an answer comes first.
       if (!asks || (!opened() && document.querySelector("dialog[open]"))) return;
