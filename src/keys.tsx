@@ -17,7 +17,7 @@ export function KeyOverview() {
   onSettled(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "?" || event.metaKey || event.ctrlKey || document.querySelector("dialog[open]")) return;
-      if ((event.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+      if ((event.target as Element | null)?.closest?.("input, textarea, .choice, [contenteditable]")) return;
       event.preventDefault();
       showKeys();
     };

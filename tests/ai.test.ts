@@ -1,9 +1,58 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { makeTranslator } from "../server/ai";
+import { readCatalog } from "../server/api";
+import { fetchRepoCatalog } from "../server/git";
+import { entrySignature, suggest, translationInput } from "../server/texts";
+import { createCatalog } from "../src/i18n/catalog";
+import english from "../src/i18n/en.json";
 import { aiProblem } from "../server/problems";
 
 const good = { choices: [{ message: { content: JSON.stringify({ "app.title": "Dateien" }) } }] };
 const says = (content: unknown, finish_reason?: string) => ({ choices: [{ message: { content }, finish_reason }] });
+
+test("syncing the flat dictionary and building the app produce the same catalog with notes", async () => {
+  const sync = (status = 200) => fetchRepoCatalog({
+    provider: "github", host: "https://github.com", owner: "example", repo: "demo", branch: "main", catalogPath: "src/i18n/en.json",
+    fetcher: (async url => {
+      const path = new URL(String(url)).pathname.split("/contents/")[1];
+      if (path?.endsWith(".context.json") && status !== 200) return new Response(null, { status });
+      return Response.json(path ? { content: await Bun.file(path).text() } : { commit: { sha: "1".repeat(40) } });
+    }) as typeof fetch,
+  });
+  expect(readCatalog((await sync()).catalog)).toEqual(createCatalog(english));
+  expect((await sync(404)).catalog).toEqual(createCatalog(english, {}));
+  await expect(sync(503)).rejects.toThrow("HTTP 503");
+});
+
+test("usage notes survive import without changing which translations can be reused", () => {
+  const entry = { kind: "text" as const, source: "Open" };
+  const catalog = { v: 1 as const, sourceLocale: "en", entries: { status: entry } };
+  const note = (context: unknown) => readCatalog({ ...catalog, entries: { status: { ...entry, context } } });
+  const withNote = note("Opening hours")!;
+  expect(withNote.entries.status).toEqual({ ...entry, context: "Opening hours" });
+  expect(entrySignature(withNote, "status")).toBe(entrySignature(catalog, "status"));
+  for (const bad of [false, " ", "a".repeat(501)]) expect(note(bad)).toBeUndefined();
+  expect(readCatalog({ ...catalog, entries: { status: { ...entry, extra: true } } })).toBeUndefined();
+});
+
+test("translation and suggestions get usage and localized examples separately from the templates", async () => {
+  const catalog = readCatalog(createCatalog(english))!;
+  const requests: { system: string; input: any }[] = [];
+  const translate = makeTranslator({ baseUrl: "https://ai.test/v1", apiKey: "test", model: "small" }, (async (_url, init) => {
+    const [system, user] = JSON.parse(String(init!.body)).messages;
+    requests.push({ system: system.content, input: JSON.parse(user.content) });
+    return Response.json(says(JSON.stringify({ versionBy: ["Anna, gestern", "{{ name }}, {{ when }}"] })));
+  }) as typeof fetch);
+  const locale = "de-AT-x-mundart";
+  await translate("en", locale, [translationInput("formNamed", catalog.entries.formNamed!)]);
+  const neighbours = { versionAi: { source: english.versionAi, translation: "KI, {{ when }}" } };
+  const options = await suggest(translate, catalog, "versionBy", { locale, name: "Mundart", parentLocale: "de-AT", instructions: "", glossary: {} }, undefined, neighbours);
+  expect(requests[0]!.input.entries[0]).toMatchObject({ source: english.formNamed, context: expect.stringContaining("plural category"), examples: { form: "wenige" } });
+  expect(requests[1]!.input.entries[0]).toMatchObject({ source: english.versionBy, context: expect.stringContaining("who wrote"), examples: { name: "Anna", when: "gestern" } });
+  expect(requests[1]!.input.neighbours).toEqual(neighbours);
+  expect(requests[1]!.system).not.toContain("KI,");
+  expect(options).toEqual([english.versionBy]);
+});
 
 /** Asks for one text; the service gives [answers] in turn. Says what came back, how often it was asked and what was logged. */
 async function ask(...answers: (object | string | Error | number)[]) {

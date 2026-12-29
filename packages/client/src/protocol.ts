@@ -1,7 +1,7 @@
 import { compatibleIcu, type IcuEntry } from "./icu.js";
 
 export type Messages = Record<string, string>;
-export type Entry = { kind: "text" | "template"; source: string } | { kind: "local" } | IcuEntry;
+export type Entry = { kind: "local" } | (({ kind: "text" | "template"; source: string } | IcuEntry) & { context?: string });
 export type Catalog = { v: 1; sourceLocale: string; entries: Record<string, Entry> };
 export type Bundle = { v: 1; catalog: string; locale: string; messages: Messages };
 export type Release = { v: 1; catalog: string; bundles: Record<string, string> };

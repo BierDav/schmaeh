@@ -103,16 +103,15 @@ p { max-width: 68ch; }
 a.app-name:hover > span:last-child { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: .2em; }
 
 /* Controls */
-input, textarea, button, select { font: inherit; color: inherit; }
-input:not([type="checkbox"]), textarea, select {
+input, textarea, button { font: inherit; color: inherit; }
+input:not([type="checkbox"]), textarea {
   width: 100%; min-height: 2.75rem; padding: .55rem .75rem; background: var(--paper);
   border: 1px solid var(--line-strong); border-radius: 6px;
 }
-select { appearance: none; padding-right: 2.2rem; background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' width='14' height='14'%3E%3Cpath d='M3.5 6L8 10.5 12.5 6' fill='none' stroke='%237a8599' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right .7rem center; }
 textarea { resize: vertical; line-height: 1.5; }
 input::placeholder, textarea::placeholder { color: var(--slate); opacity: .8; }
 label { display: grid; gap: .35rem; font-size: .9375rem; font-weight: 500; }
-label input, label textarea, label select { font-size: 1rem; font-weight: 400; }
+label input, label textarea { font-size: 1rem; font-weight: 400; }
 button, .button {
   display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.75rem; padding: .5rem 1.05rem;
   border: 1px solid var(--line-strong); border-radius: 6px; background: var(--paper); color: var(--ink);
@@ -135,7 +134,6 @@ button:disabled { cursor: default; opacity: .5; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .625rem; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: end; }
 .inline { display: flex; align-items: center; gap: .75rem; }
-.inline select { width: auto; }
 .check { display: flex; align-items: center; gap: .65rem; font-weight: 400; font-size: 1rem; }
 .check input { width: 1.2rem; height: 1.2rem; accent-color: var(--enamel); margin: 0; flex: none; }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
@@ -262,7 +260,7 @@ details[open] > summary > .icon { rotate: 180deg; }
 .to-right > .menu-body { left: auto; right: 0; }
 .menu-body > a, .menu-body > button { display: flex; justify-content: flex-start; min-height: 2.5rem; padding: .45rem .7rem; border: 0; border-radius: 6px; text-decoration: none; font-weight: 400; background: none; align-items: center; }
 .menu-body > a:hover, .menu-body > button:hover { background: var(--ground); }
-.menu-body > label { padding: .4rem .7rem .6rem; }
+.menu-body > .choice-field { padding: .4rem .7rem .6rem; }
 .menu-title { padding: .5rem .7rem .2rem; font-weight: 600; }
 /* The account is at the end of the menu, and opens upwards. */
 .profile { flex: none; margin-top: auto; }
@@ -475,9 +473,11 @@ details[open] > summary > .icon { rotate: 180deg; }
 .plural label { grid-template-columns: 5.5rem minmax(0, 1fr); align-items: center; gap: .75rem; }
 .desk-help { min-height: 1.45rem; font-size: .9375rem; color: var(--slate); }
 .values { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-.values button { min-height: 1.85rem; padding: .1rem .6rem; border: 0; border-radius: 4px; background: var(--value); font: 1rem/1.3 var(--serif); }
+.values button { gap: .5rem; min-height: 2rem; padding: .2rem .55rem; border: 0; border-radius: 5px; background: var(--value); max-width: 100%; overflow-wrap: anywhere; }
+.values button span { color: var(--slate); font-size: .875rem; font-weight: 400; }
+.values button bdi { font: 1rem/1.3 var(--serif); }
 /* Stays in sight when a long sketch or many wordings push it down. */
-.desk-actions { position: sticky; bottom: 0; z-index: 5; margin-block: -.5rem; padding-block: .5rem; background: var(--paper); }
+.desk-actions { position: sticky; bottom: var(--toast-space, 0px); z-index: 5; margin-block: -.5rem; padding-block: .5rem; background: var(--paper); }
 .live-note { display: flex; align-items: center; gap: .5rem; color: var(--slate); font-size: .9375rem; }
 .live-note::before { content: ""; flex: none; width: .5rem; height: .5rem; border-radius: 50%; border: 1.5px solid var(--slate); }
 .live-note[data-state="live"] { color: var(--pine); }
@@ -503,6 +503,8 @@ details[open] > summary > .icon { rotate: 180deg; }
 /* The sketch of where a text sits. Drawn plainly, because it is a guess. */
 .sketch { display: grid; justify-items: center; gap: .75rem; width: 100%; }
 .sketch figcaption { font-size: .875rem; color: var(--slate); text-align: center; }
+.sketch .usage { max-width: 48ch; font-size: .975rem; text-wrap: balance; overflow-wrap: anywhere; }
+.scene-alone .sk.here { justify-self: center; font-size: 1.25rem; }
 .scene { display: grid; gap: .7rem; width: min(100%, 23rem); padding: 1.35rem 1.4rem; border-radius: 14px; background: var(--paper); box-shadow: var(--lift); }
 .sk, .sk:hover:not(:disabled) { display: block; width: auto; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; text-align: left; justify-self: start; font-weight: 400; line-height: 1.4; color: color-mix(in srgb, var(--ink) 52%, var(--paper)); max-width: 100%; }
 button.sk:hover:not(:disabled) { color: var(--ink); }
@@ -726,10 +728,51 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 .icon-setting > div { display: grid; gap: .2rem; }
 .sentence { max-width: 40rem; font-size: 1.5rem; line-height: 1.8; font-weight: 500; letter-spacing: -.01em; }
 .choice {
-  width: auto; min-height: 0; max-width: 100%; margin: 0; padding: .05em 1.5em .05em .45em; border: 0; border-radius: 6px; field-sizing: content; cursor: pointer;
-  background-color: var(--enamel-wash); background-position: right .5em center; color: var(--enamel-ink); font: inherit; line-height: 1.4; letter-spacing: inherit;
+  display: inline-flex; align-items: center; vertical-align: baseline; max-width: 100%; min-height: 0;
+  gap: .35em; padding: .08em .4em; border: 0; border-radius: .35rem; background: var(--enamel-wash);
+  color: var(--enamel-ink); font: inherit; line-height: 1.4; letter-spacing: inherit; text-align: start;
 }
-.choice:hover:not(:disabled) { background-color: color-mix(in srgb, var(--enamel-ink) 20%, var(--paper)); }
+.choice > span { min-width: 0; overflow-wrap: anywhere; }
+.choice > .icon { width: .8em; height: .8em; transition: transform var(--ease); }
+.choice[aria-expanded=true] > .icon { transform: rotate(180deg); }
+.choice:hover:not(:disabled), .choice[aria-expanded=true] { background: color-mix(in srgb, var(--enamel-ink) 16%, var(--paper)); }
+.choice-field { display: grid; gap: .35rem; min-width: 0; font-size: .9375rem; font-weight: 500; }
+.choice-field .choice { width: 100%; min-height: 2.75rem; justify-content: space-between; padding: .55rem .75rem; font-size: 1rem; font-weight: 400; color: var(--ink); background: var(--paper); border: 1px solid var(--line-strong); }
+.choice-field .choice > .icon { width: 1rem; height: 1rem; color: var(--slate); }
+.choice-field .choice:hover:not(:disabled), .choice-field .choice[aria-expanded=true] { background: var(--sunk); }
+.choice-list {
+  --inset: .3125rem;
+  --indent: .5625rem;
+  position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(26rem, 100vw - 20px);
+  overflow: hidden; overscroll-behavior: contain; padding: var(--inset);
+  border: 1px solid color-mix(in srgb, var(--ink) 15%, var(--paper)); border-radius: .75rem;
+  background: var(--paper); box-shadow: var(--lift); color: var(--ink);
+  font: 400 1rem/1.35 var(--sans); letter-spacing: normal; text-align: start;
+}
+.choice-list:popover-open { display: flex; flex-direction: column; animation: choice-open 140ms ease-out; }
+@keyframes choice-open { from { opacity: 0; transform: translateY(-.2rem); } }
+.choice-search {
+  flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--line);
+  margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--inset); padding-inline: calc(var(--inset) + var(--indent));
+}
+.choice-search input[type=search] {
+  appearance: none; min-width: 0; min-height: 2.625rem; padding: 0; border: 0; outline: 0;
+  background: transparent; color: var(--ink); caret-color: var(--ink); font: inherit;
+}
+.choice-search input::-webkit-search-cancel-button { appearance: none; }
+.choice-options { display: block; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding: .25rem; }
+.choice-options > span, .choice-group { display: block; }
+.choice-list [role=option] {
+  display: grid; grid-template-columns: minmax(0, 1fr) 1rem; gap: 1rem; align-items: center;
+  min-height: 2.25rem; padding: .4rem var(--indent); border-radius: .4375rem; overflow-wrap: anywhere; cursor: pointer;
+}
+.choice-list [aria-selected=true] { font-weight: 500; }
+.choice-list [data-active] { background: color-mix(in srgb, var(--ink) 8%, var(--paper)); }
+.choice-list [role=option] .icon { justify-self: center; }
+.choice-empty { padding: .65rem var(--indent); color: var(--slate); overflow-wrap: anywhere; }
+.choice-group { padding: .5rem var(--indent) .25rem; font-size: .875rem; font-weight: 500; color: var(--slate); }
+.choice-options > span + span .choice-group { margin-top: .3rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+@media (pointer: coarse) { .choice-list [role=option], .choice-search input[type=search] { min-height: 2.75rem; } }
 .setting form { display: grid; gap: 1rem; margin-top: .4rem; }
 .keys-list { font: .875rem/1.7 var(--mono); overflow-wrap: anywhere; }
 .person { display: flex; align-items: center; gap: 1rem; margin-bottom: .4rem; }
@@ -766,18 +809,34 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 .key-groups .keys { margin: 0; }
 .key-groups dd { color: var(--slate); }
 .dialog-text { display: grid; gap: .5rem; color: var(--slate); }
-/* Messages stay in the menu's column, where they cover nothing that is being worked on. */
-/* Above the account, which has to stay in reach. */
-.toasts { position: fixed; z-index: 60; left: .75rem; bottom: 3.9rem; width: 14rem; }
-.shell[data-focus] ~ .toasts { bottom: .75rem; }
-.toast { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .85rem 2.4rem .85rem 1rem; font-size: .9375rem; line-height: 1.4; border-radius: 8px; background: var(--ink); color: var(--paper); box-shadow: var(--lift); animation: rise 180ms cubic-bezier(.2, .8, .2, 1); }
-.toast[data-kind="success"] > span::before { content: ""; display: inline-block; width: .55rem; height: .55rem; margin-right: .6rem; border-radius: 50%; background: #4fbf86; }
-.toast[data-kind="error"] > span::before { content: ""; display: inline-block; width: .55rem; height: .55rem; margin-right: .6rem; border-radius: 50%; background: #ff6b7d; }
-.toast button { min-height: 2.25rem; padding: .3rem .7rem; border: 0; background: color-mix(in srgb, var(--paper) 16%, transparent); color: inherit; }
-.toast button:hover:not(:disabled) { background: color-mix(in srgb, var(--paper) 28%, transparent); }
-.toast > span { flex-basis: 100%; overflow-wrap: anywhere; }
-.toast .toast-close { position: absolute; top: .3rem; right: .3rem; background: none; padding-inline: .6rem; }
-@keyframes rise { from { opacity: 0; transform: translateY(.6rem); } }
+/* The newest message settles in the lower right. Its action lines up with the message. */
+.toasts {
+  position: fixed; z-index: 60; right: max(1.5rem, env(safe-area-inset-right)); bottom: calc(1.5rem + env(safe-area-inset-bottom));
+  display: grid; align-items: end; width: min(23.75rem, 100vw - 3rem); pointer-events: none;
+}
+.toast {
+  grid-area: 1 / 1; display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; align-items: start;
+  gap: .3rem .625rem; min-width: 0; padding: .875rem .625rem .875rem 1rem; border: 1px solid var(--line); border-radius: .875rem;
+  background: var(--paper); color: var(--ink); box-shadow: var(--lift); font-size: .9375rem; line-height: 1.4;
+  pointer-events: auto; animation: toast-in 350ms cubic-bezier(.16, 1, .3, 1);
+}
+@media (prefers-color-scheme: dark) {
+  .toast { background: var(--here); border-color: var(--line-strong); }
+}
+.toast[inert] { pointer-events: none; animation: toast-out 230ms cubic-bezier(.4, 0, .6, 1) forwards; }
+.toast-mark { display: grid; place-items: center; height: 1.125rem; margin-top: .1rem; border-radius: 50%; font-weight: 600; line-height: 1; color: var(--paper); background: var(--enamel-ink); }
+.toast[data-kind="success"] .toast-mark { background: var(--pine); }
+.toast[data-kind="error"] .toast-mark { background: var(--red-ink); }
+.toast-mark path { stroke-width: 2.3; }
+.toast-text { overflow-wrap: anywhere; }
+.toast button { padding: 0; min-height: 1.75rem; border: 0; background: none; }
+.toast .toast-action { grid-column: 2; justify-self: start; color: var(--enamel-ink); font-weight: 600; font-size: .9rem; text-underline-offset: .2em; }
+.toast-action:hover:not(:disabled) { background: none; text-decoration: underline; }
+.toast-action .keys { color: var(--slate); margin: 0; }
+.toast-close { width: 1.875rem; margin-block: -.2rem; color: var(--slate); }
+.toast-close:hover:not(:disabled) { color: var(--ink); background: var(--ground); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(95%) scale(.98); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(36%) scale(.98); } }
 
 /* Signing in */
 .signin { display: grid; justify-items: start; align-content: center; gap: 1rem; min-height: 100dvh; width: min(30rem, 100% - 3rem); margin: 0 auto; padding: 3rem 0; }
@@ -786,6 +845,17 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
 .signin-lines li:nth-child(1) { color: color-mix(in srgb, var(--ink) 40%, var(--paper)); }
 .signin-lines li:nth-child(2) { color: color-mix(in srgb, var(--ink) 65%, var(--paper)); }
 
+/* Let the confirmation sit below the editor instead of covering the field on a short screen. */
+@media (min-width: 861px) {
+  .texts .columns { grid-template-columns: clamp(19rem, 31vw, 27rem) minmax(0, 1fr); }
+  .detail:has(.desk) { margin-bottom: var(--toast-space, 0px); }
+  .texts .desk-actions { bottom: 0; }
+}
+@media (min-width: 861px) and (max-height: 800px) {
+  .texts .scene:not(.scene-nav) > :not(.here) { font-size: .9375rem; }
+  .texts .scene:has(.here) { padding-block: .9rem; }
+  .texts .desk .desk-work { gap: .75rem; padding-top: 1rem; }
+}
 /* On a small laptop the text and its buttons matter more than everything around it. */
 @media (min-width: 861px) and (max-height: 900px) {
   .texts .desk-stage { gap: .5rem; padding: 1.1rem 1.5rem .75rem; }
@@ -900,11 +970,10 @@ button.repo:hover:not(:disabled) { background: var(--sunk); }
   .dialog.wide .dialog-text { grid-template-columns: minmax(0, 1fr); }
   .dialog.wide > form > .actions { padding-block: .8rem 1.15rem; }
   /* At the bottom, so that it never covers where somebody is; above the buttons where there are some. */
-  .toasts { inset: auto .75rem calc(.75rem + env(safe-area-inset-bottom)); width: auto; }
-  .shell[data-focus] ~ .toasts, .shell:has(.texts[data-open] :is(.desk, .preset)) ~ .toasts { inset: auto .75rem calc(5.25rem + env(safe-area-inset-bottom)); }
-  .toast { flex-wrap: nowrap; padding-block: .35rem; }
-  .toast > span { flex: 1; }
-  .toast .toast-close { position: static; margin-right: -2rem; }
+  .toasts { right: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); width: min(23.75rem, 100vw - 1.5rem); }
+  .shell:has(.round .desk, .texts[data-open] :is(.desk, .preset)) ~ .toasts { bottom: calc(5.25rem + env(safe-area-inset-bottom)); }
+  .toast { padding-block: .75rem; }
+  .toast-action .keys { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

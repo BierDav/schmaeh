@@ -61,7 +61,7 @@ const ownPages = (project: ProjectState): Row[] => [
 ];
 const pages = (): Row[] => ([
   ["/", t("today"), "today", "home start report"], ["/apps", t("allApps"), "menu", "apps projects list"],
-  ["/settings", t("settings"), "settings", "presets languages voices"], ["/connect", t("connectShort"), "plus", "repository add github gitea"], ["/account", t("account"), "person", "token api ai model language profile"],
+  ["/settings", t("settings"), "settings", `${t("account")} account token api ai model language profile presets languages voices`], ["/connect", t("connectShort"), "plus", "repository add github gitea"],
 ] as const).map(([to, name, icon, words]): Row => ({ id: to, name, words, to, order: 2, lead: () => <Icon name={icon} /> }));
 const keysRow = (): Row => ({ id: "keys", name: t("keysTitle"), words: "shortcuts keyboard help", run: showKeys, order: 2, lead: () => <Icon name="keys" />, mark: () => <Kbd keys="?" /> });
 
@@ -208,7 +208,7 @@ export function Palette() {
   });
   onSettled(() => {
     const onKey = (event: KeyboardEvent) => {
-      const typing = (event.target as Element | null)?.closest?.("input, textarea, select");
+      const typing = (event.target as Element | null)?.closest?.("input, textarea, .choice");
       const asks = (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey);
       // A question that waits for an answer comes first.
       if (!asks || (!opened() && document.querySelector("dialog[open]"))) return;

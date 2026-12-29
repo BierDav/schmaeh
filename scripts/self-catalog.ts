@@ -9,7 +9,9 @@ const { values } = parseArgs({ options: {
 } });
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const gitCommit = git("rev-parse", "--verify", "--end-of-options", `${values.ref}^{commit}`);
-const catalog = createCatalog(JSON.parse(git("show", `${gitCommit}:src/i18n/en.json`)));
+const notes = "src/i18n/en.context.json";
+const catalog = createCatalog(JSON.parse(git("show", `${gitCommit}:src/i18n/en.json`)),
+  git("ls-tree", "--name-only", gitCommit, notes) ? JSON.parse(git("show", `${gitCommit}:${notes}`)) : {});
 
 if (values.format === "import") {
   console.log(JSON.stringify({ gitCommit, catalog }));

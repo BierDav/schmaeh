@@ -8,7 +8,8 @@ import { callAction, pushToast, RequestError } from "./live";
 import { problemText } from "./problems";
 import { go, route, withQuery } from "./router";
 import { glossaryOf, Terms, termsOf, type Term } from "./terms";
-import { Choice, Dialog, Icon } from "./ui";
+import { Choice } from "./choice";
+import { Dialog, Icon } from "./ui";
 
 const writes = { ownedWrite: true };
 const [presets, setPresets] = createSignal<Preset[] | undefined>(undefined, writes);
@@ -201,11 +202,10 @@ function Maker(props: { make: string; project: string; basis: string; onSaved: (
       <div class="maker">
         <label>{t("nameLabel")}<input value={name()} onInput={event => setName(event.currentTarget.value)} placeholder={t("presetNamePlaceholder")} required maxlength={120} autocomplete="off" /></label>
         <Show when={!known()}>
-          <label>{t("presetKind")}
-            <select value={kind()} onChange={event => changeBasis(event.currentTarget.value)}>
-              <For each={kinds()}>{({ group, presets }) => <optgroup label={groupName(group)}><For each={presets}>{preset => <option value={preset.id} selected={preset.id === kind()}>{presetTitle(preset)}</option>}</For></optgroup>}</For>
-            </select>
-          </label>
+          <span class="choice-field">{t("presetKind")}
+            <Choice label={t("presetKind")} value={kind()} onChoose={changeBasis}
+              options={kinds().flatMap(({ group, presets }) => presets.map(preset => [preset.id, presetTitle(preset), groupName(group)]))} />
+          </span>
         </Show>
         <div class="tones">
           <label>{t("howItSounds")}<textarea class="spoken-to" rows={4} maxlength={4000} value={instructions()} onInput={event => setTyped(event.currentTarget.value)} placeholder={t("howItSoundsPlaceholder")} /></label>

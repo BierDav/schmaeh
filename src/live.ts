@@ -22,7 +22,7 @@ export type LiveEvent = {
 const writes = { ownedWrite: true };
 let nextToastId = 1;
 
-const [toasts, setToasts] = createSignal<ToastItem[]>([], writes);
+const [toasts, setToasts] = createSignal<(ToastItem & { leaving?: boolean })[]>([], writes);
 const [liveConnected, setLiveConnected] = createSignal(false, writes);
 
 export { toasts, liveConnected };
@@ -39,15 +39,19 @@ export function undoLast(): boolean {
 }
 
 export function dismissToast(id: number) {
-  setToasts(list => list.filter(item => item.id !== id));
+  const active = toasts()[0];
+  if (!active || active.id !== id || active.leaving) return;
+  setToasts([{ ...active, leaving: true }]);
+  setTimeout(() => setToasts(list => list.filter(item => item.id !== id)), 250);
 }
 
 export function pushToast(text: string, kind: ToastKind = "info", undo?: ToastItem["undo"]) {
   const id = nextToastId++;
   if (undo && !undo.during) lastUndo = { run: undo.run, id, at: Date.now() };
-  // One message at a time: the latest is the one that matters, and only its undo makes sense.
-  setToasts([{ id, kind, text, undo }]);
-  setTimeout(() => dismissToast(id), kind === "error" || undo ? 9000 : 4500);
+  // Only the latest message is interactive. Let its predecessor finish fading out.
+  const previous = toasts()[0];
+  if (previous) dismissToast(previous.id);
+  setToasts(list => [{ id, kind, text, undo }, ...list]);
 }
 
 /** The URL of an action the browser opens itself, such as the sign-in redirect or a picture. */

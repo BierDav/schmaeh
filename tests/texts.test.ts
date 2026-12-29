@@ -19,6 +19,23 @@ test("reads a text with believable values", () => {
   expect([0, 1, 3].map(count => plain("icu", items, count))).toEqual(["No boxes", "1 box", "3 boxes"]);
 });
 
+test("examples follow the text's language and turn back into the original placeholders", () => {
+  const source = english.versionBy;
+  for (const [locale, when] of [["en", "yesterday"], ["de-AT-x-wien", "gestern"], ["fr", "hier"]] as const) {
+    const shown = plain("template", source, 3, locale);
+    expect(shown).toBe(`Anna, ${when}`);
+    expect(matchSeen("template", source, when, locale)).toBeGreaterThan(0.8);
+    expect(fieldPieces(source, source, locale).map(piece => piece.text).join("")).toBe(shown);
+    expect(withValues(source, shown, source, locale, "en")).toBe(source);
+    expect(plain("icu", "{name}, {when}", 3, locale)).toBe(shown);
+  }
+  expect(withValues("today at {{ time }}", "heute um 9:00 AM", "", "de-AT", "en")).toBe("heute um {{ time }}");
+  for (const locale of ["cs", "ru", "pt-BR", "ar", "ja"]) expect(plain("template", english.formNamed, 3, locale)).not.toContain("few");
+  const price = "{{ product }} now costs {{ price }}.";
+  expect(withValues(price, plain("template", price, 3, "en"), "", "de-AT", "en")).toBe(price);
+  expect(withValues(price, "Honig kostet € 12,50.", "", "de-AT", "en")).toBe("{{ product }} kostet {{ price }}.");
+});
+
 test("finds a text by what somebody saw", () => {
   expect(matchSeen("text", "Dein Korb ist leer", "dein korb ist leer!")).toBe(1);
   // Whatever the app filled in, not only the sample value.
@@ -47,7 +64,7 @@ test("puts placeholders where people typed what they saw", () => {
 test("shows and takes back every value without mixing them up", () => {
   const there = (source: string, value: string) => fieldPieces(source, value).map(piece => piece.text).join("");
   for (const [source, value, seen] of [
-    ["{{ done }} of {{ count }} in {{ days }} days", "{{ days }} Tage: {{ done }} von {{ count }}", "4 Tage: done von 3"],
+    ["{{ done }} of {{ count }} in {{ days }} days", "{{ days }} Tage: {{ done }} von {{ count }}", "4 Tage: 5 von 3"],
     ["Step {{ count }} of 3", "3 Schritte, das ist {{ count }}", "3 Schritte, das ist 4"],
     ["{{ price }} at {{ time }}", "Um {{ time }}: {{ price }}", "Um 9:00: 12,50 €"],
     ["Hi {{ name }}", "Servus {{ nmae }}", "Servus {{ nmae }}"],
@@ -86,6 +103,9 @@ test("says what looks odd about a translation", () => {
   expect([glossary("basket", "Korb", "Die Körbe hier"), glossary("order", "bestellen", "Hier bestellt")]).toEqual([undefined, undefined]);
   expect(glossary("potatoes", "Erdäpfl", "Die Erdäpfel hier")).toBe("glossary");
   expect(why("a.body", "Try again later", "Try again later")).toBe("english");
+  for (const source of [english.versionBy, english.formNamed]) {
+    expect(concernAbout("label", { kind: "template", source }, source, voice)).toBeNull();
+  }
   expect(why("farm.open", "Open", "Öffnen")).toBe("ambiguous");
   expect(why("a.save", "Save it", "Jetzt alles sofort und dauerhaft speichern")).toBe("long");
   expect(why("a.title", "Your basket", "Dein Korb")).toBeUndefined();

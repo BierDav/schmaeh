@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { plain, type Text } from "../../shared/texts";
+import { type Text } from "../../shared/texts";
 import { actionUrl, callAction, pushToast } from "../live";
 import { AppName } from "../app-parts";
 import { auth, languageOf, loadWorkspace, refreshWorkspace, unsentTexts, unsentVoices, type UnsentVoice, workspace, workspaceError, type Happening, type ProjectState } from "../data";
@@ -135,7 +135,7 @@ function ItemRow(props: { item: Item; named: boolean; aside?: boolean; /** Somet
           <p>{why.what} {t("happenedAt", { when: when(item.trouble.at) })} {more ? "" : parent ? t("seeInstead", { language: parent.name }) : t("seeEnglish")} {why.todo}</p>
           <div class="actions">
             <Show when={why.help === "account"} fallback={<button type="button" class="primary" disabled={busy()} onClick={() => act(() => translate(item.places))}>{t("tryAgain")}</button>}>
-              <a class="button primary" href="/account#ai">{t("openAiSettings")}</a>
+              <a class="button primary" href="/settings#ai">{t("openAiSettings")}</a>
               <button type="button" disabled={busy()} onClick={() => act(() => translate(item.places))}>{t("tryAgain")}</button>
             </Show>
             <Show when={item.places.length === 1}><a class="button" href={roundUrl(item.places[0]!.project.project, item.places[0]!.language.locale, "missing")}>{t("writeYourself")}</a></Show>
@@ -364,7 +364,7 @@ export function TodayPage() {
                   <h2>{t("unfinishedTitle")}</h2>
                   <ul>
                     <For each={unsentTexts().slice(0, 3)}>{item => (
-                      <li><a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind="text" value={plain(kindOf(item.value), item.value)} lang={item.locale} quote /><span>{projectName(item.project)}, {languageOf(item.project, item.locale)?.name ?? item.locale}</span></a></li>
+                      <li><a href={textsUrl(item.project, item.locale, { text: item.key })}><Said kind={kindOf(item.value)} value={item.value} lang={item.locale} quote /><span>{projectName(item.project)}, {languageOf(item.project, item.locale)?.name ?? item.locale}</span></a></li>
                     )}</For>
                     <For each={unsentVoices().slice(0, 3)}>{item => (
                       <li><a href={unfinishedUrl(item)}><b>{unfinishedName(item)}</b><span>{item.project ? projectName(item.project) : t("settings")}</span></a></li>

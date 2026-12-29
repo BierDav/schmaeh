@@ -6,7 +6,8 @@ import { projectOf } from "../data";
 import { languageName, t, tx } from "../i18n";
 import { callAction } from "../live";
 import { newLanguageUrl, route, go, textsUrl, withQuery } from "../router";
-import { Choice, Failed, Icon, Notice, projectName, Said, Waiting } from "../ui";
+import { Choice } from "../choice";
+import { Failed, Icon, Notice, projectName, Said, Waiting } from "../ui";
 import { fetchTexts } from "./today";
 import { partTitle } from "../words";
 
