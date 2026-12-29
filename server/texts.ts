@@ -107,10 +107,8 @@ export function unchangedMessages(previous: Catalog, catalog: Catalog, messages:
 /**
  * The published translations a build with [catalog] starts with. A build often comes before its texts were imported from Git:
  * then each language has what the last version of the app that has it says, where the text is still the same.
- * Undefined for a project without any texts.
  */
-export async function snapshotBundles(db: SQL, project: string, channel: string, catalog: Catalog): Promise<Record<string, Bundle> | undefined> {
-  if (!await latestCatalogId(db, project)) return;
+export async function snapshotBundles(db: SQL, project: string, channel: string, catalog: Catalog): Promise<Record<string, Bundle>> {
   const catalogId = sha(canonical(catalog));
   const rows = await db`SELECT latest.locale, latest.catalog, b.body FROM (
       SELECT DISTINCT ON (locale) project, channel, catalog, locale, digest FROM releases r
