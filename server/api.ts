@@ -151,7 +151,7 @@ export function createApi(
           providerId: auth?.id,
           providerName: auth?.name,
           issuer: auth?.issuer,
-          giteaUrl: auth?.giteaUrl ?? "https://gitea.quickme.at",
+          giteaUrl: auth?.giteaUrl ?? "",
           user: user ?? null,
           uiLocale: user && account ? (await account.load(user.sub).catch(() => undefined))?.uiLocale || undefined : undefined,
         });
@@ -244,7 +244,8 @@ export function createApi(
         if (provider !== "gitea" && provider !== "github") return fail("Choose gitea or github");
         const linked = access.user?.linkedAccounts?.[provider as GitProvider];
         const host = (url.searchParams.get("host")?.trim() || linked?.host ||
-          (provider === "github" ? "https://github.com" : auth?.giteaUrl ?? "https://gitea.quickme.at"));
+          (provider === "github" ? "https://github.com" : auth?.giteaUrl ?? ""));
+        if (!host) return fail("Enter a Gitea server URL or configure GITEA_URL");
         const username = url.searchParams.get("owner")?.trim() || linked?.username || access.user?.username;
         const headerToken = request.headers.get("X-Git-Token")?.trim() || undefined;
         let token = headerToken;

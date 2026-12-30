@@ -2,18 +2,19 @@ import { expect, test } from "bun:test";
 import { createLoginRedirect, extractLinkedIdentities, oauthConfig } from "../server/auth";
 import { listRepositories } from "../server/git";
 
-test("oauthConfig resolves the Quickme Logto preset and generic OIDC providers", () => {
-  const quickme = oauthConfig({
-    OAUTH_PROVIDER: "quickme",
+test("oauthConfig resolves only explicitly configured services", () => {
+  const configured = oauthConfig({
+    OAUTH_ISSUER: "https://id.example.org/oidc",
+    GITEA_URL: "https://git.example.org/",
     OAUTH_CLIENT_ID: "schmaeh-app",
     OAUTH_CLIENT_SECRET: "secret-123",
   });
-  expect(quickme).toBeDefined();
-  expect(quickme?.id).toBe("quickme-logto");
-  expect(quickme?.name).toBe("Quickme");
-  expect(quickme?.issuer).toBe("https://auth.quickme.at/oidc");
-  expect(quickme?.giteaUrl).toBe("https://gitea.quickme.at");
-  expect(quickme?.scopes).toContain("identities");
+  expect(configured).toBeDefined();
+  expect(configured?.id).toBe("oidc");
+  expect(configured?.name).toBe("OAuth");
+  expect(configured?.issuer).toBe("https://id.example.org/oidc");
+  expect(configured?.giteaUrl).toBe("https://git.example.org");
+  expect(configured?.scopes).toContain("identities");
 
   const generic = oauthConfig({
     OAUTH_ISSUER: "https://id.example.com/oidc/",
@@ -26,6 +27,9 @@ test("oauthConfig resolves the Quickme Logto preset and generic OIDC providers",
   expect(generic?.issuer).toBe("https://id.example.com/oidc");
   expect(generic?.scopes).toEqual(["openid", "email"]);
 
+  expect(generic?.giteaUrl).toBe("");
+  expect(extractLinkedIdentities({ identities: { gitea: { userId: "1" } } })).toEqual({});
+  expect(oauthConfig({ OAUTH_CLIENT_ID: "only-client" })).toBeUndefined();
   expect(oauthConfig({})).toBeUndefined();
 });
 
@@ -37,74 +41,74 @@ test("extractLinkedIdentities parses GitHub and Gitea identities from Logto user
         userId: "42",
         details: {
           id: "42",
-          name: "David",
-          email: "david@example.com",
+          name: "Casey",
+          email: "casey@example.com",
           avatar: "https://avatars.githubusercontent.com/u/42",
-          rawData: { login: "demo-gh" },
+          rawData: { login: "casey-gh" },
         },
       },
-      "quickme-gitea": {
+      "example-gitea": {
         userId: "7",
         details: {
           id: "7",
-          name: "David",
-          rawData: { username: "demo-gt" },
+          name: "Casey",
+          rawData: { username: "casey-gt" },
         },
       },
     },
-  }, "https://gitea.quickme.at");
+  }, "https://git.example.org");
 
   expect(linked.github).toEqual({
     provider: "github",
     target: "github",
     userId: "42",
-    username: "demo-gh",
-    name: "David",
-    email: "david@example.com",
+    username: "casey-gh",
+    name: "Casey",
+    email: "casey@example.com",
     avatar: "https://avatars.githubusercontent.com/u/42",
     host: "https://github.com",
   });
   expect(linked.gitea).toEqual({
     provider: "gitea",
-    target: "quickme-gitea",
+    target: "example-gitea",
     userId: "7",
-    username: "demo-gt",
-    name: "David",
+    username: "casey-gt",
+    name: "Casey",
     email: undefined,
     avatar: undefined,
-    host: "https://gitea.quickme.at",
+    host: "https://git.example.org",
   });
 });
 
 test("listRepositories normalizes Gitea and GitHub repository payloads", async () => {
   const giteaRepos = await listRepositories({
     provider: "gitea",
-    host: "https://gitea.quickme.at",
-    username: "david",
+    host: "https://git.example.org",
+    username: "casey",
     fetcher: (async (url: string) => {
-      expect(url).toBe("https://gitea.quickme.at/api/v1/users/david/repos?limit=50");
+      expect(url).toBe("https://git.example.org/api/v1/users/casey/repos?limit=50");
       return Response.json([
-        { full_name: "david/heller", name: "heller", owner: { username: "david" }, default_branch: "main", private: false, html_url: "https://gitea.quickme.at/david/heller", description: "Pilot" },
+        { full_name: "casey/heller", name: "heller", owner: { username: "casey" }, default_branch: "main", private: false, html_url: "https://git.example.org/casey/heller", description: "Pilot" },
       ]);
     }) as unknown as typeof fetch,
   });
   expect(giteaRepos).toEqual([
-    { fullName: "david/heller", owner: "david", name: "heller", defaultBranch: "main", isPrivate: false, htmlUrl: "https://gitea.quickme.at/david/heller", description: "Pilot" },
+    { fullName: "casey/heller", owner: "casey", name: "heller", defaultBranch: "main", isPrivate: false, htmlUrl: "https://git.example.org/casey/heller", description: "Pilot" },
   ]);
 
   const githubRepos = await listRepositories({
     provider: "github",
     host: "https://github.com",
-    username: "david",
+    username: "casey",
     fetcher: (async (url: string) => {
-      expect(url).toBe("https://api.github.com/users/david/repos?per_page=50&sort=updated");
+      expect(url).toBe("https://api.github.com/users/casey/repos?per_page=50&sort=updated");
       return Response.json([
-        { full_name: "david/schmaeh", name: "schmaeh", owner: { login: "david" }, default_branch: "main", private: true, html_url: "https://github.com/david/schmaeh", description: "" },
+        { full_name: "casey/schmaeh", name: "schmaeh", owner: { login: "casey" }, default_branch: "main", private: true, html_url: "https://github.com/casey/schmaeh", description: "" },
       ]);
     }) as unknown as typeof fetch,
   });
   expect(githubRepos).toEqual([
-    { fullName: "david/schmaeh", owner: "david", name: "schmaeh", defaultBranch: "main", isPrivate: true, htmlUrl: "https://github.com/david/schmaeh", description: "" },
+    { fullName: "casey/schmaeh", owner: "casey", name: "schmaeh", defaultBranch: "main", isPrivate: true, htmlUrl: "https://github.com/casey/schmaeh", description: "" },
   ]);
 });
 

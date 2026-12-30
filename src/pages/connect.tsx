@@ -151,7 +151,7 @@ export function ConnectPage(props: { first?: boolean }) {
       </div>
       <label>{t("accessToken")}<input type="password" value={token()} onInput={event => setToken(event.currentTarget.value)} autocomplete="off" /></label>
       <p class="hint">{t("accessTokenHint")}</p>
-      <button type="button" disabled={!owner().trim() && !token().trim()} onClick={() => {
+      <button type="button" disabled={!host().trim() || (!owner().trim() && !token().trim())} onClick={() => {
         const source: Source = { provider: provider(), host: host().trim(), username: owner().trim() || undefined, token: token().trim() || undefined };
         const repo = repoName().trim();
         if (repo && owner().trim()) {
@@ -202,7 +202,7 @@ export function ConnectPage(props: { first?: boolean }) {
       </header>
 
       <Show when={linked().length} fallback={
-        <section class="calm"><h2>{t("noAccountTitle")}</h2><p class="hint">{t("noAccountText", { provider: auth()?.providerName ?? "Quickme" })}</p>{other()}</section>
+        <section class="calm"><h2>{t("noAccountTitle")}</h2><p class="hint">{t("noAccountText", { provider: auth()?.providerName ?? "OAuth" })}</p>{other()}</section>
       }>
         <Show when={(repos()?.length ?? 0) > 5}>
           <label class="find"><Icon name="search" /><input type="search" value={filter()} placeholder={t("findRepo")} aria-label={t("findRepo")} onInput={event => setFilter(event.currentTarget.value)} /></label>

@@ -62,26 +62,21 @@ const STATE_COOKIE = "schmaeh_oauth_state";
 const SESSION_COOKIE = "schmaeh_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const STATE_TTL_MS = 10 * 60 * 1000;
-const QUICKME_LOGTO_ISSUER = "https://auth.quickme.at/oidc";
-const DEFAULT_GITEA_URL = "https://gitea.quickme.at";
 const DEFAULT_SCOPES = ["openid", "profile", "email", "identities", "offline_access"];
 
 const discoveryCache = new Map<string, { value: OidcDiscovery; expiresAt: number }>();
 
 export function oauthConfig(env: Record<string, string | undefined>): OAuthProviderConfig | undefined {
-  const provider = (env.OAUTH_PROVIDER ?? "").trim().toLowerCase();
-  const isQuickme = provider === "quickme" || provider === "quickme-logto" || Boolean(env.QUICKME_LOGTO_CLIENT_ID);
-  const issuer = (env.OAUTH_ISSUER ?? (isQuickme ? QUICKME_LOGTO_ISSUER : "")).trim().replace(/\/+$/, "");
-  const clientId = (env.OAUTH_CLIENT_ID ?? env.QUICKME_LOGTO_CLIENT_ID ?? "").trim();
+  const issuer = (env.OAUTH_ISSUER ?? "").trim().replace(/\/+$/, "");
+  const clientId = (env.OAUTH_CLIENT_ID ?? "").trim();
   if (!issuer || !clientId) return undefined;
 
-  const quickmeIssuer = isQuickme || issuer.includes("auth.quickme.at");
-  const clientSecret = (env.OAUTH_CLIENT_SECRET ?? env.QUICKME_LOGTO_CLIENT_SECRET ?? "").trim() || undefined;
+  const clientSecret = (env.OAUTH_CLIENT_SECRET ?? "").trim() || undefined;
   const scopesRaw = (env.OAUTH_SCOPES ?? "").trim();
   const scopes = scopesRaw ? scopesRaw.split(/\s+/).filter(Boolean) : DEFAULT_SCOPES;
-  const name = (env.OAUTH_PROVIDER_NAME ?? (quickmeIssuer ? "Quickme" : "OAuth")).trim();
+  const name = env.OAUTH_PROVIDER_NAME?.trim() || "OAuth";
   const redirectUri = (env.OAUTH_REDIRECT_URI ?? "").trim() || undefined;
-  const giteaUrl = (env.GITEA_URL ?? DEFAULT_GITEA_URL).trim().replace(/\/+$/, "");
+  const giteaUrl = (env.GITEA_URL ?? "").trim().replace(/\/+$/, "");
   const sessionSecret = (env.OAUTH_SESSION_SECRET ?? env.SESSION_SECRET ?? env.SCHMAEH_ADMIN_TOKEN ?? clientSecret ?? clientId).trim();
   const m2mClientId = (env.LOGTO_M2M_CLIENT_ID ?? "").trim();
   const m2mClientSecret = (env.LOGTO_M2M_CLIENT_SECRET ?? "").trim();
@@ -89,7 +84,7 @@ export function oauthConfig(env: Record<string, string | undefined>): OAuthProvi
   const m2mApiBase = (env.LOGTO_API_BASE ?? new URL(issuer).origin).trim().replace(/\/+$/, "");
 
   return {
-    id: quickmeIssuer ? "quickme-logto" : "oidc",
+    id: "oidc",
     name,
     issuer,
     clientId,
@@ -198,7 +193,7 @@ function asString(value: unknown): string | undefined {
 
 export function extractLinkedIdentities(
   userinfo: Record<string, unknown>,
-  giteaUrl = DEFAULT_GITEA_URL,
+  giteaUrl = "",
 ): Partial<Record<GitProvider, LinkedAccount>> {
   const result: Partial<Record<GitProvider, LinkedAccount>> = {};
   const identities = asRecord(userinfo.identities);
@@ -211,7 +206,7 @@ export function extractLinkedIdentities(
       : lower.includes("gitea")
         ? "gitea"
         : undefined;
-    if (!provider || result[provider]) continue;
+    if (!provider || result[provider] || (provider === "gitea" && !giteaUrl)) continue;
 
     const entry = asRecord(rawEntry);
     if (!entry) continue;

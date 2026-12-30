@@ -51,7 +51,7 @@ async function loadAuth() {
 function SignIn() {
   const refused = route().query.get("authError");
   onSettled(() => { if (route().path !== "/") try { sessionStorage.setItem(WANTED, location.pathname + location.search); } catch {} });
-  const provider = () => auth()?.providerName ?? "Quickme";
+  const provider = () => auth()?.providerName ?? "OAuth";
   return (
     <main class="signin">
       <img src={mark} alt="" width="72" height="72" />

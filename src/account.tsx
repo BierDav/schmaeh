@@ -120,7 +120,7 @@ function ApiTokens(props: { onReady: () => void }) {
 
 /** Where Git accounts are linked: at whoever signs people in. */
 function AccountLink() {
-  const name = () => t("providerAccount", { provider: auth()?.providerName ?? "Quickme" });
+  const name = () => t("providerAccount", { provider: auth()?.providerName ?? "OAuth" });
   return <Show when={auth()?.issuer} fallback={name()}>{issuer => <a href={new URL(issuer()).origin} target="_blank" rel="noreferrer">{name()}</a>}</Show>;
 }
 
@@ -134,7 +134,7 @@ export function AccountSettings() {
   const [models, setModels] = createSignal<string[]>([], writes);
   const [saving, setSaving] = createSignal(false, writes);
   const [editing, setEditing] = createSignal(false, writes);
-  const provider = () => auth()?.providerName ?? "Quickme";
+  const provider = () => auth()?.providerName ?? "OAuth";
 
   function apply(next: AccountView) {
     setView(next);

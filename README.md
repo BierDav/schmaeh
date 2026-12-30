@@ -42,6 +42,8 @@ bun run dev       # in a second terminal; serves Solid with hot reload
 
 Set `SCHMAEH_ADMIN_TOKEN` in `.env` to a strong, random value for the workspace and admin API. Set `DATABASE_URL` to your local PostgreSQL connection string. Run `bun run build` to produce the UI in `dist/`; the Bun server serves that build at `/`. Run `bun run check` and `bun test` locally. Run `bun scripts/smoke.ts` against a disposable migrated PostgreSQL database to test the complete import-to-delivery flow, and `bun scripts/smoke-restart.ts` to test that a restart costs nobody work. GitHub Actions runs both.
 
+For OpenID Connect, set `OAUTH_ISSUER` and `OAUTH_CLIENT_ID`, a stable `OAUTH_SESSION_SECRET` and your provider's `OAUTH_CLIENT_SECRET` if required. Set `OAUTH_PROVIDER_NAME` for the sign-in label and `OAUTH_SCOPES` to match the provider. Set `GITEA_URL` to your Gitea origin to use linked Gitea accounts. You can also enter a server manually when connecting a repository.
+
 ## Heller pilot
 
 ```sh

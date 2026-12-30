@@ -106,8 +106,8 @@ export function serverEnv(databaseUrl: string, fakes: string, port: number) {
   return {
     ...process.env, NODE_ENV: "production",
     DATABASE_URL: databaseUrl, HOST: "127.0.0.1", PORT: String(port), SCHMAEH_ADMIN_TOKEN: adminToken,
-    OAUTH_PROVIDER: "", OAUTH_ISSUER: `${fakes}/oidc`, OAUTH_CLIENT_ID: "ux", OAUTH_CLIENT_SECRET: "ux", OAUTH_PROVIDER_NAME: "Quickme",
-    OAUTH_SESSION_SECRET: secret, GITEA_URL: fakes, QUICKME_LOGTO_CLIENT_ID: "", LOGTO_M2M_CLIENT_ID: "",
+    OAUTH_ISSUER: `${fakes}/oidc`, OAUTH_CLIENT_ID: "ux", OAUTH_CLIENT_SECRET: "ux", OAUTH_PROVIDER_NAME: "Quickme",
+    OAUTH_SESSION_SECRET: secret, GITEA_URL: fakes, LOGTO_M2M_CLIENT_ID: "",
     S3_BUCKET: bucketName, S3_ENDPOINT: fakes, S3_REGION: "local", S3_ACCESS_KEY_ID: "ux", S3_SECRET_ACCESS_KEY: "ux",
     CLIPROXY_URL: fakes, CLIPROXY_API_KEY: "ux", CLIPROXY_MODEL: "schmaeh-klein", UX_FAKES: fakes, SCHMAEH_COMMIT: "",
   };
