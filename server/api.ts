@@ -15,11 +15,11 @@ import { createApiToken, getTokenSession, listApiTokens, revokeApiToken } from "
 import { fetchRepoCatalog, isUsageNote, listRepositories } from "./git";
 import type { Icons } from "./icons";
 import { emitProjectEvent, EVERY_PROJECT, subscribeProjectEvents } from "./events";
-import { cancelTranslationJob, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
+import { cancelTranslationJob, carryOver, carryOverAll, runProjectMaintenance, translateLocaleRemaining } from "./maintenance";
 import { aiProblem, NO_AI, problemOf } from "./problems";
 import {
-  channelOf, checkTexts, contextOf, entrySignature, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, previewVoice, publishLocaleBundle, recheckTexts,
-  searchTexts, sha, snapshotBundles, sortAnswers, stampVoice, suggest, textHistory, translationInput, unchangedMessages, undo, writeTexts, type Voice, type Writer,
+  channelOf, checkTexts, contextOf, entrySignature, importCatalog, inParts, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, lockLanguage, previewVoice, publishLocaleBundle, recheckTexts,
+  release, searchTexts, sha, snapshotBundles, sortAnswers, stampVoice, suggest, textHistory, together, translationInput, unchangedMessages, undo, writeTexts, type Voice, type Writer,
 } from "./texts";
 import { createPreset, listPresets, readSamples, removePreset, updatePreset, writeSamples, type PresetInput } from "./presets";
 import { noteLanguage, putAside, readWorkspace } from "./workspace";
@@ -84,6 +84,10 @@ export function readCatalog(input: unknown): Catalog | undefined {
   }
   return { v: 1, sourceLocale, entries };
 }
+
+/** The latest catalog, and those of branches that may still be merged: their new texts are not unused. */
+const inUse = (db: SQL, project: string, latest: string) => db`project = ${project} AND (digest = ${latest} OR digest IN (
+  SELECT catalog FROM catalog_commits WHERE project = ${project} GROUP BY catalog HAVING bool_and(branch) AND max(imported_at) > now() - interval '90 days'))`;
 
 async function body(request: Request): Promise<unknown> {
   if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) return undefined;
@@ -412,18 +416,12 @@ export function createApi(
           });
           const valid = readCatalog(fetched);
           if (!valid) return fail("Repository catalog file is not a valid catalog", 422);
-          const serialized = canonical(valid);
-          const id = sha(serialized);
-          await db.begin(async tx => {
-            await tx`INSERT INTO catalogs (project, digest, data) VALUES (${project}, ${id}, ${serialized}::text::jsonb)
-              ON CONFLICT DO NOTHING`;
-            await tx`INSERT INTO catalog_commits (project, catalog, git_commit) VALUES (${project}, ${id}, ${commit})
-              ON CONFLICT DO NOTHING`;
-            await tx`UPDATE project_connections SET synced_at = now(), problem = NULL WHERE project = ${project}`;
-          });
+          const id = await importCatalog(db, project, valid, commit);
+          await db`UPDATE project_connections SET synced_at = now(), problem = NULL WHERE project = ${project}`;
+          const carried = await carryOverAll(db, project, valid, id);
           emitProjectEvent(project, { type: "overview" });
           void icons?.refresh(project, access.session).catch(cause => icons.failed(project, cause));
-          return data({ catalog: id, entries: Object.keys(valid.entries).length, commit, path: foundPath });
+          return data({ catalog: id, entries: Object.keys(valid.entries).length, carried, commit, path: foundPath });
         } catch (err) {
           const message = err instanceof Error ? err.message : "Could not sync catalog from repository";
           await db`UPDATE project_connections SET problem = ${problemOf(err)}, last_maintenance_at = now(), last_maintenance_status = 'error',
@@ -469,10 +467,8 @@ export function createApi(
         const access = await authorize(request);
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
-        const [row] = await db`SELECT catalog FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
-        if (row?.catalog) return data({ catalog: row.catalog });
-        const [fallback] = await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
-        return fallback?.catalog ? data({ catalog: fallback.catalog }) : notFound();
+        const catalog = await latestCatalogId(db, project);
+        return catalog ? data({ catalog }) : notFound();
       }
 
       const eventsMatch = /^\/api\/projects\/([^/]+)\/events$/.exec(path);
@@ -575,7 +571,7 @@ export function createApi(
         let latestCommit: string | null = null;
         let importedAt: string | null = null;
         const [commitRow] = await db`SELECT catalog, git_commit, imported_at
-          FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
+          FROM catalog_commits WHERE project = ${project} AND NOT branch ORDER BY imported_at DESC LIMIT 1`;
         if (commitRow?.catalog) {
           latestCatalog = commitRow.catalog;
           latestCommit = commitRow.git_commit;
@@ -689,8 +685,7 @@ export function createApi(
           const unusedRows = await db`SELECT key FROM (
               SELECT key FROM drafts WHERE project = ${project}
               EXCEPT
-              SELECT jsonb_object_keys(data->'entries') FROM catalogs
-                WHERE project = ${project} AND digest = ${latestCatalog}
+              SELECT jsonb_object_keys(data->'entries') FROM catalogs WHERE ${inUse(db, project, latestCatalog)}
             ) unused
             ORDER BY key ASC
             LIMIT 500` as { key: string }[];
@@ -829,14 +824,11 @@ export function createApi(
         const access = await authorize(request);
         if (!access.ok) return access.response;
         if (!db) return fail("PostgreSQL unavailable", 503);
-        const [commitRow] = await db`SELECT catalog FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
-        const [fallback] = commitRow ? [commitRow] : await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
-        const latestCatalog = fallback?.catalog as string | undefined;
+        const latestCatalog = await latestCatalogId(db, project);
         if (!latestCatalog) return fail("No catalog synced yet", 400);
         // Read the catalog's keys once; see the overview's unused keys.
         const deleted = await db`WITH used AS MATERIALIZED (
-            SELECT jsonb_object_keys(data->'entries') AS key FROM catalogs
-              WHERE project = ${project} AND digest = ${latestCatalog}
+            SELECT jsonb_object_keys(data->'entries') AS key FROM catalogs WHERE ${inUse(db, project, latestCatalog)}
           )
           DELETE FROM drafts d
           WHERE d.project = ${project}
@@ -1038,15 +1030,11 @@ export function createApi(
         if (typeof gitCommit !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(gitCommit)) return fail("Invalid Git commit");
         const catalog = readCatalog(value.catalog);
         if (!catalog) return fail("Invalid v1 catalog");
-        const serialized = canonical(catalog);
-        const id = sha(serialized);
-        await db.begin(async tx => {
-          await tx`INSERT INTO catalogs (project, digest, data) VALUES (${project}, ${id}, ${serialized}::text::jsonb)
-            ON CONFLICT DO NOTHING`;
-          await tx`INSERT INTO catalog_commits (project, catalog, git_commit) VALUES (${project}, ${id}, ${gitCommit})
-            ON CONFLICT DO NOTHING`;
-        });
-        return data({ catalog: id, entries: Object.keys(catalog.entries).length }, 201);
+        if (value.branch !== undefined && typeof value.branch !== "boolean") return fail("branch is true or false");
+        const id = await importCatalog(db, project, catalog, gitCommit, value.branch);
+        const carried = await carryOverAll(db, project, catalog, id);
+        emitProjectEvent(project, { type: "overview" });
+        return data({ catalog: id, entries: Object.keys(catalog.entries).length, carried }, 201);
       }
 
       if (!revision) return fail("Method not allowed", 405);
@@ -1080,8 +1068,15 @@ export function createApi(
           if (!source || !text(message) || !compatible(source, message)) return fail(`Invalid translation for ${key}`);
           texts[key] = { value: message, reviewed };
         }
-        await writeTexts(db, { project, catalogId: revision, catalog, locale }, texts, writerOf(access));
-        await publishLocaleBundle(db, project, await channelOf(db, project), revision, locale);
+        const channel = await channelOf(db, project);
+        await together(db, async tx => {
+          await lockLanguage(tx, project, locale);
+          // The first texts of a version must not be all it has.
+          const [live] = await tx`SELECT 1 FROM releases WHERE project = ${project} AND channel = ${channel} AND catalog = ${revision} AND locale = ${locale}`;
+          if (!live) await carryOver(tx, project, channel, catalog, revision, locale);
+          await writeTexts(tx, { project, catalogId: revision, catalog, locale }, texts, writerOf(access));
+          await publishLocaleBundle(tx, project, channel, revision, locale);
+        });
         emitProjectEvent(project, { type: "drafts", locale });
         return data({ saved: entries.length });
       }
@@ -1144,7 +1139,7 @@ export function createApi(
         const previous = inheritFrom ? await loadCatalog(db, project, inheritFrom) : undefined;
         if (inheritFrom && !previous) return fail("Previous catalog not found", 404);
         return await db.begin(async tx => {
-          await tx`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([project, channel, revision, locale])}::text, 0))`;
+          await lockLanguage(tx, project, locale);
           const approved = await tx`SELECT key, value FROM drafts
             WHERE project = ${project} AND catalog = ${revision} AND locale = ${locale} AND reviewed`;
           const messages: Messages = Object.create(null);
@@ -1174,14 +1169,16 @@ export function createApi(
           }
           const count = Object.keys(messages).length;
           if (!count) return fail("No reviewed translations to publish", 409);
-          const bundle: Bundle = { v: 1, catalog: revision, locale, messages };
-          const serialized = canonical(bundle);
-          const bundleId = sha(serialized);
-          await tx`INSERT INTO bundles (project, channel, catalog, locale, digest, body)
-            VALUES (${project}, ${channel}, ${revision}, ${locale}, ${bundleId}, ${serialized}) ON CONFLICT DO NOTHING`;
-          await tx`INSERT INTO releases (project, channel, catalog, locale, digest)
-            VALUES (${project}, ${channel}, ${revision}, ${locale}, ${bundleId})
-            ON CONFLICT (project, channel, catalog, locale) DO UPDATE SET digest = excluded.digest`;
+          const bundleId = await release(tx, project, channel, { v: 1, catalog: revision, locale, messages });
+          // What is live on the app's own channel is stored, so that people see it and the next version has it.
+          if (carried.size && channel === await channelOf(tx, project)) for (const keys of inParts([...carried])) {
+            const earlier = new Map((await tx`SELECT * FROM drafts WHERE project = ${project} AND catalog = ${inheritFrom} AND locale = ${locale} AND key IN ${tx(keys)}` as Record<string, any>[]).map(row => [row.key, row]));
+            await tx`INSERT INTO drafts ${tx(keys.map(key => ({
+              origin: null, author: null, updated_at: null, concern: null, concern_detail: null, checked_at: null, checked_by: null, voice: null,
+              ...(earlier.get(key)?.value === messages[key] ? earlier.get(key) : {}),
+              project, catalog: revision, locale, key, source_signature: entrySignature(catalog, key), value: messages[key], reviewed: true,
+            })))} ON CONFLICT DO NOTHING`;
+          }
           return data({ bundle: bundleId, published: count, inherited: carried.size }, 201);
         });
       }

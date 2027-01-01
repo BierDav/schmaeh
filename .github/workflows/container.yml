@@ -43,6 +43,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun server/migrate.ts
       - run: bun scripts/smoke.ts
+      - run: bun scripts/smoke-publish.ts
       - run: bun scripts/smoke-restart.ts
 
   # The Dockerfile runs the type check and the unit tests.

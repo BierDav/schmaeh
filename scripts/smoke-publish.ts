@@ -1,0 +1,173 @@
+/**
+ * What is live must survive every other save, import and branch. Runs the real API against a disposable, migrated PostgreSQL
+ * database in DATABASE_URL.
+ */
+import assert from "node:assert/strict";
+import { SQL } from "bun";
+import { createApi } from "../server/api";
+import { importCatalog, latestCatalogId } from "../server/texts";
+import type { Catalog, Messages } from "../packages/client/src/protocol";
+
+if (!Bun.env.DATABASE_URL) throw new Error("DATABASE_URL is required; use a disposable database");
+const db = new SQL(Bun.env.DATABASE_URL), token = crypto.randomUUID(), projects: string[] = [];
+const api = createApi(db, token);
+
+async function call(method: string, path: string, value?: unknown, status = 200) {
+  const response = await api(new Request(`http://localhost${path}`, {
+    method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: value === undefined ? undefined : JSON.stringify(value),
+  }), path);
+  assert.equal(response.status, status, `${method} ${path}: ${await response.clone().text()}`);
+  return response.json() as Promise<any>;
+}
+
+let commits = 0;
+/** An app of its own, so that the parts below run side by side. */
+async function app() {
+  const project = `publish-${crypto.randomUUID().slice(0, 12)}`, base = `/api/projects/${project}`;
+  projects.push(project);
+  await db`INSERT INTO project_connections (project, provider, host, owner, repo) VALUES (${project}, 'github', 'https://github.com', 'o', 'r')`;
+  await db`INSERT INTO project_locales (project, locale, name) VALUES (${project}, 'de-AT', 'Deutsch')`;
+  return {
+    project,
+    async add(texts: Record<string, string>, more: { branch?: boolean; gitCommit?: string } = {}): Promise<string> {
+      const gitCommit = (++commits).toString(16).padStart(40, "0");
+      return (await call("POST", `${base}/catalogs`, { gitCommit, catalog: catalogOf(texts), ...more }, 201)).catalog;
+    },
+    save: (catalog: string, messages: Messages, reviewed = true) => call("PUT", `${base}/catalogs/${catalog}/drafts/de-AT`, { messages, reviewed }),
+    inherit: (catalog: string, inheritFrom: string) => call("POST", `${base}/catalogs/${catalog}/publish/de-AT`, { channel: "stable", inheritFrom }, 201),
+    undo: (key: string) => call("POST", `${base}/texts/de-AT/undo`, { key }),
+    check: (key: string) => call("PUT", `${base}/texts/de-AT/check`, { keys: [key] }),
+    cleanup: () => call("POST", `${base}/cleanup`),
+    latest: async () => (await call("GET", `${base}/latest`)).catalog as string,
+    missing: async () => (await call("GET", `${base}/overview`)).locales[0].missing as number,
+    async live(catalog: string): Promise<Messages> {
+      const [row] = await db`SELECT b.body FROM releases r JOIN bundles b USING (project, channel, catalog, locale, digest) WHERE r.project = ${project} AND r.catalog = ${catalog} AND r.locale = 'de-AT'`;
+      return row ? JSON.parse(row.body).messages : {};
+    },
+  };
+}
+const catalogOf = (texts: Record<string, string>): Catalog => ({ v: 1, sourceLocale: "en", entries: Object.fromEntries(Object.entries(texts).map(([key, source]) => [key, { kind: "text" as const, source }])) });
+const english = (amount: number) => Object.fromEntries(Array.from({ length: amount }, (_, i) => [`text${i}`, `English ${i}`]));
+const german = (amount: number): Messages => Object.fromEntries(Array.from({ length: amount }, (_, i) => [`text${i}`, `Deutsch ${i}`]));
+const size = (messages: Messages) => Object.keys(messages).length;
+
+const parts: Record<string, () => Promise<void>> = {
+  async "a save keeps what was only inherited, and people see it"() {
+    const { add, save, inherit, live, missing, project, undo } = await app();
+    const first = await add(english(10));
+    await save(first, german(10));
+    const second = await add({ ...english(10), added: "Added" });
+    // As it was before an import carried anything over.
+    await db`DELETE FROM drafts WHERE project = ${project} AND catalog = ${second}`;
+    await db`DELETE FROM releases WHERE project = ${project} AND catalog = ${second}`;
+    await inherit(second, first);
+    assert.equal(await missing(), 1);
+    await save(second, { added: "Dazu" });
+    assert.deepEqual(await live(second), { ...german(10), added: "Dazu" });
+    // Live texts stay even where somebody deleted what was stored, and taking one back still takes it out.
+    await db`DELETE FROM drafts WHERE project = ${project} AND catalog = ${second} AND key <> 'added'`;
+    await undo("added");
+    assert.deepEqual(await live(second), german(10));
+  },
+
+  async "the first save of a version that was imported before imports carried over keeps the rest"() {
+    const { add, save, live, project } = await app();
+    await save(await add(english(10)), german(10));
+    const second = await add({ ...english(10), added: "Added" });
+    await db`DELETE FROM drafts WHERE project = ${project} AND catalog = ${second}`;
+    await db`DELETE FROM releases WHERE project = ${project} AND catalog = ${second}`;
+    await save(second, { added: "Dazu" });
+    assert.equal(size(await live(second)), 11);
+  },
+
+  async "an import carries over what did not change, but no draft that was never live"() {
+    const { add, save, live, project } = await app();
+    const first = await add({ same: "Same", changed: "Before", draft: "Draft", shown: "Shown" });
+    await save(first, { same: "Gleich", changed: "Vorher" });
+    await save(first, { shown: "Sichtbar" }, false);
+    await db`INSERT INTO drafts (project, catalog, locale, key, source_signature, value, reviewed, origin)
+      SELECT project, catalog, locale, 'draft', ${(await import("../server/texts")).entrySignature(catalogOf({ draft: "Draft" }), "draft")}, 'Entwurf', false, 'ai' FROM drafts WHERE project = ${project} AND key = 'same'`;
+    assert.deepEqual(await live(await add({ same: "Same", changed: "After", draft: "Draft", shown: "Shown" })), { same: "Gleich", shown: "Sichtbar" });
+  },
+
+  async "a branch never becomes the latest, and its wording stays its own"() {
+    const { add, save, live, latest, cleanup, project } = await app();
+    const main = await add(english(5));
+    await save(main, german(5));
+    const branch = await add({ text0: "English 0", fresh: "Fresh" }, { branch: true });
+    assert.equal(await latest(), main);
+    await save(branch, { text0: "Vom Zweig", fresh: "Frisch" });
+    assert.equal((await live(await add({ ...english(5), other: "Other" }, { branch: true }))).text0, "Deutsch 0");
+    // Nobody's cleanup deletes what a branch has just added, and after the merge it is there.
+    assert.equal((await cleanup()).removedRows, 0);
+    const merged = await add({ ...english(5), fresh: "Fresh" });
+    assert.equal(await latest(), merged);
+    assert.deepEqual(await live(merged), { ...german(5), fresh: "Frisch" });
+    // A branch nobody touched for months does not count any more.
+    await db`UPDATE catalog_commits SET imported_at = now() - interval '91 days' WHERE project = ${project} AND branch`;
+    await add(english(5));
+    assert.equal((await cleanup()).removedKeys, 1);
+    assert.equal(size(await live(merged)), 6);
+  },
+
+  async "a correction on main survives the merge of a branch with the same texts, and a revert makes a commit the latest again"() {
+    const { add, save, live, latest, check, project } = await app();
+    const main = await add(english(3));
+    await save(main, german(3));
+    const texts = { ...english(3), fresh: "Fresh" };
+    const branch = await add(texts, { branch: true });
+    await save(branch, { fresh: "Frisch", text2: "Neuer vom Zweig" });
+    await db`UPDATE drafts SET origin = 'ai', checked_at = NULL WHERE project = ${project} AND key = 'text1'`;
+    await save(main, { text0: "Richtiggestellt" });
+    await check("text1");
+    assert.equal(await add(texts), branch);
+    assert.equal(await latest(), branch);
+    assert.deepEqual(await live(branch), { text0: "Richtiggestellt", text1: "Deutsch 1", text2: "Neuer vom Zweig", fresh: "Frisch" });
+    assert.ok((await db`SELECT checked_at FROM drafts WHERE project = ${project} AND catalog = ${branch} AND key = 'text1'`)[0].checked_at);
+    // Saying an old text again does not make it newer than a correction.
+    await save(main, { text1: "Auch richtiggestellt" });
+    await save(branch, { text1: "Deutsch 1" });
+    const old = await add({ ...english(3), old: "Old" }, { branch: true });
+    assert.equal((await live(old)).text1, "Auch richtiggestellt");
+    const [{ git_commit }] = await db`SELECT git_commit FROM catalog_commits WHERE project = ${project} AND catalog = ${main}`;
+    await add(english(3), { gitCommit: git_commit });
+    assert.equal(await latest(), main);
+    // The same commit once more is no news.
+    const at = async () => (await db`SELECT imported_at FROM catalog_commits WHERE project = ${project} AND catalog = ${main}`)[0].imported_at.getTime();
+    const before = await at();
+    await add(english(3), { gitCommit: git_commit });
+    assert.equal(await at(), before);
+  },
+
+  async "texts saved at the same time are all live"() {
+    const { add, save, live } = await app();
+    for (let round = 0; round < 15; round++) {
+      const catalog = await add({ ...english(40), [`round${round}`]: "Round" });
+      await Promise.all(Array.from({ length: 40 }, (_, i) => save(catalog, { [`text${i}`]: `Runde ${round}, ${i}` })));
+      const now = await live(catalog);
+      assert.ok(Array.from({ length: 40 }, (_, i) => now[`text${i}`] === `Runde ${round}, ${i}`).every(Boolean), `round ${round}`);
+    }
+  },
+
+  async "an app with more texts than fit into one statement is carried over whole"() {
+    const { add, save, live, project } = await app();
+    const many = 11_000, first = await importCatalog(db, project, catalogOf(english(many)), "f".repeat(40));
+    const texts = Object.entries(german(many));
+    for (let i = 0; i < many; i += 2000) await save(first, Object.fromEntries(texts.slice(i, i + 2000)));
+    const second = await add({ ...english(many), added: "Added" });
+    assert.equal(size(await live(second)), many);
+    assert.equal(await latestCatalogId(db, project), second);
+  },
+};
+
+try {
+  await Promise.all(Object.entries(parts).map(async ([what, check]) => {
+    try { await check(); } catch (cause) { throw new Error(`Failed: ${what}`, { cause }); }
+  }));
+  console.log(`Publishing smoke passed: ${Object.keys(parts).join("; ")}.`);
+} finally {
+  for (const project of projects) for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "text_changes", "rejected_texts", "project_connections"]) {
+    await db`DELETE FROM ${db(table)} WHERE project = ${project}`;
+  }
+  await db.close();
+}

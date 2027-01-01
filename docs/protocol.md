@@ -32,7 +32,9 @@ For a plain JSON dictionary in Git, put notes next to it in a separate file. For
 The subset supports plain arguments, string `select`, cardinal `plural`, `selectordinal`, and `#`. Every selector needs `other`. A translation preserves the argument names and selector types, explicit string choices and exact integer plural matches, but can use different language-specific plural categories. Standard ICU apostrophe escaping applies. Markup, date and number styles, custom formatters and plural offsets are unsupported. App-specific formatting and rendering stay in the application. Invalid data, missing arguments or a failed formatting call fall back to the app's original function.
 
 
-For translation memory, the server hashes `{key, sourceLocale, entry}`. Identical entries across revisions can reuse reviewed text as a new draft. Changed text or slots receive a different signature. Clients use exact catalog matching. When rolling out a new catalog, the publishing request can name a previous catalog to inherit from. The server carries forward only messages already published for the same project, channel, and locale, and only where their source signature is identical. Current approved translations take precedence. Publishing again keeps the channel's existing live translations until reviewers approve replacements. Changed and newly added keys fall back to the shipped source. An import alone never publishes anything.
+For translation memory, the server hashes `{key, sourceLocale, entry}`. Identical entries across revisions share their translation. Changed text or slots receive a different signature. Clients use exact catalog matching. An import publishes the new catalog with the approved or live translations of every entry that did not change, on the project's default channel. It publishes nothing for changed and newly added keys, which fall back to the shipped source. For another channel, the publishing request can name a previous catalog to inherit from. The server then carries forward only messages already published for the same project, channel and locale. Current approved translations take precedence. What is live for a catalog stays live until it is replaced or taken back.
+
+An import makes its catalog the project's latest, which is the one people see and edit. With `"branch": true` it does not: the catalog gets its own release, and its translations count elsewhere only for texts that the app's main version never had. When the same catalog is imported without `branch`, after a merge for example, it takes over newer corrections from the catalog that was the latest until then.
 
 ## Public release and bundle
 
@@ -49,7 +51,7 @@ GET /v1/projects/{project}/channels/{channel}/catalogs/{catalog}/locales/{locale
 {"v":1,"catalog":"<catalog digest>","locale":"de-AT","messages":{"demo.owner":"{{ name }} ist verantwortlich"}}
 ```
 
-A release pointer is mutable and returned only after an explicit publication. Each bundle is sparse and immutable. Publication applies approved entries for one locale and updates its release pointer in a transaction. Corrections generate a new bundle digest. Retain previous bundle URLs while deployments may still use them.
+A release pointer is mutable and returned only after something was published for the catalog. Each bundle is sparse and immutable. Publication applies approved entries for one locale and updates its release pointer in a transaction. Corrections generate a new bundle digest. Retain previous bundle URLs while deployments may still use them.
 
 Both responses expose a strong `ETag` over the canonical bytes, return `304` for a matching `If-None-Match`, and allow anonymous cross-origin reads. The routes do not answer CORS preflights, so browser clients must send only CORS-safelisted headers and leave revalidation to the browser's HTTP cache instead of setting `If-None-Match` themselves. Release pointers cache for 60 seconds and must revalidate. Bundles cache for one year with `immutable`. A missing release or bundle returns `404`.
 
@@ -79,7 +81,7 @@ Use `Authorization: Bearer <token>` with a user's API token (Account settings) o
 
 | Method and route | Request |
 | --- | --- |
-| `POST /api/projects/{project}/catalogs` | `{gitCommit, catalog}` |
+| `POST /api/projects/{project}/catalogs` | `{gitCommit, catalog, branch?: boolean}`; returns `{catalog, entries, carried}` |
 | `GET /api/projects/{project}/catalogs/{catalog}` | Read the source catalog |
 | `GET …/{catalog}/drafts/{locale}` | List current drafts and review state |
 | `PUT …/{catalog}/drafts/{locale}` | `{messages: {key: translation}, reviewed: boolean}` |
