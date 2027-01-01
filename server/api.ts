@@ -557,7 +557,7 @@ export function createApi(
         }
         if (jobId && action === "undo" && request.method === "POST") {
           const done = await undo(db, project, { jobId });
-          if (!done) return fail("This agent changed nothing that can be taken back", 409);
+          if (!done?.keys.length) return fail("This agent changed nothing that can be taken back", 409);
           emitProjectEvent(project, { type: "drafts", locale: done.locale });
           return data({ undone: done.keys.length, locale: done.locale });
         }

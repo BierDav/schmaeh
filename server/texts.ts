@@ -388,35 +388,43 @@ export async function textHistory(db: SQL, project: string, locale: string, key:
  * the change over lose it, too; otherwise the next one would bring it back. Returns the keys that changed.
  */
 export async function undo(db: SQL, project: string, what: { locale: string; key: string } | { jobId: string }): Promise<{ locale: string; keys: string[] } | undefined> {
-  const job = "jobId" in what ? what.jobId : undefined;
   return await together(db, async tx => {
-    const latest = await latestCatalogId(tx, project) ?? "";
+    const latest = await latestCatalogId(tx, project) ?? "", columns = tx`id, catalog, locale, key, value, before, changed_at, job_id`;
     const changes = ("key" in what
-      ? await tx`SELECT id, catalog, locale, key, value, before, changed_at FROM text_changes
+      ? await tx`WITH last AS (SELECT ${columns} FROM text_changes
           WHERE project = ${project} AND locale = ${what.locale} AND key = ${what.key} AND undone_at IS NULL
             -- Made in the latest version, or carried over to it.
             AND (catalog = ${latest} OR (value, changed_at) IN (SELECT value, updated_at FROM drafts WHERE project = ${project} AND catalog = ${latest} AND locale = ${what.locale} AND key = ${what.key}))
-          ORDER BY id DESC LIMIT 1`
-      : await tx`SELECT id, catalog, locale, key, value, before, changed_at FROM text_changes
-          WHERE project = ${project} AND job_id = ${what.jobId} AND undone_at IS NULL ORDER BY id`) as Record<string, any>[];
+          ORDER BY id DESC LIMIT 1)
+        -- A push may have changed the text in a branch and in the main version.
+        SELECT * FROM last UNION SELECT ${columns} FROM text_changes WHERE project = ${project} AND locale = ${what.locale} AND key = ${what.key} AND undone_at IS NULL AND job_id = (SELECT job_id FROM last) ORDER BY id`
+      : await tx`SELECT ${columns} FROM text_changes WHERE project = ${project} AND job_id = ${what.jobId} AND undone_at IS NULL ORDER BY id`) as Record<string, any>[];
     if (!changes.length) return undefined;
     const locale = changes[0]!.locale as string, touched = new Map<string, Record<string, string | null>>();
     await lockLanguage(tx, project, locale);
-    for (const change of changes) {
-      // A text keeps the time of its last change when another version takes it over.
-      const rows = await tx`SELECT catalog, checked_at FROM drafts WHERE project = ${project} AND locale = ${locale} AND key = ${change.key} AND value = ${change.value}
-        AND catalog IN (SELECT ${change.catalog} UNION SELECT catalog FROM drafts WHERE project = ${project} AND locale = ${locale} AND key = ${change.key} AND reviewed AND updated_at = ${change.changed_at}) FOR UPDATE` as { catalog: string; checked_at: Date | null }[];
-      // Somebody has found right what an agent wrote, in whichever version they read it; their decision stays.
-      if (!rows.length || (job && rows.some(row => row.checked_at))) continue;
-      const before = json<Record<string, any>>(change.before), at = tx`project = ${project} AND locale = ${locale} AND key = ${change.key} AND catalog IN ${tx(rows.map(row => row.catalog))}`;
-      if (!before) await tx`DELETE FROM drafts WHERE ${at}`;
-      else {
-        await tx`UPDATE drafts SET value = ${before.value}, reviewed = ${before.reviewed}, origin = ${before.origin}, author = ${before.author},
-          updated_at = ${before.updated_at}, concern = ${before.concern}, concern_detail = ${before.concern_detail ? JSON.stringify(json(before.concern_detail)) : null}::text::jsonb,
-          checked_at = ${before.checked_at}, checked_by = ${before.checked_by}, voice = ${before.voice ?? null} WHERE ${at}`;
+    for (const [key, all] of Map.groupBy(changes, change => change.key as string)) {
+      const found: { change: Record<string, any>; rows: { catalog: string; checked_at: Date | null }[] }[] = [];
+      for (const change of all) {
+        const elsewhere = all.filter(other => other !== change).map(other => other.catalog as string);
+        // A text keeps the time of its last change when another version takes it over.
+        found.push({ change, rows: await tx`SELECT catalog, checked_at FROM drafts WHERE project = ${project} AND locale = ${locale} AND key = ${key} AND value = ${change.value}
+          AND catalog IN (SELECT ${change.catalog} UNION SELECT catalog FROM drafts WHERE project = ${project} AND locale = ${locale} AND key = ${key} AND reviewed AND updated_at = ${change.changed_at})
+          AND catalog <> ALL(${tx.array(elsewhere, "TEXT")}) FOR UPDATE` });
       }
-      await tx`UPDATE text_changes SET undone_at = now() WHERE id = ${change.id} OR (job_id = ${job ?? null} AND project = ${project} AND key = ${change.key})`;
-      for (const { catalog } of rows) touched.set(catalog, Object.assign(touched.get(catalog) ?? Object.create(null), { [change.key]: before?.value ?? null }));
+      // Somebody has found right what an agent wrote, in whichever version they read it; their decision stays.
+      if ("jobId" in what && found.some(({ rows }) => rows.some(row => row.checked_at))) continue;
+      for (const { change, rows } of found) {
+        if (!rows.length) continue;
+        const before = json<Record<string, any>>(change.before), at = tx`project = ${project} AND locale = ${locale} AND key = ${key} AND catalog IN ${tx(rows.map(row => row.catalog))}`;
+        if (!before) await tx`DELETE FROM drafts WHERE ${at}`;
+        else {
+          await tx`UPDATE drafts SET value = ${before.value}, reviewed = ${before.reviewed}, origin = ${before.origin}, author = ${before.author},
+            updated_at = ${before.updated_at}, concern = ${before.concern}, concern_detail = ${before.concern_detail ? JSON.stringify(json(before.concern_detail)) : null}::text::jsonb,
+            checked_at = ${before.checked_at}, checked_by = ${before.checked_by}, voice = ${before.voice ?? null} WHERE ${at}`;
+        }
+        await tx`UPDATE text_changes SET undone_at = now() WHERE id = ${change.id}`;
+        for (const { catalog } of rows) touched.set(catalog, Object.assign(touched.get(catalog) ?? Object.create(null), { [key]: before?.value ?? null }));
+      }
     }
     const channel = await channelOf(tx, project);
     for (const [catalog, back] of touched) await publishLocaleBundle(tx, project, channel, catalog, locale, { back, drafts: false });

@@ -37,7 +37,7 @@ async function app() {
     inherit: (catalog: string, inheritFrom: string) => call("POST", `${base}/catalogs/${catalog}/publish/de-AT`, { channel: "stable", inheritFrom }, 201),
     push: (texts: Record<string, string>, messages: Messages, more: Record<string, unknown> = {}, status = 200) =>
       call("POST", `${base}/texts/de-AT/push`, { gitCommit: (++commits).toString(16).padStart(40, "0"), catalog: catalogOf(texts), messages, ...more }, status),
-    takeBack: (job: string) => call("POST", `${base}/jobs/${job}/undo`),
+    takeBack: (job: string, status = 200) => call("POST", `${base}/jobs/${job}/undo`, undefined, status),
     /** What a build gets before anybody has imported its texts. */
     build: async (texts: Record<string, string>): Promise<Messages> => (await call("POST", `/v1/projects/${project}/channels/stable/snapshot`, { catalog: catalogOf(texts) })).bundles["de-AT"]?.messages ?? {},
     undo: (key: string) => call("POST", `${base}/texts/de-AT/undo`, { key }),
@@ -212,6 +212,23 @@ const parts: Record<string, () => Promise<void>> = {
     assert.deepEqual([await live(read.catalog), await live(next.catalog)], [{ ...german(3), one: "Eins" }, { ...german(3), one: "Eins", three: "Drei" }]);
     await undo("one");
     assert.deepEqual([await live(read.catalog), await live(next.catalog)], [german(3), { ...german(3), three: "Drei" }]);
+  },
+
+  async "a correction on a branch and on main is one change, for a person who reads it and for one who takes it back"() {
+    const { add, save, push, live, takeBack, check, undo, state } = await app();
+    const main = await add(english(3)), texts = { ...english(3), fresh: "Fresh" };
+    await save(main, german(3));
+    const { catalog, job } = await push(texts, { fresh: "Frisch", text0: "Besser", text1: "Auch besser" }, { replace: ["text0", "text1"] });
+    await undo("text1");
+    assert.deepEqual([(await live(main)).text1, (await live(catalog)).text1], ["Deutsch 1", "Deutsch 1"]);
+    await check("text0");
+    assert.equal((await state()).lately.find((item: { id: string }) => item.id === job).undoable, true);
+    assert.equal((await takeBack(job)).undone, 1);
+    await takeBack(job, 409);
+    assert.deepEqual([await live(main), await live(catalog)], [{ ...german(3), text0: "Besser" }, { ...german(3), text0: "Besser" }]);
+    // The merge brings nothing back.
+    await push(texts, {}, { main: true, allowMissing: true });
+    assert.deepEqual(await live(catalog), { ...german(3), text0: "Besser" });
   },
 
   async "a push leaves the news about the server's own agents alone"() {

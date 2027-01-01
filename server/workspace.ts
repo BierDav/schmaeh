@@ -134,9 +134,7 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
     db`SELECT j.*, COALESCE(NULLIF(j.locale_name, ''), j.locale) AS language,
         (SELECT count(*)::int FROM text_changes c WHERE c.job_id = j.id) AS changed,
         EXISTS (SELECT 1 FROM text_changes c JOIN drafts d USING (project, catalog, locale, key)
-          WHERE c.job_id = j.id AND c.undone_at IS NULL AND d.value = c.value
-            AND NOT EXISTS (SELECT 1 FROM drafts o WHERE o.project = c.project AND o.locale = c.locale AND o.key = c.key AND o.value = c.value AND o.checked_at IS NOT NULL
-              AND (o.catalog = c.catalog OR (o.reviewed AND o.updated_at = c.changed_at)))) AS undoable,
+          WHERE c.job_id = j.id AND c.undone_at IS NULL AND d.value = c.value AND d.checked_at IS NULL) AS undoable,
         EXISTS (SELECT 1 FROM text_changes c WHERE c.job_id = j.id AND c.undone_at IS NOT NULL) AS taken_back
       FROM project_connections p CROSS JOIN LATERAL (SELECT id, project, locale, locale_name, status, completed_keys, reused_keys, failed_keys, rewrites, problem, started_at, finished_at
         FROM translation_jobs WHERE project = p.project AND status <> 'running' ORDER BY started_at DESC LIMIT ${LATELY}) j`,
