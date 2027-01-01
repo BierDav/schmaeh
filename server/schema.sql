@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS catalog_commits (
   FOREIGN KEY (project, catalog) REFERENCES catalogs (project, digest)
 );
 
+-- Only ever imported for a branch of the app. The latest texts of a project are never a branch's.
+ALTER TABLE catalog_commits
+  ADD COLUMN IF NOT EXISTS branch boolean NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS drafts (
   project text NOT NULL,
   catalog text NOT NULL,

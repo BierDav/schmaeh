@@ -5,7 +5,7 @@ import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
 import type { Icons } from "./icons";
 import { aiProblem, NO_AI, problemOf, type Problem } from "./problems";
-import { channelOf, contextOf, currentVoice, entrySignature, inOldVoice, isValidText, latestCatalogId, markReplaced, publishLocaleBundle, sha, sortAnswers, translationInput, writeTexts, type Voice } from "./texts";
+import { channelOf, contextOf, currentVoice, entrySignature, importCatalog, inOldVoice, inParts, isValidText, latestCatalogId, liveUnapproved, loadCatalog, lockLanguage, markReplaced, publishLocaleBundle, sha, sortAnswers, together, translationInput, versionsOf, writeTexts, type Voice } from "./texts";
 import { canonical, compatible, type Catalog } from "../packages/client/src/protocol";
 import type { Concern } from "../shared/texts";
 import { createCatalog, channel as selfChannel, project as selfProject } from "../src/i18n/catalog";
@@ -136,30 +136,42 @@ async function translateSingleLocale(
 
 /**
  * Takes over what a text said before, for texts that did not change, with everything known about it. Does not publish.
+ * What a branch of the app says only counts where the app itself never had the text. A draft that was neither approved nor live is not taken.
  * Texts from before edits had a time, and copies of the same edit, are as old as each other; the version of the app that came last has the right one.
  */
 async function takeOver(db: SQL, project: string, catalog: Catalog, catalogId: string, locale: string, missing: string[]): Promise<string[]> {
-  const memory = await db`SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by, voice FROM drafts
+  const memory = await db`WITH versions AS MATERIALIZED (${versionsOf(db, project)}), live AS MATERIALIZED (${liveUnapproved(db, project, locale)})
+    SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by, voice FROM drafts d LEFT JOIN versions v USING (catalog)
     WHERE project = ${project} AND locale = ${locale} AND source_signature = ANY(${missing.map(key => entrySignature(catalog, key))}::text[])
-    ORDER BY key, updated_at DESC NULLS LAST,
-      (SELECT max(imported_at) FROM catalog_commits c WHERE c.project = drafts.project AND c.catalog = drafts.catalog) DESC NULLS LAST, catalog` as ({ key: string; value: string } & Record<string, unknown>)[];
+      AND (reviewed OR (d.catalog, key, value) IN (SELECT catalog, key, value FROM live))
+    ORDER BY key, COALESCE(v.branch, false), updated_at DESC NULLS LAST, v.imported_at DESC NULLS LAST, catalog` as ({ key: string; value: string } & Record<string, unknown>)[];
   const rows = memory
     .filter(({ key, value }) => isValidText(value) && compatible(catalog.entries[key]!, value))
     .map(row => ({ ...row, project, catalog: catalogId, locale, source_signature: entrySignature(catalog, row.key), reviewed: true }));
-  if (rows.length) await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING`;
+  for (const part of inParts(rows)) await db`INSERT INTO drafts ${db(part)} ON CONFLICT DO NOTHING`;
   return rows.map(row => row.key);
 }
 
 /** Without AI, a new set of texts still starts with the translations of everything that stayed the same. */
-async function carryOver(db: SQL, project: string, channel: string, catalog: Catalog, catalogId: string, locale: string) {
-  const stored = new Set((await db`SELECT key FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string }[]).map(row => row.key));
-  const missing = Object.keys(catalog.entries).filter(key => catalog.entries[key]!.kind !== "local" && !stored.has(key));
-  const reused = missing.length ? (await takeOver(db, project, catalog, catalogId, locale, missing)).length : 0;
-  if (reused) {
-    await publishLocaleBundle(db, project, channel, catalogId, locale);
-    emitProjectEvent(project, { type: "drafts", locale });
-  }
+export async function carryOver(db: SQL, project: string, channel: string, catalog: Catalog, catalogId: string, locale: string) {
+  const reused = await together(db, async tx => {
+    await lockLanguage(tx, project, locale);
+    const stored = new Set((await tx`SELECT key FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string }[]).map(row => row.key));
+    const missing = Object.keys(catalog.entries).filter(key => catalog.entries[key]!.kind !== "local" && !stored.has(key));
+    const taken = missing.length ? (await takeOver(tx, project, catalog, catalogId, locale, missing)).length : 0;
+    if (taken) await publishLocaleBundle(tx, project, channel, catalogId, locale, { drafts: false });
+    return taken;
+  });
+  if (reused) emitProjectEvent(project, { type: "drafts", locale });
   return { drafted: 0, reused };
+}
+
+/** Carries over what did not change in every language of a catalog that was just imported. Returns how many texts that were. */
+export async function carryOverAll(db: SQL, project: string, catalog: Catalog, catalogId: string): Promise<number> {
+  const channel = await channelOf(db, project);
+  let carried = 0;
+  for (const { locale } of await localesOf(db, project)) if (locale !== catalog.sourceLocale) carried += (await carryOver(db, project, channel, catalog, catalogId, locale)).reused;
+  return carried;
 }
 
 async function translateLocale(
@@ -333,14 +345,9 @@ async function translateRemaining(
   const [conn] = await db`SELECT project, default_channel FROM project_connections WHERE project = ${project}`;
   if (!conn) return { ok: false, summary: "Project not found" };
 
-  const [commitRow] = await db`SELECT catalog FROM catalog_commits WHERE project = ${project} ORDER BY imported_at DESC LIMIT 1`;
-  const [fallback] = commitRow ? [commitRow] : await db`SELECT digest AS catalog FROM catalogs WHERE project = ${project} LIMIT 1`;
-  const catalogId = fallback?.catalog as string | undefined;
-  if (!catalogId) return { ok: false, summary: "No catalog synced yet" };
-
-  const [catRow] = await db`SELECT data FROM catalogs WHERE project = ${project} AND digest = ${catalogId}`;
-  if (!catRow?.data) return { ok: false, summary: "Catalog not found" };
-  const catalog = catRow.data as Catalog;
+  const catalogId = await latestCatalogId(db, project);
+  const catalog = catalogId && await loadCatalog(db, project, catalogId);
+  if (!catalogId || !catalog) return { ok: false, summary: "No catalog synced yet" };
 
   const [locRow] = await db`SELECT locale, name, parent_locale, instructions, glossary
     FROM project_locales WHERE project = ${project} AND locale = ${targetLocale}`;
@@ -446,16 +453,8 @@ async function maintainProject(
     });
 
     const catalog = fetched as Catalog;
-    const serialized = canonical(catalog);
-    const catalogId = sha(serialized);
+    const catalogId = await importCatalog(db, project, catalog, commit);
     const entryCount = Object.keys(catalog.entries).length;
-
-    await db.begin(async tx => {
-      await tx`INSERT INTO catalogs (project, digest, data) VALUES (${project}, ${catalogId}, ${serialized}::text::jsonb)
-        ON CONFLICT DO NOTHING`;
-      await tx`INSERT INTO catalog_commits (project, catalog, git_commit) VALUES (${project}, ${catalogId}, ${commit})
-        ON CONFLICT DO NOTHING`;
-    });
 
     await db`UPDATE project_connections SET synced_at = now(), problem = NULL WHERE project = ${project}`;
     synced = true;
@@ -645,7 +644,7 @@ async function fillSelfWritten(db: SQL, catalog: Catalog, catalogId: string, loc
       checked_at: news ? null : now, checked_by: news ? null : selfAuthor,
     };
   });
-  await db`INSERT INTO drafts ${db(rows)} ON CONFLICT DO NOTHING`;
+  for (const part of inParts(rows)) await db`INSERT INTO drafts ${db(part)} ON CONFLICT DO NOTHING`;
   await publishLocaleBundle(db, selfProject, selfChannel, catalogId, locale);
 }
 
@@ -665,12 +664,8 @@ export async function syncSelfCatalog(
     const catalog = createCatalog(selfEnglish);
     const serialized = canonical(catalog);
     const catalogId = sha(serialized);
-    await db`INSERT INTO catalogs (project, digest, data) VALUES (${selfProject}, ${catalogId}, ${serialized}::text::jsonb)
-      ON CONFLICT DO NOTHING`;
-    if (commit) {
-      await db`INSERT INTO catalog_commits (project, catalog, git_commit) VALUES (${selfProject}, ${catalogId}, ${commit})
-        ON CONFLICT DO NOTHING`;
-    }
+    if (commit) await importCatalog(db, selfProject, catalog, commit);
+    else await db`INSERT INTO catalogs (project, digest, data) VALUES (${selfProject}, ${catalogId}, ${serialized}::text::jsonb) ON CONFLICT DO NOTHING`;
 
     const locales = await localesOf(db, selfProject);
     // Before AI starts on any language, which can take minutes.

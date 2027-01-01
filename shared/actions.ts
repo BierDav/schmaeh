@@ -133,11 +133,11 @@ export const actions = {
   },
   "projects.disconnect": { help: "Remove a repository connection; catalogs and translations stay", method: "DELETE", path: "/api/connections/{project}" },
   "projects.reconnect": { help: "Bring back a project that was disconnected, with the repository and settings it had", method: "POST", path: "/api/connections/{project}/reconnect" },
-  "projects.sync": { help: "Import the current catalog from Git", method: "POST", path: "/api/connections/{project}/sync", params: { gitToken } },
+  "projects.sync": { help: "Import the current catalog from Git, and carry over and publish the translations of what did not change", method: "POST", path: "/api/connections/{project}/sync", params: { gitToken } },
   "projects.overview": { help: "Show connection, latest catalog, language progress, recent agents and unused keys", method: "GET", path: "/api/projects/{project}/overview" },
   "projects.latest": { help: "Show the digest of the latest catalog", method: "GET", path: "/api/projects/{project}/latest" },
   "projects.events": { help: "Stream live changes, one JSON object per line, until interrupted", method: "GET", path: "/api/projects/{project}/events", stream: true },
-  "projects.cleanup": { help: "Delete stored translations of keys the latest catalog no longer has", method: "POST", path: "/api/projects/{project}/cleanup" },
+  "projects.cleanup": { help: "Delete stored translations of keys that neither the latest catalog nor a branch of the last 90 days has", method: "POST", path: "/api/projects/{project}/cleanup" },
 
   "icons.list": { help: "List the images in a project's repository, the likeliest icons first, with the one in use", method: "GET", path: "/api/projects/{project}/icons" },
   "icons.set": {
@@ -235,10 +235,11 @@ export const actions = {
   "jobs.cancel": { help: "Stop a running translation agent", method: "POST", path: "/api/projects/{project}/jobs/{job}/cancel" },
 
   "catalogs.import": {
-    help: "Import a source catalog without Git", method: "POST", path: "/api/projects/{project}/catalogs",
+    help: "Import a source catalog without Git, and carry over and publish the translations of what did not change", method: "POST", path: "/api/projects/{project}/catalogs",
     params: {
       gitCommit: { type: "string", required: true, help: "Full commit hash the catalog was built from" },
       catalog: { type: "json", required: true, help: "The v1 catalog (docs/protocol.md)" },
+      branch: { type: "boolean", help: "It belongs to a branch: the project's latest texts stay as they are" },
     },
   },
   "catalogs.get": { help: "Show a source catalog", method: "GET", path: "/api/projects/{project}/catalogs/{catalog}" },

@@ -98,7 +98,7 @@ const id = (row: Row) => `${row.project} ${row.locale}`;
 
 export async function readWorkspace(db: SQL, subject: string): Promise<Workspace> {
   const latest = db`latest AS (
-    SELECT DISTINCT ON (c.project) c.project, c.catalog, c.imported_at FROM catalog_commits c JOIN project_connections p USING (project)
+    SELECT DISTINCT ON (c.project) c.project, c.catalog, c.imported_at FROM catalog_commits c JOIN project_connections p USING (project) WHERE NOT c.branch
     ORDER BY c.project, c.imported_at DESC
   )`;
   const [connections, catalogs, languages, stats, examples, rejected, jobs, aside, changes, runs, fetches, voices, gone] = await Promise.all([
@@ -139,9 +139,9 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
       FROM project_connections p CROSS JOIN LATERAL (SELECT id, project, locale, locale_name, status, completed_keys, reused_keys, failed_keys, rewrites, problem, started_at, finished_at
         FROM translation_jobs WHERE project = p.project AND status <> 'running' ORDER BY started_at DESC LIMIT ${LATELY}) j`,
     db`SELECT c.project, c.catalog, c.git_commit, c.imported_at,
-        NOT EXISTS (SELECT 1 FROM catalog_commits o WHERE o.project = c.project AND o.imported_at < c.imported_at) AS first FROM project_connections p
+        NOT EXISTS (SELECT 1 FROM catalog_commits o WHERE o.project = c.project AND NOT o.branch AND o.imported_at < c.imported_at) AS first FROM project_connections p
       CROSS JOIN LATERAL (SELECT project, catalog, git_commit, imported_at FROM (
-          SELECT *, lag(catalog) OVER (ORDER BY imported_at) AS before FROM catalog_commits WHERE project = p.project) all_commits
+          SELECT *, lag(catalog) OVER (ORDER BY imported_at) AS before FROM catalog_commits WHERE project = p.project AND NOT branch) all_commits
         -- A commit that left the texts alone is no news.
         WHERE before IS DISTINCT FROM catalog ORDER BY imported_at DESC LIMIT 2) c`,
     db`SELECT c.*, c.id::text AS id, COALESCE(l.name, c.locale) AS language FROM project_connections p

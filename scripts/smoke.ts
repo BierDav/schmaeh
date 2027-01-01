@@ -87,12 +87,13 @@ try {
   const next = await (await expectStatus(await request(catalogs, "POST", { ...input, catalog: revised }), 201)).json();
   assert.notEqual(next.catalog, catalog);
   const reused = await (await expectStatus(await request(`${catalogs}/${next.catalog}/generate/de-AT`, "POST", { keys: ["app.greet"] }), 200)).json();
-  assert.equal(reused.reused, 1);
+  // The import has carried it over already.
+  assert.deepEqual([reused.saved, reused.skipped], [[], ["app.greet"]]);
   assert.equal(calls, 1);
   const inherited = await (await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", {
     channel: "stable", inheritFrom: catalog,
   }), 201)).json();
-  assert.equal(inherited.inherited, 3);
+  assert.deepEqual([inherited.published, inherited.inherited], [3, 0]);
   const kept = await (await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "stable" }), 201)).json();
   assert.equal(kept.bundle, inherited.bundle);
   // Presets: those Schmäh comes with stay, one's own can be changed, and examples are only kept while they are true.
@@ -145,7 +146,7 @@ try {
     await snapshot({ v: 1 }, "stable", project, 400);
   }
 
-  await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", { channel: "preview" }), 409);
+  await expectStatus(await request(`${catalogs}/${next.catalog}/publish/fr`, "POST", { channel: "preview" }), 409);
   await expectStatus(await request(`${catalogs}/${next.catalog}/publish/de-AT`, "POST", {
     channel: "preview", inheritFrom: catalog,
   }), 409);
@@ -212,7 +213,7 @@ try {
   const language = (await ok("languages", "set", project, "de-AT", "--parent-locale", "de")).locale;
   assert.deepEqual([language.name, language.instructions, language.glossary, language.parent_locale], ["Deutsch", "Du", { File: "Datei" }, "de"]);
   const missing = (await ok("translations", "list", project, "de-AT", "--missing")).translations.map((entry: { key: string }) => entry.key).sort();
-  assert.deepEqual(missing, ["app.draft", "app.files", "app.new"]);
+  assert.deepEqual(missing, ["app.new"]);
   assert.equal((await ok("drafts", "save", project, "latest", "de-AT", "--messages", '{"app.new":"Neu"}')).saved, 1);
   assert.ok((await ok("projects", "overview", project)).locales.length);
   await ok("catalogs", "publish", project, "latest", "de-AT", "--channel", "stable");
@@ -222,7 +223,7 @@ try {
   type Listed = { key: string; value: string | null; origin: string | null; author: string | null; checkedAt: string | null };
   const readText = async (key: string) => ((await ok("texts", "list", project, "de-AT")).texts as Listed[]).find(item => item.key === key)!;
   assert.deepEqual([(await readText("app.new")).origin, (await readText("app.new")).author], ["cli", "Smoke"]);
-  assert.equal((await readText("app.files")).value, null);
+  assert.ok((await readText("app.files")).value);
   await ok("drafts", "save", project, "latest", "de-AT", "--messages", '{"app.new":"Ganz neu"}');
   const [found] = (await ok("texts", "search", "--query", "ganz neu")).texts.filter((item: { project: string }) => item.project === project);
   assert.deepEqual([found.key, found.locale, found.value], ["app.new", "de-AT", "Ganz neu"]);
@@ -278,7 +279,7 @@ try {
   assert.equal(build.bundles["de-AT"], undefined);
   const back = (await ok("languages", "describe", project, "de-AT")).locale;
   assert.deepEqual([back.name, back.instructions, back.glossary], ["Deutsch", "Du", { File: "Datei" }]);
-  assert.equal((await state()).own.languages[0].missing, 2);
+  assert.equal((await state()).own.languages[0].missing, 0);
   assert.equal((await live())["app.new"], "Neu");
   // A disconnected app comes back as it was.
   const { own: before } = await state();
@@ -287,7 +288,7 @@ try {
   assert.deepEqual([without.own, without.disconnected.map((item: { project: string }) => item.project)], [undefined, [project]]);
   await ok("projects", "reconnect", project);
   const again = await state();
-  assert.deepEqual([again.own.repo, again.own.schedule, again.own.languages[0].missing, again.disconnected], [before.repo, before.schedule, 2, []]);
+  assert.deepEqual([again.own.repo, again.own.schedule, again.own.languages[0].missing, again.disconnected], [before.repo, before.schedule, 0, []]);
   // An app that never had texts leaves no trace, but disconnecting it can still be taken back.
   await ok("projects", "connect", `${project}-empty`, "--provider", "github", "--host", "https://github.com", "--owner", "o", "--repo", "empty");
   await ok("projects", "disconnect", `${project}-empty`);

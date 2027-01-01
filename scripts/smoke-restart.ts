@@ -22,7 +22,7 @@ const ai = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) {
 } });
 
 /** A Git host that does not answer in time. */
-const git = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 60, async fetch() { await Bun.sleep(40_000); return new Response(null, { status: 500 }); } });
+const git = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 60, async fetch() { await new Promise(done => { setTimeout(done, 40_000).unref(); }); return new Response(null, { status: 500 }); } });
 
 async function start() {
   const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() }), port = probe.port!;
