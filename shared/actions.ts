@@ -64,6 +64,7 @@ export const actions = {
     params: {
       name: { type: "string", required: true, help: "What the token is for" },
       expiresInDays: { type: "number", help: "Days until it expires; never when omitted" },
+      projects: { type: "list", help: "The only projects it may use, for CI for example; everything when omitted" },
     },
   },
   "tokens.revoke": { help: "Revoke an API token", method: "DELETE", path: "/api/account/tokens/{id}" },

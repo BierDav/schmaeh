@@ -11,7 +11,7 @@ import {
   type SessionRecord,
   type SessionUser,
 } from "./auth";
-import { createApiToken, getTokenSession, listApiTokens, revokeApiToken } from "./tokens";
+import { createApiToken, getTokenSession, listApiTokens, revokeApiToken, withinProjects } from "./tokens";
 import { fetchRepoCatalog, isUsageNote, listRepositories } from "./git";
 import type { Icons } from "./icons";
 import { emitProjectEvent, EVERY_PROJECT, subscribeProjectEvents } from "./events";
@@ -128,6 +128,7 @@ export function createApi(
   async function authorize(request: Request): Promise<{ ok: true; user?: SessionUser; session?: SessionRecord; apiToken?: true } | { ok: false; response: Response }> {
     if (hasAdminToken(request)) return { ok: true };
     const byToken = await getTokenSession(request, db);
+    if (byToken?.projects && !withinProjects(byToken.projects, new URL(request.url).pathname)) return { ok: false, response: fail(`This token only works for ${byToken.projects.join(", ")}`, 403) };
     if (byToken) return { ok: true, user: byToken.user, session: byToken, apiToken: true };
     const session = await getSessionRecord(request, db, auth);
     if (session) return { ok: true, user: session.user, session };

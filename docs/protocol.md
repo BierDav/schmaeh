@@ -77,7 +77,7 @@ A native app contains every language. A web build has each language as a separat
 
 ## Administration
 
-Use `Authorization: Bearer <token>` with a user's API token (Account settings) or `$SCHMAEH_ADMIN_TOKEN`. An API token acts as its user; the admin token belongs to no user, so it has no account settings. API requests with bodies are JSON. [`shared/actions.ts`](../shared/actions.ts) lists every operation; in the `PUT` requests for connections, languages, maintenance and account settings, omitted fields keep their value. The catalog operations are:
+Use `Authorization: Bearer <token>` with a user's API token (Account settings) or `$SCHMAEH_ADMIN_TOKEN`. An API token acts as its user, or only within `/api/projects/{project}/` of the projects it was made for; the admin token belongs to no user, so it has no account settings. API requests with bodies are JSON. [`shared/actions.ts`](../shared/actions.ts) lists every operation; in the `PUT` requests for connections, languages, maintenance and account settings, omitted fields keep their value. The catalog operations are:
 
 | Method and route | Request |
 | --- | --- |

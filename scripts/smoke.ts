@@ -177,6 +177,20 @@ try {
   const [storedToken] = await db`SELECT to_jsonb(api_tokens)::text AS row FROM api_tokens WHERE subject = ${subject}`;
   assert.ok(!storedToken.row.includes(created.token));
 
+  // A token for CI reaches the texts of its own project and nothing else, not even the repository it is connected to.
+  for (const projects of [[], "x", ["Not a project"]]) await expectStatus(await createToken({ Cookie: cookie }, { name: "ci", projects }), 400);
+  const limited = await (await expectStatus(await createToken({ Cookie: cookie }, { name: "ci", projects: [project] }), 201)).json();
+  assert.deepEqual(limited.apiToken.projects, [project]);
+  const asLimited = (method: string, path: string, body?: unknown) => userApi(new Request(origin + path, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${limited.token}` }, body: body === undefined ? undefined : JSON.stringify(body) }), new URL(origin + path).pathname);
+  await expectStatus(await asLimited("GET", `/api/projects/${project}/latest`), 200);
+  for (const [method, path, body] of [
+    ["GET", `/api/projects/${project}-other/latest`], ["GET", `/api/projects/${project}/../${project}-other/latest`],
+    ["GET", "/api/workspace"], ["GET", "/api/connections"], ["PUT", `/api/connections/${project}`, { repo: "another" }], ["POST", `/api/connections/${project}/sync`], ["DELETE", `/api/connections/${project}`],
+    ["GET", "/api/account/settings"], ["GET", "/api/account/tokens"], ["POST", "/api/account/tokens", { name: "more" }], ["GET", "/api/git/repos?provider=github"], ["GET", "/api/presets"], ["GET", "/api/texts/search?query=Hi"],
+  ] as const) await expectStatus(await asLimited(method, path, body), 403);
+  await expectStatus(await asLimited("GET", `/api/projects/${project}%2F..%2Fother/latest`), 404);
+  await db`DELETE FROM api_tokens WHERE subject = ${subject} AND name = 'ci'`;
+
   async function run(...args: string[]) {
     let out = "", err = "";
     const code = await cli(args, {

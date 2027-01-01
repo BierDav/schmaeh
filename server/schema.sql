@@ -165,6 +165,10 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 
 CREATE INDEX IF NOT EXISTS api_tokens_subject ON api_tokens (subject, created_at DESC);
 
+-- The only projects a token may use; NULL for everything its user can do.
+ALTER TABLE api_tokens
+  ADD COLUMN IF NOT EXISTS projects text[];
+
 -- When the server last renewed a login (see maintainLogins in server/auth.ts).
 ALTER TABLE sessions
   ADD COLUMN IF NOT EXISTS maintained_at timestamptz NOT NULL DEFAULT now();

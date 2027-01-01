@@ -30,6 +30,8 @@ export type SessionRecord = {
   accessToken?: string;
   refreshToken?: string;
   accessTokenExpiresAt?: number;
+  /** An API token may be limited to these projects. */
+  projects?: string[];
 };
 
 export type OAuthProviderConfig = {
