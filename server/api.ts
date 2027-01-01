@@ -21,6 +21,7 @@ import {
   channelOf, checkTexts, contextOf, entrySignature, importCatalog, inParts, isValidText as text, latestCatalogId, listTexts, loadCatalog, loadVoice, lockLanguage, previewVoice, publishLocaleBundle, recheckTexts,
   release, searchTexts, sha, snapshotBundles, sortAnswers, stampVoice, suggest, textHistory, together, translationInput, unchangedMessages, undo, writeTexts, type Voice, type Writer,
 } from "./texts";
+import { push, reasonFor } from "./push";
 import { createPreset, listPresets, readSamples, removePreset, updatePreset, writeSamples, type PresetInput } from "./presets";
 import { noteLanguage, putAside, readWorkspace } from "./workspace";
 import { inspectIcu, type IcuArgument } from "../packages/client/src/icu";
@@ -84,6 +85,8 @@ export function readCatalog(input: unknown): Catalog | undefined {
   }
   return { v: 1, sourceLocale, entries };
 }
+
+const isCommit = (input: unknown): input is string => typeof input === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input);
 
 /** The latest catalog, and those of branches that may still be merged: their new texts are not unused. */
 const inUse = (db: SQL, project: string, latest: string) => db`project = ${project} AND (digest = ${latest} OR digest IN (
@@ -323,7 +326,7 @@ export function createApi(
         }
       }
 
-      const textsMatch = /^\/api\/projects\/([^/]+)\/texts\/([^/]+)(?:\/(check|undo|suggest|history))?$/.exec(path);
+      const textsMatch = /^\/api\/projects\/([^/]+)\/texts\/([^/]+)(?:\/(check|undo|suggest|history|push))?$/.exec(path);
       if (textsMatch) {
         const project = decodeURIComponent(textsMatch[1]!);
         const locale = tag(decodeURIComponent(textsMatch[2]!));
@@ -347,6 +350,18 @@ export function createApi(
           const changed = await checkTexts(db, project, locale, keys, value.checked !== false, writerOf(access).author);
           emitProjectEvent(project, { type: "drafts", locale });
           return data({ changed });
+        }
+        if (action === "push") {
+          const { gitCommit, messages = {}, replace = [] } = value, catalog = readCatalog(value.catalog);
+          if (!catalog) return fail("Invalid v1 catalog");
+          if (locale === catalog.sourceLocale) return fail("Use a target language");
+          if (gitCommit === undefined ? value.dryRun !== true : !isCommit(gitCommit)) return fail("Invalid Git commit");
+          if (!record(messages)) return fail("Expected messages");
+          if (!Array.isArray(replace) || replace.some(key => typeof key !== "string")) return fail("Expected the keys to replace");
+          const flags = { main: value.main === true, dryRun: value.dryRun === true, allowMissing: value.allowMissing === true };
+          const report = await push(db, { project, locale, catalog, messages, replace, commit: (gitCommit as string) ?? "0".repeat(40), ...flags });
+          if (!report) return fail(`The project ${project} has no language ${locale}. \`schmaeh languages set\` adds it`, 404);
+          return report.published || flags.dryRun ? data(report) : data({ ...report, error: reasonFor(report) }, 409);
         }
         const key = value.key;
         if (typeof key !== "string") return fail("Expected a key");
@@ -1027,7 +1042,7 @@ export function createApi(
         const value = await body(request);
         if (!record(value)) return fail("Expected a catalog and gitCommit");
         const gitCommit = value.gitCommit;
-        if (typeof gitCommit !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(gitCommit)) return fail("Invalid Git commit");
+        if (!isCommit(gitCommit)) return fail("Invalid Git commit");
         const catalog = readCatalog(value.catalog);
         if (!catalog) return fail("Invalid v1 catalog");
         if (value.branch !== undefined && typeof value.branch !== "boolean") return fail("branch is true or false");

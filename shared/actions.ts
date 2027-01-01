@@ -90,6 +90,18 @@ export const actions = {
       checked: { type: "boolean", help: "false takes the mark back (default: true)" },
     },
   },
+  "texts.push": {
+    help: "Publish one version of an app with its translations, all or nothing. What did not change is carried over, and texts you leave out are reported", method: "POST", path: "/api/projects/{project}/texts/{locale}/push",
+    params: {
+      catalog: { type: "json", required: true, help: "The v1 catalog of the version (docs/protocol.md)" },
+      messages: { type: "json", help: 'New and changed translations as {"key": "text"}. They count as written by AI until a person has read them' },
+      gitCommit: { type: "string", help: "Full commit hash the catalog was built from (required without --dry-run)" },
+      dryRun: { type: "boolean", help: "Change nothing. Show what is missing with its context, what is wrong and what conflicts" },
+      main: { type: "boolean", help: "This is the app's main version from now on. Without it, the catalog belongs to a branch" },
+      replace: { type: "list", help: "Keys whose translation you may replace although a person wrote or read it, or the main version has the same text. The latter changes the main version at once, too" },
+      allowMissing: { type: "boolean", help: "Publish although texts have no translation; they stay in the source language" },
+    },
+  },
   "texts.undo": {
     help: "Take back the last change of a text and publish", method: "POST", path: "/api/projects/{project}/texts/{locale}/undo",
     params: { key: { type: "string", required: true, help: "Key of the text" } },
@@ -231,7 +243,7 @@ export const actions = {
 
   "jobs.list": { help: "List translation agents, newest first", method: "GET", path: "/api/projects/{project}/jobs" },
   "jobs.get": { help: "Show one translation agent with its log", method: "GET", path: "/api/projects/{project}/jobs/{job}" },
-  "jobs.undo": { help: "Take back everything a rewriting agent changed and publish", method: "POST", path: "/api/projects/{project}/jobs/{job}/undo" },
+  "jobs.undo": { help: "Take back everything an agent or a `texts push` changed, in every version that has it, and publish", method: "POST", path: "/api/projects/{project}/jobs/{job}/undo" },
   "jobs.cancel": { help: "Stop a running translation agent", method: "POST", path: "/api/projects/{project}/jobs/{job}/cancel" },
 
   "catalogs.import": {

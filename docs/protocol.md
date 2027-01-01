@@ -69,7 +69,7 @@ A build sends `{"catalog": <its v1 catalog>}` and gets the published translation
 {"v":1,"catalog":"<catalog digest>","bundles":{"de-AT":{"v":1,"catalog":"<catalog digest>","locale":"de-AT","messages":{"demo.owner":"{{ name }} ist verantwortlich"}}}}
 ```
 
-If the channel has a release of that catalog and locale, the bundle is the published one, with the same digest. A build often comes before its catalog was imported from Git. Then the bundle has the messages of the most recently imported catalog with a release for the locale, a branch's only if there is no other, limited to entries with an identical source signature. The request stores nothing. Languages without messages and removed languages are left out, so `bundles` can be empty. The server returns `400` for an invalid catalog and `404` for a project without texts. A build that was told to bundle translations should fail when it cannot get them.
+If the channel has a release of that catalog and locale, the bundle is the published one, with the same digest. A build often comes before its catalog was imported. Then each entry gets what is live for the same source signature: in the latest catalog of the main version, or else in another catalog, a branch's last. The request stores nothing. Languages without messages and removed languages are left out, so `bundles` can be empty. The server returns `400` for an invalid catalog and `404` for a project without texts. A build that was told to bundle translations should fail when it cannot get them.
 
 At run time, a bundled translation is the fallback for its whole locale: clients use the published bundle, or the last verified one while offline, then the bundled one, then the parent locale and the source. This also holds when the release is missing (`404`) or has no entry for the locale, because an app can be out before Schmäh knows its catalog. So removing a language, or taking back its only translation, does not reach apps that were built with it. Corrections and taking back single messages do. Clients ignore translations bundled for another catalog, and need not download a bundle whose digest they were built with.
 
@@ -83,6 +83,7 @@ Use `Authorization: Bearer <token>` with a user's API token (Account settings) o
 | --- | --- |
 | `POST /api/projects/{project}/catalogs` | `{gitCommit, catalog, branch?: boolean}`; returns `{catalog, entries, carried}` |
 | `GET /api/projects/{project}/catalogs/{catalog}` | Read the source catalog |
+| `POST /api/projects/{project}/texts/{locale}/push` | `{catalog, gitCommit, messages?, main?, dryRun?, replace?, allowMissing?}`; see [Publishing a version](#publishing-a-version) |
 | `GET …/{catalog}/drafts/{locale}` | List current drafts and review state |
 | `PUT …/{catalog}/drafts/{locale}` | `{messages: {key: translation}, reviewed: boolean}` |
 | `POST …/{catalog}/generate/{locale}` | `{keys: ["demo.title"]}`; reuses existing work or requests new drafts |
@@ -91,5 +92,11 @@ Use `Authorization: Bearer <token>` with a user's API token (Account settings) o
 Publication returns `{bundle, published, inherited}`. `bundle` is the digest, `published` is the total number of live messages, and `inherited` counts messages newly carried forward by that request. Publishing identical content keeps the digest unchanged. The server returns `409` if there is nothing to publish or if the requested previous catalog has no live release for that channel and locale.
 
 The pilot can replace live translations. Taking back a change publishes a bundle without it, and taking back the only translation of a language removes that language's release. A bundle URL can't be revoked. Review is an explicit operator action and does not enforce separate reviewer and publisher roles. The admin token can write to all projects in an instance. Host the admin endpoints behind HTTPS and restrict access to trusted operators. Import and review data are private. The published messages are public, including prior immutable bundles.
+
+### Publishing a version
+
+`schmaeh texts push` takes the catalog of a branch or, with `main`, of the app's main version, and the translations of its new and changed texts. It imports the catalog, carries over what did not change, stores the new translations and publishes in one transaction. If a text has no translation, a translation is invalid or one is in conflict, it changes nothing and returns `409` with the keys. `dryRun` returns the same report without changing anything: the missing texts with their context, what they said before their source changed, the texts around them, and the voice and glossary of the language.
+
+Translations from a push count as written by AI until a person has read them. A push does not replace a translation that a person wrote or read, nor one of a text that the main version has with the same source, unless `replace` names its key. Replacing the latter changes the main version as well, because a merge would otherwise bring back the old wording. `schmaeh jobs undo <project> <job>` takes back a push in every catalog that has its texts.
 
 Before freezing this contract, run shared ICU and locale fixtures in Kotlin and Rust as well as JavaScript. The draft fixes the data model; cross-runtime gates must cover plural rules, exact matches, selection, apostrophe escaping, `#`, and reordered rich slots.

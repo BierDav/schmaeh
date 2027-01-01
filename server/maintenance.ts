@@ -397,7 +397,7 @@ async function translateRemaining(
 }
 
 /** The languages of an app, also those that only have texts and were never set up. */
-async function localesOf(db: SQL, project: string): Promise<LocaleRow[]> {
+export async function localesOf(db: SQL, project: string): Promise<LocaleRow[]> {
   const known = await db`SELECT locale, name, parent_locale, instructions, glossary, removed_at FROM project_locales WHERE project = ${project} ORDER BY locale` as (LocaleRow & { removed_at: Date | null })[];
   const written = await db`SELECT DISTINCT locale FROM drafts WHERE project = ${project} ORDER BY locale` as { locale: string }[];
   return [

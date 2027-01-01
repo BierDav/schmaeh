@@ -96,6 +96,15 @@ nix run github:BierDav/schmaeh -- projects list
 nix run github:BierDav/schmaeh -- translations list my-app de-AT --missing
 ```
 
+An agent that changed texts on a branch publishes them like this, with the catalog its build generates:
+
+```sh
+schmaeh texts push my-app de-AT --catalog @catalog.json --dry-run                 # what is missing, with context
+schmaeh texts push my-app de-AT --catalog @catalog.json --messages @german.json --git-commit "$(git rev-parse HEAD)"
+```
+
+That gives the branch its own release and leaves the main version alone. After the merge, CI runs the same with `--main` and without `--messages` before it deploys.
+
 `schmaeh --help` lists every command. Create the token under **Account → Access for the command line** in the profile menu. It acts as you until it expires or you revoke it, also after you sign out or lose access at the sign-in provider. It cannot create more tokens. Private repositories are read with the Git accounts linked to your latest sign-in.
 
 That login does not depend on the browser session. While you have an API token or a connected project, the server renews it every day, also after you sign out. It ends when the sign-in provider ends it (Logto: 180 days after you signed in), and signing in again starts a new one. If it has ended, syncs of private repositories say so; `SCHMAEH_GIT_TOKEN` works for `projects sync` and `repos list` in the meantime. To end it yourself, revoke your API tokens, disconnect your projects and sign out. The provider must allow the `offline_access` scope.
