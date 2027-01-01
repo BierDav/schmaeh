@@ -99,6 +99,19 @@ try {
   await expiry.click();
   await page.locator("h1").click();
   await list.waitFor({ state: "hidden" });
+  // A token for CI works for the apps somebody ticks, and the list says so.
+  const making = page.locator("#tokens form"), make = making.getByRole("button", { name: "Make a token" });
+  await page.getByLabel("What is it for?").fill("CI");
+  await pick("Works for").click();
+  await option("Only some apps").click();
+  assert.ok(await make.isDisabled());
+  await making.getByLabel("Hofladen").check();
+  if (process.env.SHOTS) await making.screenshot({ path: process.env.SHOTS + "/token.png" });
+  await make.click();
+  const token = await page.locator(".made input").inputValue();
+  assert.match(await page.locator(".tokens li").first().innerText(), /Only for Hofladen\./);
+  const ask = async (path: string) => (await fetch(app.url + path, { headers: { Authorization: `Bearer ${token}` } })).status;
+  assert.deepEqual([await ask("/api/projects/hofladen/latest"), await ask("/api/projects/werkstatt/latest"), await ask("/api/workspace")], [200, 403, 403]);
 
   await visit("/connect");
   await page.getByText("Another account or server").click();

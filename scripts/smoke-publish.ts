@@ -35,10 +35,14 @@ async function app() {
     },
     save: (catalog: string, messages: Messages, reviewed = true) => call("PUT", `${base}/catalogs/${catalog}/drafts/de-AT`, { messages, reviewed }),
     inherit: (catalog: string, inheritFrom: string) => call("POST", `${base}/catalogs/${catalog}/publish/de-AT`, { channel: "stable", inheritFrom }, 201),
+    push: (texts: Record<string, string>, messages: Messages, more: Record<string, unknown> = {}, status = 200) =>
+      call("POST", `${base}/texts/de-AT/push`, { gitCommit: (++commits).toString(16).padStart(40, "0"), catalog: catalogOf(texts), messages, ...more }, status),
+    takeBack: (job: string, status = 200) => call("POST", `${base}/jobs/${job}/undo`, undefined, status),
     /** What a build gets before anybody has imported its texts. */
     build: async (texts: Record<string, string>): Promise<Messages> => (await call("POST", `/v1/projects/${project}/channels/stable/snapshot`, { catalog: catalogOf(texts) })).bundles["de-AT"]?.messages ?? {},
     undo: (key: string) => call("POST", `${base}/texts/de-AT/undo`, { key }),
     check: (key: string) => call("PUT", `${base}/texts/de-AT/check`, { keys: [key] }),
+    async state() { const all = await call("GET", "/api/workspace"), mine = (item: { project: string }) => item.project === project; return { own: all.projects.find(mine), lately: all.lately.filter(mine) }; },
     cleanup: () => call("POST", `${base}/cleanup`),
     latest: async () => (await call("GET", `${base}/latest`)).catalog as string,
     missing: async () => (await call("GET", `${base}/overview`)).locales[0].missing as number,
@@ -150,6 +154,108 @@ const parts: Record<string, () => Promise<void>> = {
     assert.equal(await latest(), main);
   },
 
+  async "a push of a branch is all or nothing, and says what is missing, wrong or in conflict"() {
+    const { project, add, save, push, live, latest, check } = await app();
+    const main = await add({ "menu.open": "Open", "menu.close": "Close", "menu.title": "Your menu" });
+    await save(main, { "menu.open": "Öffnen", "menu.close": "Schließen", "menu.title": "Dein Menü" });
+    const texts = { "menu.open": "Open", "menu.close": "Close", "menu.title": "Your big menu", "menu.fresh": "Fresh" };
+    const everything = async () => JSON.stringify(await Promise.all(["catalogs", "catalog_commits", "drafts", "releases", "bundles", "translation_jobs", "text_changes"].map(table => db`SELECT to_jsonb(t) AS row FROM ${db(table)} t WHERE project = ${project} ORDER BY 1`)));
+    const before = await everything();
+    const plan = await push(texts, {}, { dryRun: true, gitCommit: undefined });
+    assert.deepEqual([plan.published, plan.missingCount, plan.missing], [false, 2, [
+      { key: "menu.fresh", source: "Fresh" }, { key: "menu.title", source: "Your big menu", before: { source: "Your menu", translation: "Dein Menü" } },
+    ]]);
+    assert.deepEqual(plan.nearby.menu, [{ key: "menu.open", source: "Open", translation: "Öffnen" }, { key: "menu.close", source: "Close", translation: "Schließen" }]);
+    const refused = await push(texts, { "menu.fresh": "Frisch {{ x }}", "menu.nope": "Nix", "menu.close": "Zumachen" }, {}, 409);
+    assert.deepEqual([refused.problems.map((item: { key: string }) => item.key), refused.conflicts.map((item: { key: string }) => item.key), refused.missingCount], [["menu.fresh", "menu.nope"], ["menu.close"], 2]);
+    assert.match(refused.error, /menu\.nope.*menu\.close.*menu\.title/);
+    await push(texts, { "menu.fresh": "Frisch" }, {}, 409);
+    await push(texts, {}, { gitCommit: undefined, allowMissing: true }, 400);
+    assert.equal(await everything(), before);
+
+    const done = await push(texts, { "menu.fresh": "Frisch", "menu.title": "Dein großes Menü" });
+    assert.deepEqual([done.published, done.written, done.texts, done.missingCount], [true, 2, 4, 0]);
+    assert.deepEqual(await live(done.catalog), { "menu.open": "Öffnen", "menu.close": "Schließen", "menu.fresh": "Frisch", "menu.title": "Dein großes Menü" });
+    assert.equal(await latest(), main);
+    const [fresh] = await db`SELECT origin, checked_at, concern FROM drafts WHERE project = ${project} AND key = 'menu.fresh'`;
+    assert.deepEqual({ ...fresh }, { origin: "ai", checked_at: null, concern: null });
+    // An agent may improve what nobody has read. What a person has read is theirs.
+    const again = await push(texts, { "menu.fresh": "Ganz frisch" });
+    assert.deepEqual(again.changed, [{ key: "menu.fresh", before: "Frisch", now: "Ganz frisch", alsoOnMain: false }]);
+    await push(texts, {}, { main: true });
+    await check("menu.fresh");
+    await push(texts, { "menu.fresh": "Neu" }, {}, 409);
+    // A language nobody has, as in a typo, is an error.
+    await db`UPDATE project_locales SET removed_at = now() WHERE project = ${project}`;
+    await push(texts, {}, {}, 404);
+  },
+
+  async "a correction from a branch is one for the main version, and a push is taken back wherever it went"() {
+    const { add, save, push, live, takeBack, check, undo } = await app();
+    const main = await add(english(3));
+    await save(main, german(3));
+    const texts = { ...english(3), fresh: "Fresh" };
+    const { catalog, job, changed } = await push(texts, { fresh: "Frisch", text0: "Besser" }, { replace: ["text0"] });
+    assert.deepEqual(changed, [{ key: "text0", before: "Deutsch 0", now: "Besser", alsoOnMain: true }]);
+    assert.equal((await live(main)).text0, "Besser");
+    const merged = await push({ ...texts, other: "Other" }, { other: "Anderes" }, { main: true });
+    assert.deepEqual(await live(merged.catalog), { ...german(3), text0: "Besser", fresh: "Frisch", other: "Anderes" });
+    assert.equal((await takeBack(job)).undone, 2);
+    assert.deepEqual([await live(main), await live(catalog), await live(merged.catalog)], [german(3), german(3), { ...german(3), other: "Anderes" }]);
+    // And it does not come back with the next version.
+    assert.deepEqual(await live(await add({ ...texts, more: "More" })), german(3));
+    // What a person has read stays in every version, wherever they read it. A single text can be taken back after the merge, too.
+    const read = await push({ ...english(3), one: "One", two: "Two" }, { one: "Eins", two: "Zwei" });
+    const next = await push({ ...english(3), one: "One", two: "Two", three: "Three" }, { three: "Drei" }, { main: true });
+    await check("one");
+    assert.equal((await takeBack(read.job)).undone, 1);
+    assert.deepEqual([await live(read.catalog), await live(next.catalog)], [{ ...german(3), one: "Eins" }, { ...german(3), one: "Eins", three: "Drei" }]);
+    await undo("one");
+    assert.deepEqual([await live(read.catalog), await live(next.catalog)], [german(3), { ...german(3), three: "Drei" }]);
+  },
+
+  async "a correction on a branch and on main is one change, for a person who reads it and for one who takes it back"() {
+    const { add, save, push, live, takeBack, check, undo, state } = await app();
+    const main = await add(english(3)), texts = { ...english(3), fresh: "Fresh" };
+    await save(main, german(3));
+    const { catalog, job } = await push(texts, { fresh: "Frisch", text0: "Besser", text1: "Auch besser" }, { replace: ["text0", "text1"] });
+    await undo("text1");
+    assert.deepEqual([(await live(main)).text1, (await live(catalog)).text1], ["Deutsch 1", "Deutsch 1"]);
+    await check("text0");
+    assert.equal((await state()).lately.find((item: { id: string }) => item.id === job).undoable, true);
+    assert.equal((await takeBack(job)).undone, 1);
+    await takeBack(job, 409);
+    assert.deepEqual([await live(main), await live(catalog)], [{ ...german(3), text0: "Besser" }, { ...german(3), text0: "Besser" }]);
+    // The merge brings nothing back.
+    await push(texts, {}, { main: true, allowMissing: true });
+    assert.deepEqual(await live(catalog), { ...german(3), text0: "Besser" });
+  },
+
+  async "a push leaves the news about the server's own agents alone"() {
+    const { add, save, push, project, state } = await app();
+    await save(await add(english(3)), { text0: "Deutsch 0" });
+    await db`INSERT INTO translation_jobs (id, project, locale, status, problem, failed_keys, finished_at) VALUES (${project}, ${project}, 'de-AT', 'error', 'ai_failed', 2, now())`;
+    await push({ fresh: "Fresh" }, { fresh: "Frisch" });
+    const { own, lately } = await state();
+    assert.deepEqual([own.languages[0].missing, own.languages[0].problem?.code, lately.filter((item: { what: string }) => item.what === "run").length], [2, "ai_failed", 2]);
+  },
+
+  async "a build that comes before its catalog has the texts of every merged branch, and main's wording"() {
+    const { add, save, push, build, project } = await app();
+    await save(await add(english(5)), german(5));
+    await push({ ...english(5), a: "A" }, { a: "Ah" });
+    await push({ ...english(5), b: "B" }, { b: "Beh" });
+    await db`UPDATE drafts SET value = 'Nicht live' WHERE project = ${project} AND key = 'text0' AND catalog <> (SELECT catalog FROM catalog_commits WHERE project = ${project} AND NOT branch)`;
+    assert.deepEqual(await build({ ...english(5), a: "A", b: "B", c: "C" }), { ...german(5), a: "Ah", b: "Beh" });
+    // While main has the text but not live, as during an agent's work, the branch's still counts.
+    await db`INSERT INTO drafts (project, catalog, locale, key, source_signature, value, reviewed, origin) SELECT d.project, c.catalog, d.locale, d.key, d.source_signature, 'Noch nicht live', true, 'ai'
+      FROM drafts d JOIN catalog_commits c ON c.project = d.project AND NOT c.branch WHERE d.project = ${project} AND d.key = 'a' LIMIT 1`;
+    assert.equal((await build({ ...english(5), a: "A", c: "C" })).a, "Ah");
+    // Nobody ever published this one.
+    await db`UPDATE drafts SET value = 'Nicht live' WHERE project = ${project} AND key = 'a'`;
+    assert.deepEqual(await build({ ...english(5), a: "A", c: "C" }), german(5));
+  },
+
   async "texts saved at the same time are all live"() {
     const { add, save, live } = await app();
     for (let round = 0; round < 15; round++) {
@@ -177,7 +283,7 @@ try {
   if (failed.length) throw new AggregateError(failed, failed.map(error => error.message).join("\n"));
   console.log(`Publishing smoke passed: ${Object.keys(parts).join("; ")}.`);
 } finally {
-  for (const project of projects) for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "text_changes", "rejected_texts", "project_connections"]) {
+  for (const project of projects) for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "text_changes", "translation_jobs", "rejected_texts", "project_connections"]) {
     await db`DELETE FROM ${db(table)} WHERE project = ${project}`;
   }
   await db.close();

@@ -165,6 +165,10 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 
 CREATE INDEX IF NOT EXISTS api_tokens_subject ON api_tokens (subject, created_at DESC);
 
+-- The only projects a token may use; NULL for everything its user can do.
+ALTER TABLE api_tokens
+  ADD COLUMN IF NOT EXISTS projects text[];
+
 -- When the server last renewed a login (see maintainLogins in server/auth.ts).
 ALTER TABLE sessions
   ADD COLUMN IF NOT EXISTS maintained_at timestamptz NOT NULL DEFAULT now();
@@ -227,7 +231,9 @@ ALTER TABLE translation_jobs
   ADD COLUMN IF NOT EXISTS problem text,
   ADD COLUMN IF NOT EXISTS reused_keys integer NOT NULL DEFAULT 0,
   -- Wrote AI's own texts again instead of missing ones.
-  ADD COLUMN IF NOT EXISTS rewrites boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS rewrites boolean NOT NULL DEFAULT false,
+  -- Not an agent of this server: somebody else's texts that came in with `texts push`.
+  ADD COLUMN IF NOT EXISTS pushed boolean NOT NULL DEFAULT false;
 ALTER TABLE project_connections
   ADD COLUMN IF NOT EXISTS problem text,
   ADD COLUMN IF NOT EXISTS synced_at timestamptz;

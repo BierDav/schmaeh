@@ -124,16 +124,16 @@ export async function readWorkspace(db: SQL, subject: string): Promise<Workspace
       GROUP BY r.project, r.locale`,
     db`SELECT DISTINCT ON (project, locale) id, project, locale, status, total_keys, completed_keys, failed_keys, message, problem, started_at, updated_at, finished_at,
         updated_at < now() - make_interval(mins => ${STALE_MINUTES}) AS stale
-      FROM translation_jobs ORDER BY project, locale, started_at DESC`,
+      FROM translation_jobs WHERE NOT pushed ORDER BY project, locale, started_at DESC`,
     db`SELECT item, amount FROM set_aside WHERE subject = ${subject}`,
     // The newest few of every project: one busy app must not push the others out of their own pages.
     db`SELECT c.*, c.id::text AS id, COALESCE(l.name, c.locale) AS language FROM project_connections p
       CROSS JOIN LATERAL (SELECT id, project, locale, key, value, origin, author, changed_at FROM text_changes
         WHERE project = p.project AND undone_at IS NULL AND origin <> 'ai' ORDER BY id DESC LIMIT ${LATELY}) c
       LEFT JOIN project_locales l ON l.project = c.project AND l.locale = c.locale`,
-    db`WITH ${latest} SELECT j.*, COALESCE(NULLIF(j.locale_name, ''), j.locale) AS language,
+    db`SELECT j.*, COALESCE(NULLIF(j.locale_name, ''), j.locale) AS language,
         (SELECT count(*)::int FROM text_changes c WHERE c.job_id = j.id) AS changed,
-        EXISTS (SELECT 1 FROM text_changes c JOIN latest USING (project, catalog) JOIN drafts d USING (project, catalog, locale, key)
+        EXISTS (SELECT 1 FROM text_changes c JOIN drafts d USING (project, catalog, locale, key)
           WHERE c.job_id = j.id AND c.undone_at IS NULL AND d.value = c.value AND d.checked_at IS NULL) AS undoable,
         EXISTS (SELECT 1 FROM text_changes c WHERE c.job_id = j.id AND c.undone_at IS NOT NULL) AS taken_back
       FROM project_connections p CROSS JOIN LATERAL (SELECT id, project, locale, locale_name, status, completed_keys, reused_keys, failed_keys, rewrites, problem, started_at, finished_at

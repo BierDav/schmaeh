@@ -2,13 +2,13 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { ActionInput } from "../shared/actions";
 import type { AuthUser, GitProvider } from "./connect-types";
-import { auth } from "./data";
+import { auth, workspace } from "./data";
 import { languages, locale, region, setLocale, t, tx } from "./i18n";
 import { callAction, pushToast } from "./live";
 import { route } from "./router";
 import { sayError } from "./text-actions";
 import { Choice } from "./choice";
-import { Dialog, Failed, Waiting } from "./ui";
+import { Dialog, Failed, projectName, Waiting } from "./ui";
 
 type AccountView = {
   user: AuthUser;
@@ -25,7 +25,7 @@ type AccountView = {
   };
 };
 type AiPatch = Omit<ActionInput<"account.update">, "uiLocale">;
-type ApiToken = { id: string; name: string; hint: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null };
+type ApiToken = { id: string; name: string; hint: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null; projects: string[] | null };
 
 const writes = { ownedWrite: true };
 
@@ -43,6 +43,8 @@ function ApiTokens(props: { onReady: () => void }) {
   const [tokens, setTokens] = createSignal<ApiToken[]>([], writes);
   const [name, setName] = createSignal("", writes);
   const [expiry, setExpiry] = createSignal("365", writes);
+  /** Undefined: it works for everything. */
+  const [only, setOnly] = createSignal<string[] | undefined>(undefined, writes);
   const [created, setCreated] = createSignal<{ id: string; token: string } | undefined>(undefined, writes);
   const [ending, setEnding] = createSignal<ApiToken | undefined>(undefined, writes);
   const [busy, setBusy] = createSignal(false, writes);
@@ -59,9 +61,10 @@ function ApiTokens(props: { onReady: () => void }) {
   const create = (event: SubmitEvent) => {
     event.preventDefault();
     void run(async () => {
-      const result: { token: string; apiToken: ApiToken } = await callAction("tokens.create", { name: name().trim(), expiresInDays: expiry() ? Number(expiry()) : undefined });
+      const result: { token: string; apiToken: ApiToken } = await callAction("tokens.create", { name: name().trim(), expiresInDays: expiry() ? Number(expiry()) : undefined, projects: only() });
       setCreated({ id: result.apiToken.id, token: result.token });
       setName("");
+      setOnly(undefined);
       setMaking(false);
     });
   };
@@ -95,7 +98,7 @@ function ApiTokens(props: { onReady: () => void }) {
           <For each={tokens()}>{token => (
             <li>
               <p><strong>{token.name}</strong> <span class="hint">{token.hint}</span></p>
-              <p class="hint">{token.lastUsedAt ? t("tokensLastUsed", { date: day(token.lastUsedAt) }) : t("tokensNeverUsed")} {token.expiresAt ? t("tokensExpires", { date: day(token.expiresAt) }) : t("tokensNoExpiry")}</p>
+              <p class="hint">{token.lastUsedAt ? t("tokensLastUsed", { date: day(token.lastUsedAt) }) : t("tokensNeverUsed")} {token.expiresAt ? t("tokensExpires", { date: day(token.expiresAt) }) : t("tokensNoExpiry")}{token.projects ? ` ${t("tokensOnly", { apps: token.projects.map(projectName).join(", ") })}` : ""}</p>
               <button type="button" class="danger-quiet" disabled={busy()} onClick={() => setEnding(token)}>{t("tokensRevoke")}</button>
             </li>
           )}</For>
@@ -109,8 +112,19 @@ function ApiTokens(props: { onReady: () => void }) {
             <Choice label={t("tokensExpiry")} value={expiry()} onChoose={setExpiry}
               options={["30", "90", "365", ""].map(days => [days, days ? t("tokensDays", { days }) : t("tokensNever")])} />
           </span>
+          <span class="choice-field">{t("tokensScope")}
+            <Choice label={t("tokensScope")} value={only() ? "some" : ""} onChoose={value => setOnly(value ? [] : undefined)}
+              options={[["", t("tokensScopeAll")], ["some", t("tokensScopeSome")]]} />
+          </span>
         </div>
-        <div class="actions"><button type="submit" class="primary" disabled={busy() || !name().trim()}>{t("tokensCreate")}</button><button type="button" onClick={() => setMaking(false)}>{t("cancel")}</button></div>
+        <Show when={only()}>
+          <fieldset aria-label={t("tokensScopeSome")}>
+            <For each={workspace()?.projects ?? []}>{({ project }) => (
+              <label class="check"><input type="checkbox" checked={only()?.includes(project)} onChange={event => { const on = event.currentTarget.checked; setOnly(all => on ? [...all ?? [], project] : all?.filter(item => item !== project)); }} />{projectName(project)}</label>
+            )}</For>
+          </fieldset>
+        </Show>
+        <div class="actions"><button type="submit" class="primary" disabled={busy() || !name().trim() || only()?.length === 0}>{t("tokensCreate")}</button><button type="button" onClick={() => setMaking(false)}>{t("cancel")}</button></div>
       </form>
       </Show>
       <Dialog open={Boolean(ending())} title={t("tokensRevokeTitle", { name: ending()?.name ?? "" })} confirm={t("tokensRevoke")} danger onConfirm={revoke} onClose={() => setEnding(undefined)}><p>{t("tokensRevokeText")}</p></Dialog>
