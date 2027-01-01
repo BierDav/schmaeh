@@ -113,6 +113,14 @@ const parts: Record<string, () => Promise<void>> = {
     assert.equal(size(await live(merged)), 6);
   },
 
+  async "a branch with the texts of an older main version does not bring that one back"() {
+    const { add, save, build } = await app();
+    await save(await add(english(5)), german(5));
+    await save(await add({ ...english(5), later: "Later" }), { later: "Später" });
+    await add(english(5), { branch: true });
+    assert.deepEqual(await build({ ...english(5), later: "Later", next: "Next" }), { ...german(5), later: "Später" });
+  },
+
   async "a correction on main survives the merge of a branch with the same texts, and no draft goes live with it"() {
     const { add, save, live, latest, check, project } = await app();
     const main = await add(english(3));

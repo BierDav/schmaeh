@@ -70,8 +70,8 @@ export async function importCatalog(db: SQL, project: string, catalog: Catalog, 
   return id;
 }
 
-/** Whether a catalog of [project] was only ever imported for a branch, and when it was imported last. */
-export const versionsOf = (db: SQL, project: string) => db`SELECT catalog, bool_and(branch) AS branch, max(imported_at) AS imported_at FROM catalog_commits WHERE project = ${project} GROUP BY catalog`;
+/** Whether a catalog of [project] was only ever imported for a branch, and when it was last the main version or, without that, a branch's. */
+export const versionsOf = (db: SQL, project: string) => db`SELECT catalog, bool_and(branch) AS branch, COALESCE(max(imported_at) FILTER (WHERE NOT branch), max(imported_at)) AS imported_at FROM catalog_commits WHERE project = ${project} GROUP BY catalog`;
 /** What is live without anybody's approval. Drafts that are neither approved nor live stay where they are. */
 export const liveUnapproved = (db: SQL, project: string, locale: string) => db`SELECT r.catalog, m.key, m.value FROM releases r JOIN bundles b USING (project, channel, catalog, locale, digest), jsonb_each_text(b.body::jsonb->'messages') m
   WHERE r.project = ${project} AND r.locale = ${locale} AND r.catalog IN (SELECT catalog FROM drafts WHERE project = ${project} AND locale = ${locale} AND NOT reviewed)`;
