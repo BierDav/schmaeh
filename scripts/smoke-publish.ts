@@ -35,6 +35,8 @@ async function app() {
     },
     save: (catalog: string, messages: Messages, reviewed = true) => call("PUT", `${base}/catalogs/${catalog}/drafts/de-AT`, { messages, reviewed }),
     inherit: (catalog: string, inheritFrom: string) => call("POST", `${base}/catalogs/${catalog}/publish/de-AT`, { channel: "stable", inheritFrom }, 201),
+    /** What a build gets before anybody has imported its texts. */
+    build: async (texts: Record<string, string>): Promise<Messages> => (await call("POST", `/v1/projects/${project}/channels/stable/snapshot`, { catalog: catalogOf(texts) })).bundles["de-AT"]?.messages ?? {},
     undo: (key: string) => call("POST", `${base}/texts/de-AT/undo`, { key }),
     check: (key: string) => call("PUT", `${base}/texts/de-AT/check`, { keys: [key] }),
     cleanup: () => call("POST", `${base}/cleanup`),
@@ -91,13 +93,14 @@ const parts: Record<string, () => Promise<void>> = {
   },
 
   async "a branch never becomes the latest, and its wording stays its own"() {
-    const { add, save, live, latest, cleanup, project } = await app();
+    const { add, save, live, latest, cleanup, build, project } = await app();
     const main = await add(english(5));
     await save(main, german(5));
     const branch = await add({ text0: "English 0", fresh: "Fresh" }, { branch: true });
     assert.equal(await latest(), main);
     await save(branch, { text0: "Vom Zweig", fresh: "Frisch" });
     assert.equal((await live(await add({ ...english(5), other: "Other" }, { branch: true }))).text0, "Deutsch 0");
+    assert.deepEqual(await build({ ...english(5), next: "Next" }), german(5));
     // Nobody's cleanup deletes what a branch has just added, and after the merge it is there.
     assert.equal((await cleanup()).removedRows, 0);
     const merged = await add({ ...english(5), fresh: "Fresh" });
@@ -110,7 +113,7 @@ const parts: Record<string, () => Promise<void>> = {
     assert.equal(size(await live(merged)), 6);
   },
 
-  async "a correction on main survives the merge of a branch with the same texts, and a revert makes a commit the latest again"() {
+  async "a correction on main survives the merge of a branch with the same texts, and no draft goes live with it"() {
     const { add, save, live, latest, check, project } = await app();
     const main = await add(english(3));
     await save(main, german(3));
@@ -118,7 +121,9 @@ const parts: Record<string, () => Promise<void>> = {
     const branch = await add(texts, { branch: true });
     await save(branch, { fresh: "Frisch", text2: "Neuer vom Zweig" });
     await db`UPDATE drafts SET origin = 'ai', checked_at = NULL WHERE project = ${project} AND key = 'text1'`;
-    await save(main, { text0: "Richtiggestellt" });
+    await db`UPDATE drafts SET value = 'Entwurf', reviewed = false WHERE project = ${project} AND catalog = ${branch} AND key = 'fresh'`;
+    // Live without approval is live all the same.
+    await save(main, { text0: "Richtiggestellt" }, false);
     await check("text1");
     assert.equal(await add(texts), branch);
     assert.equal(await latest(), branch);
@@ -130,13 +135,11 @@ const parts: Record<string, () => Promise<void>> = {
     const old = await add({ ...english(3), old: "Old" }, { branch: true });
     assert.equal((await live(old)).text1, "Auch richtiggestellt");
     const [{ git_commit }] = await db`SELECT git_commit FROM catalog_commits WHERE project = ${project} AND catalog = ${main}`;
+    // An old pipeline that runs again does not bring the old version back. A revert is a new commit.
     await add(english(3), { gitCommit: git_commit });
+    assert.equal(await latest(), branch);
+    await add(english(3));
     assert.equal(await latest(), main);
-    // The same commit once more is no news.
-    const at = async () => (await db`SELECT imported_at FROM catalog_commits WHERE project = ${project} AND catalog = ${main}`)[0].imported_at.getTime();
-    const before = await at();
-    await add(english(3), { gitCommit: git_commit });
-    assert.equal(await at(), before);
   },
 
   async "texts saved at the same time are all live"() {
@@ -161,9 +164,9 @@ const parts: Record<string, () => Promise<void>> = {
 };
 
 try {
-  await Promise.all(Object.entries(parts).map(async ([what, check]) => {
-    try { await check(); } catch (cause) { throw new Error(`Failed: ${what}`, { cause }); }
-  }));
+  const results = await Promise.allSettled(Object.values(parts).map(check => check()));
+  const failed = results.flatMap((result, i) => (result.status === "rejected" ? [new Error(`Failed: ${Object.keys(parts)[i]}`, { cause: result.reason })] : []));
+  if (failed.length) throw new AggregateError(failed, failed.map(error => error.message).join("\n"));
   console.log(`Publishing smoke passed: ${Object.keys(parts).join("; ")}.`);
 } finally {
   for (const project of projects) for (const table of ["releases", "bundles", "drafts", "catalog_commits", "catalogs", "project_locales", "text_changes", "rejected_texts", "project_connections"]) {

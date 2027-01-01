@@ -60,28 +60,36 @@ export async function importCatalog(db: SQL, project: string, catalog: Catalog, 
   await together(db, async tx => {
     const before = await latestCatalogId(tx, project);
     await tx`INSERT INTO catalogs (project, digest, data) VALUES (${project}, ${id}, ${serialized}::text::jsonb) ON CONFLICT DO NOTHING`;
-    // A commit that comes again, after a revert or a merge say, is the latest again.
+    // A branch's commit that is now the main version's. One that was the latest before stays where it was, as when an old pipeline runs again.
     const news = await tx`INSERT INTO catalog_commits AS c (project, catalog, git_commit, branch) VALUES (${project}, ${id}, ${commit}, ${branch})
       ON CONFLICT (project, catalog, git_commit) DO UPDATE SET branch = false, imported_at = now()
-      WHERE NOT excluded.branch AND (c.branch OR EXISTS (SELECT FROM catalog_commits o WHERE o.project = c.project AND NOT o.branch AND o.imported_at > c.imported_at))
+      WHERE c.branch AND NOT excluded.branch
       RETURNING catalog`;
     if (before && before !== id && news.length) await takeCorrections(tx, project, before, id);
   });
   return id;
 }
 
-/** Brings texts that [catalogId] has had for a while, because it was a branch's, up to what people changed or read in [from] since. */
+/** Whether a catalog of [project] was only ever imported for a branch, and when it was imported last. */
+export const versionsOf = (db: SQL, project: string) => db`SELECT catalog, bool_and(branch) AS branch, max(imported_at) AS imported_at FROM catalog_commits WHERE project = ${project} GROUP BY catalog`;
+/** What is live without anybody's approval. Drafts that are neither approved nor live stay where they are. */
+export const liveUnapproved = (db: SQL, project: string, locale: string) => db`SELECT r.catalog, m.key, m.value FROM releases r JOIN bundles b USING (project, channel, catalog, locale, digest), jsonb_each_text(b.body::jsonb->'messages') m
+  WHERE r.project = ${project} AND r.locale = ${locale} AND r.catalog IN (SELECT catalog FROM drafts WHERE project = ${project} AND locale = ${locale} AND NOT reviewed)`;
+
+/** Brings texts that [catalogId] has had for a while up to what people changed or read in [from] since. */
 async function takeCorrections(tx: SQL, project: string, from: string, catalogId: string) {
   const locales = await tx`SELECT DISTINCT locale FROM drafts WHERE project = ${project} AND catalog = ${catalogId} ORDER BY locale` as { locale: string }[];
   for (const { locale } of locales) {
     await lockLanguage(tx, project, locale);
-    const changed = await tx`UPDATE drafts d SET value = m.value, reviewed = true, origin = m.origin, author = m.author, updated_at = m.updated_at,
+    const changed = await tx`WITH live AS MATERIALIZED (${liveUnapproved(tx, project, locale)})
+      UPDATE drafts d SET value = m.value, reviewed = true, origin = m.origin, author = m.author, updated_at = m.updated_at,
         concern = m.concern, concern_detail = m.concern_detail, checked_at = m.checked_at, checked_by = m.checked_by, voice = m.voice
-      FROM drafts m WHERE m.project = d.project AND m.catalog = ${from} AND m.locale = d.locale AND m.key = d.key AND m.source_signature = d.source_signature AND m.reviewed
+      FROM drafts m WHERE m.project = d.project AND m.catalog = ${from} AND m.locale = d.locale AND m.key = d.key AND m.source_signature = d.source_signature
+        AND (m.reviewed OR (m.catalog, m.key, m.value) IN (SELECT catalog, key, value FROM live))
         AND d.project = ${project} AND d.catalog = ${catalogId} AND d.locale = ${locale}
         AND CASE WHEN m.value = d.value THEN m.checked_at IS NOT NULL AND d.checked_at IS NULL
           ELSE COALESCE(m.updated_at, '-infinity') > COALESCE(d.updated_at, '-infinity') END RETURNING d.key`;
-    if (changed.length) await publishLocaleBundle(tx, project, await channelOf(tx, project), catalogId, locale);
+    if (changed.length) await publishLocaleBundle(tx, project, await channelOf(tx, project), catalogId, locale, { drafts: false });
   }
 }
 
@@ -113,16 +121,18 @@ export const contextOf = (voice: Voice): LocaleContext => ({
 });
 
 /**
- * Publishes everything stored for a language to the project's delivery channel. What is live stays live, stored or not, except for [gone]:
- * a save must never take other texts out of an app.
+ * Publishes everything stored for a language to the project's delivery channel, or without [drafts] only what is approved.
+ * What is live stays live, stored or not, except for [gone]: a save must never take other texts out of an app.
  */
-export async function publishLocaleBundle(db: SQL, project: string, channel: string, catalogId: string, locale: string, gone: string[] = []): Promise<number> {
+export async function publishLocaleBundle(
+  db: SQL, project: string, channel: string, catalogId: string, locale: string, { gone = [], drafts = true }: { gone?: string[]; drafts?: boolean } = {},
+): Promise<number> {
   return await together(db, async tx => {
     await lockLanguage(tx, project, locale);
     const [released] = await tx`SELECT b.body FROM releases r JOIN bundles b USING (project, channel, catalog, locale, digest)
       WHERE r.project = ${project} AND r.channel = ${channel} AND r.catalog = ${catalogId} AND r.locale = ${locale}`;
     const rows = await tx`SELECT key, value FROM drafts
-      WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string; value: string }[];
+      WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND (reviewed OR ${drafts})` as { key: string; value: string }[];
     const messages: Messages = Object.assign(Object.create(null), released && (JSON.parse(released.body) as Bundle).messages);
     for (const key of gone) delete messages[key];
     for (const { key, value } of rows) messages[key] = value;
@@ -157,12 +167,12 @@ export function unchangedMessages(previous: Catalog, catalog: Catalog, messages:
  */
 export async function snapshotBundles(db: SQL, project: string, channel: string, catalog: Catalog): Promise<Record<string, Bundle>> {
   const catalogId = sha(canonical(catalog));
-  const rows = await db`SELECT latest.locale, latest.catalog, b.body FROM (
-      SELECT DISTINCT ON (locale) project, channel, catalog, locale, digest FROM releases r
+  const rows = await db`WITH versions AS (${versionsOf(db, project)})
+    SELECT latest.locale, latest.catalog, b.body FROM (
+      SELECT DISTINCT ON (locale) project, channel, catalog, locale, digest FROM releases r LEFT JOIN versions v USING (catalog)
       WHERE project = ${project} AND channel = ${channel}
         AND NOT EXISTS (SELECT FROM project_locales l WHERE l.project = r.project AND l.locale = r.locale AND l.removed_at IS NOT NULL)
-      ORDER BY locale, catalog = ${catalogId} DESC,
-        (SELECT max(imported_at) FROM catalog_commits c WHERE c.project = r.project AND c.catalog = r.catalog) DESC NULLS LAST, catalog
+      ORDER BY locale, catalog = ${catalogId} DESC, COALESCE(v.branch, false), v.imported_at DESC NULLS LAST, catalog
     ) latest JOIN bundles b USING (project, channel, catalog, locale, digest) ORDER BY latest.locale` as { locale: string; catalog: string; body: string }[];
   const sources = new Map<string, Catalog>();
   const bundles: Record<string, Bundle> = {};
@@ -348,13 +358,14 @@ export async function textHistory(db: SQL, project: string, locale: string, key:
 export async function undo(db: SQL, project: string, what: { locale: string; key: string } | { jobId: string }): Promise<{ locale: string; keys: string[] } | undefined> {
   const catalogId = await latestCatalogId(db, project);
   if (!catalogId) return undefined;
-  const done = await db.begin(async tx => {
+  return await together(db, async tx => {
     const changes = ("key" in what
       ? await tx`SELECT id, locale, key, value, before FROM text_changes
           WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${what.locale} AND key = ${what.key} AND undone_at IS NULL ORDER BY id DESC LIMIT 1`
       : await tx`SELECT id, locale, key, value, before FROM text_changes
           WHERE project = ${project} AND catalog = ${catalogId} AND job_id = ${what.jobId} AND undone_at IS NULL`) as Record<string, any>[];
     const keys: string[] = [];
+    if (changes.length) await lockLanguage(tx, project, changes[0]!.locale);
     for (const change of changes) {
       const at = tx`project = ${project} AND catalog = ${catalogId} AND locale = ${change.locale} AND key = ${change.key}`;
       const [current] = await tx`SELECT value, checked_at FROM drafts WHERE ${at} FOR UPDATE`;
@@ -370,10 +381,11 @@ export async function undo(db: SQL, project: string, what: { locale: string; key
       await tx`UPDATE text_changes SET undone_at = now() WHERE id = ${change.id}`;
       keys.push(change.key);
     }
-    return changes.length ? { locale: changes[0]!.locale as string, keys } : undefined;
+    if (!changes.length) return undefined;
+    const locale = changes[0]!.locale as string;
+    if (keys.length) await publishLocaleBundle(tx, project, await channelOf(tx, project), catalogId, locale, { gone: keys });
+    return { locale, keys };
   });
-  if (done?.keys.length) await publishLocaleBundle(db, project, await channelOf(db, project), catalogId, done.locale, done.keys);
-  return done;
 }
 
 /** Checks what AI answered for [keys] and says why the unusable ones are unusable. */
@@ -393,9 +405,10 @@ export function sortAnswers(catalog: Catalog, keys: string[], output: Record<str
 export async function markReplaced(db: SQL, project: string, locale: string, texts: Record<string, { concern: Concern | null }>, except = "") {
   const keys = Object.keys(texts);
   if (!keys.length) return;
-  const rows = await db`SELECT DISTINCT ON (key) key, value, catalog, author FROM drafts
+  const rows = await db`WITH versions AS (${versionsOf(db, project)})
+    SELECT DISTINCT ON (key) key, value, catalog, author FROM drafts LEFT JOIN versions v USING (catalog)
     WHERE project = ${project} AND locale = ${locale} AND key IN ${db(keys)} AND origin IN ('human', 'cli')
-    ORDER BY key, updated_at DESC` as { key: string; value: string; catalog: string; author: string | null }[];
+    ORDER BY key, COALESCE(v.branch, false), updated_at DESC` as { key: string; value: string; catalog: string; author: string | null }[];
   for (const catalogId of new Set(rows.map(row => row.catalog))) {
     const old = await loadCatalog(db, project, catalogId);
     for (const { key, value } of rows.filter(row => row.catalog === catalogId && !(except && row.author === except))) {

@@ -5,7 +5,7 @@ import { fetchRepoCatalog } from "./git";
 import { emitProjectEvent } from "./events";
 import type { Icons } from "./icons";
 import { aiProblem, NO_AI, problemOf, type Problem } from "./problems";
-import { channelOf, contextOf, currentVoice, entrySignature, importCatalog, inOldVoice, inParts, isValidText, latestCatalogId, loadCatalog, lockLanguage, markReplaced, publishLocaleBundle, sha, sortAnswers, together, translationInput, writeTexts, type Voice } from "./texts";
+import { channelOf, contextOf, currentVoice, entrySignature, importCatalog, inOldVoice, inParts, isValidText, latestCatalogId, liveUnapproved, loadCatalog, lockLanguage, markReplaced, publishLocaleBundle, sha, sortAnswers, together, translationInput, versionsOf, writeTexts, type Voice } from "./texts";
 import { canonical, compatible, type Catalog } from "../packages/client/src/protocol";
 import type { Concern } from "../shared/texts";
 import { createCatalog, channel as selfChannel, project as selfProject } from "../src/i18n/catalog";
@@ -140,13 +140,7 @@ async function translateSingleLocale(
  * Texts from before edits had a time, and copies of the same edit, are as old as each other; the version of the app that came last has the right one.
  */
 async function takeOver(db: SQL, project: string, catalog: Catalog, catalogId: string, locale: string, missing: string[]): Promise<string[]> {
-  const memory = await db`WITH versions AS MATERIALIZED (
-      SELECT catalog, bool_and(branch) AS branch, max(imported_at) AS imported_at FROM catalog_commits WHERE project = ${project} GROUP BY catalog
-    ), live AS MATERIALIZED (
-      SELECT r.catalog, m.key, m.value FROM releases r JOIN bundles b USING (project, channel, catalog, locale, digest), jsonb_each_text(b.body::jsonb->'messages') m
-      WHERE r.project = ${project} AND r.locale = ${locale}
-        AND r.catalog IN (SELECT catalog FROM drafts WHERE project = ${project} AND locale = ${locale} AND NOT reviewed)
-    )
+  const memory = await db`WITH versions AS MATERIALIZED (${versionsOf(db, project)}), live AS MATERIALIZED (${liveUnapproved(db, project, locale)})
     SELECT DISTINCT ON (key) key, value, origin, author, updated_at, concern, concern_detail, checked_at, checked_by, voice FROM drafts d LEFT JOIN versions v USING (catalog)
     WHERE project = ${project} AND locale = ${locale} AND source_signature = ANY(${missing.map(key => entrySignature(catalog, key))}::text[])
       AND (reviewed OR (d.catalog, key, value) IN (SELECT catalog, key, value FROM live))
@@ -165,7 +159,7 @@ export async function carryOver(db: SQL, project: string, channel: string, catal
     const stored = new Set((await tx`SELECT key FROM drafts WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale}` as { key: string }[]).map(row => row.key));
     const missing = Object.keys(catalog.entries).filter(key => catalog.entries[key]!.kind !== "local" && !stored.has(key));
     const taken = missing.length ? (await takeOver(tx, project, catalog, catalogId, locale, missing)).length : 0;
-    if (taken) await publishLocaleBundle(tx, project, channel, catalogId, locale);
+    if (taken) await publishLocaleBundle(tx, project, channel, catalogId, locale, { drafts: false });
     return taken;
   });
   if (reused) emitProjectEvent(project, { type: "drafts", locale });
