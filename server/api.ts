@@ -153,7 +153,9 @@ export function createApi(
 
       if (path === "/api/auth/config") {
         if (request.method !== "GET") return fail("Method not allowed", 405);
-        const user = (await getTokenSession(request, db) ?? await getSessionRecord(request, db, auth))?.user;
+        const session = await getTokenSession(request, db) ?? await getSessionRecord(request, db, auth);
+        // A token for some projects says nothing about the account it belongs to.
+        const user = session?.projects ? undefined : session?.user;
         return data({
           enabled: Boolean(auth),
           providerId: auth?.id,

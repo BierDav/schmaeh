@@ -128,10 +128,10 @@ export const contextOf = (voice: Voice): LocaleContext => ({
 
 /**
  * Publishes everything stored for a language to the project's delivery channel, or without [drafts] only what is approved.
- * What is live stays live, stored or not, except for [gone]: a save must never take other texts out of an app.
+ * What is live stays live, stored or not: a save must never take other texts out of an app. [back] says what texts are again, or null to take them out.
  */
 export async function publishLocaleBundle(
-  db: SQL, project: string, channel: string, catalogId: string, locale: string, { gone = [], drafts = true }: { gone?: string[]; drafts?: boolean } = {},
+  db: SQL, project: string, channel: string, catalogId: string, locale: string, { back = {}, drafts = true }: { back?: Record<string, string | null>; drafts?: boolean } = {},
 ): Promise<number> {
   return await together(db, async tx => {
     await lockLanguage(tx, project, locale);
@@ -140,8 +140,8 @@ export async function publishLocaleBundle(
     const rows = await tx`SELECT key, value FROM drafts
       WHERE project = ${project} AND catalog = ${catalogId} AND locale = ${locale} AND (reviewed OR ${drafts})` as { key: string; value: string }[];
     const messages: Messages = Object.assign(Object.create(null), released && (JSON.parse(released.body) as Bundle).messages);
-    for (const key of gone) delete messages[key];
     for (const { key, value } of rows) messages[key] = value;
+    for (const [key, value] of Object.entries(back)) { if (value === null) delete messages[key]; else messages[key] = value; }
     const count = Object.keys(messages).length;
     // Undoing the only translation must also take it out of the app.
     if (!count) await tx`DELETE FROM releases WHERE project = ${project} AND channel = ${channel} AND catalog = ${catalogId} AND locale = ${locale}`;
@@ -194,18 +194,23 @@ export async function snapshotBundles(db: SQL, project: string, channel: string,
   const open = rows.filter(row => row.catalog !== catalogId).map(row => row.locale);
   const signatures = new Map(Object.keys(catalog.entries).filter(key => catalog.entries[key]!.kind !== "local" && open.some(locale => !Object.hasOwn(found.get(locale)!, key))).map(key => [entrySignature(catalog, key), key]));
   if (signatures.size) {
-    const others = await db`WITH versions AS (${versionsOf(db, project)}), best AS (
-        SELECT DISTINCT ON (d.locale, d.key) d.locale, d.key, d.value, r.catalog, r.digest FROM drafts d JOIN releases r USING (project, catalog, locale) LEFT JOIN versions v USING (catalog)
+    const others = await db`WITH versions AS (${versionsOf(db, project)}), ranked AS (
+        SELECT d.locale, d.key, d.value, r.catalog, r.digest,
+          row_number() OVER (PARTITION BY d.locale, d.key ORDER BY COALESCE(v.branch, false), d.reviewed DESC, d.updated_at DESC NULLS LAST, v.imported_at DESC NULLS LAST, catalog) AS rank
+        FROM drafts d JOIN releases r USING (project, catalog, locale) LEFT JOIN versions v USING (catalog)
         WHERE d.project = ${project} AND r.channel = ${channel} AND d.locale = ANY(${db.array(open, "TEXT")}) AND d.source_signature = ANY(${db.array([...signatures.keys()], "TEXT")})
-        ORDER BY d.locale, d.key, COALESCE(v.branch, false), d.reviewed DESC, d.updated_at DESC NULLS LAST, v.imported_at DESC NULLS LAST, catalog
       )
-      SELECT best.locale, best.catalog, jsonb_object_agg(best.key, best.value) AS texts,
-        (SELECT body FROM bundles b WHERE b.project = ${project} AND b.channel = ${channel} AND b.catalog = best.catalog AND b.locale = best.locale AND b.digest = best.digest) AS body
-      FROM best GROUP BY best.locale, best.catalog, best.digest` as { locale: string; catalog: string; texts: unknown; body: string }[];
-    for (const row of others) {
-      const messages = found.get(row.locale)!, live = (JSON.parse(row.body) as Bundle).messages;
-      // What is stored may not be live yet.
-      for (const [key, value] of Object.entries(json<Messages>(row.texts)!)) if (!Object.hasOwn(messages, key) && live[key] === value && compatible(catalog.entries[key]!, value)) messages[key] = value;
+      SELECT t.locale, jsonb_agg(jsonb_build_array(t.rank, t.key, t.value)) AS texts,
+        (SELECT body FROM bundles b WHERE b.project = ${project} AND b.channel = ${channel} AND b.catalog = t.catalog AND b.locale = t.locale AND b.digest = t.digest) AS body
+      FROM ranked t WHERE t.rank <= 10 GROUP BY t.locale, t.catalog, t.digest` as { locale: string; texts: unknown; body: string }[];
+    // What is stored may not be live yet, as while an agent is at work. Then the next best counts.
+    const live = others.flatMap(row => {
+      const { messages } = JSON.parse(row.body) as Bundle;
+      return json<[number, string, string][]>(row.texts)!.filter(([, key, value]) => messages[key] === value).map(([rank, key, value]) => ({ rank, key, value, locale: row.locale }));
+    }).sort((a, b) => a.rank - b.rank);
+    for (const { locale, key, value } of live) {
+      const messages = found.get(locale)!;
+      if (!Object.hasOwn(messages, key) && compatible(catalog.entries[key]!, value)) messages[key] = value;
     }
   }
   return Object.fromEntries([...found].filter(([, messages]) => Object.keys(messages).length).map(([locale, messages]) => [locale, { v: 1, catalog: catalogId, locale, messages }]));
@@ -385,21 +390,24 @@ export async function textHistory(db: SQL, project: string, locale: string, key:
 export async function undo(db: SQL, project: string, what: { locale: string; key: string } | { jobId: string }): Promise<{ locale: string; keys: string[] } | undefined> {
   const job = "jobId" in what ? what.jobId : undefined;
   return await together(db, async tx => {
+    const latest = await latestCatalogId(tx, project) ?? "";
     const changes = ("key" in what
       ? await tx`SELECT id, catalog, locale, key, value, before, changed_at FROM text_changes
-          WHERE project = ${project} AND catalog = ${await latestCatalogId(tx, project) ?? ""} AND locale = ${what.locale} AND key = ${what.key} AND undone_at IS NULL ORDER BY id DESC LIMIT 1`
+          WHERE project = ${project} AND locale = ${what.locale} AND key = ${what.key} AND undone_at IS NULL
+            -- Made in the latest version, or carried over to it.
+            AND (catalog = ${latest} OR (value, changed_at) IN (SELECT value, updated_at FROM drafts WHERE project = ${project} AND catalog = ${latest} AND locale = ${what.locale} AND key = ${what.key}))
+          ORDER BY id DESC LIMIT 1`
       : await tx`SELECT id, catalog, locale, key, value, before, changed_at FROM text_changes
           WHERE project = ${project} AND job_id = ${what.jobId} AND undone_at IS NULL ORDER BY id`) as Record<string, any>[];
     if (!changes.length) return undefined;
-    const locale = changes[0]!.locale as string, touched = new Map<string, string[]>();
+    const locale = changes[0]!.locale as string, touched = new Map<string, Record<string, string | null>>();
     await lockLanguage(tx, project, locale);
     for (const change of changes) {
       // A text keeps the time of its last change when another version takes it over.
-      const rows = await tx`SELECT catalog FROM drafts WHERE project = ${project} AND locale = ${locale} AND key = ${change.key} AND value = ${change.value}
-        AND catalog IN (SELECT ${change.catalog} UNION SELECT catalog FROM drafts WHERE project = ${project} AND locale = ${locale} AND key = ${change.key} AND reviewed AND updated_at = ${change.changed_at})
-        -- Somebody has found right what an agent wrote; their decision stays.
-        AND (${job === undefined} OR checked_at IS NULL) FOR UPDATE` as { catalog: string }[];
-      if (!rows.length) continue;
+      const rows = await tx`SELECT catalog, checked_at FROM drafts WHERE project = ${project} AND locale = ${locale} AND key = ${change.key} AND value = ${change.value}
+        AND catalog IN (SELECT ${change.catalog} UNION SELECT catalog FROM drafts WHERE project = ${project} AND locale = ${locale} AND key = ${change.key} AND reviewed AND updated_at = ${change.changed_at}) FOR UPDATE` as { catalog: string; checked_at: Date | null }[];
+      // Somebody has found right what an agent wrote, in whichever version they read it; their decision stays.
+      if (!rows.length || (job && rows.some(row => row.checked_at))) continue;
       const before = json<Record<string, any>>(change.before), at = tx`project = ${project} AND locale = ${locale} AND key = ${change.key} AND catalog IN ${tx(rows.map(row => row.catalog))}`;
       if (!before) await tx`DELETE FROM drafts WHERE ${at}`;
       else {
@@ -408,11 +416,11 @@ export async function undo(db: SQL, project: string, what: { locale: string; key
           checked_at = ${before.checked_at}, checked_by = ${before.checked_by}, voice = ${before.voice ?? null} WHERE ${at}`;
       }
       await tx`UPDATE text_changes SET undone_at = now() WHERE id = ${change.id} OR (job_id = ${job ?? null} AND project = ${project} AND key = ${change.key})`;
-      for (const { catalog } of rows) touched.set(catalog, [...touched.get(catalog) ?? [], change.key]);
+      for (const { catalog } of rows) touched.set(catalog, Object.assign(touched.get(catalog) ?? Object.create(null), { [change.key]: before?.value ?? null }));
     }
     const channel = await channelOf(tx, project);
-    for (const [catalog, keys] of touched) await publishLocaleBundle(tx, project, channel, catalog, locale, { gone: keys });
-    return { locale, keys: [...new Set([...touched.values()].flat())] };
+    for (const [catalog, back] of touched) await publishLocaleBundle(tx, project, channel, catalog, locale, { back, drafts: false });
+    return { locale, keys: [...new Set([...touched.values()].flatMap(back => Object.keys(back)))] };
   });
 }
 

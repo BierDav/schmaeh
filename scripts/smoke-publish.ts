@@ -42,6 +42,7 @@ async function app() {
     build: async (texts: Record<string, string>): Promise<Messages> => (await call("POST", `/v1/projects/${project}/channels/stable/snapshot`, { catalog: catalogOf(texts) })).bundles["de-AT"]?.messages ?? {},
     undo: (key: string) => call("POST", `${base}/texts/de-AT/undo`, { key }),
     check: (key: string) => call("PUT", `${base}/texts/de-AT/check`, { keys: [key] }),
+    async state() { const all = await call("GET", "/api/workspace"), mine = (item: { project: string }) => item.project === project; return { own: all.projects.find(mine), lately: all.lately.filter(mine) }; },
     cleanup: () => call("POST", `${base}/cleanup`),
     latest: async () => (await call("GET", `${base}/latest`)).catalog as string,
     missing: async () => (await call("GET", `${base}/overview`)).locales[0].missing as number,
@@ -190,7 +191,7 @@ const parts: Record<string, () => Promise<void>> = {
   },
 
   async "a correction from a branch is one for the main version, and a push is taken back wherever it went"() {
-    const { add, save, push, live, takeBack } = await app();
+    const { add, save, push, live, takeBack, check, undo } = await app();
     const main = await add(english(3));
     await save(main, german(3));
     const texts = { ...english(3), fresh: "Fresh" };
@@ -203,6 +204,23 @@ const parts: Record<string, () => Promise<void>> = {
     assert.deepEqual([await live(main), await live(catalog), await live(merged.catalog)], [german(3), german(3), { ...german(3), other: "Anderes" }]);
     // And it does not come back with the next version.
     assert.deepEqual(await live(await add({ ...texts, more: "More" })), german(3));
+    // What a person has read stays in every version, wherever they read it. A single text can be taken back after the merge, too.
+    const read = await push({ ...english(3), one: "One", two: "Two" }, { one: "Eins", two: "Zwei" });
+    const next = await push({ ...english(3), one: "One", two: "Two", three: "Three" }, { three: "Drei" }, { main: true });
+    await check("one");
+    assert.equal((await takeBack(read.job)).undone, 1);
+    assert.deepEqual([await live(read.catalog), await live(next.catalog)], [{ ...german(3), one: "Eins" }, { ...german(3), one: "Eins", three: "Drei" }]);
+    await undo("one");
+    assert.deepEqual([await live(read.catalog), await live(next.catalog)], [german(3), { ...german(3), three: "Drei" }]);
+  },
+
+  async "a push leaves the news about the server's own agents alone"() {
+    const { add, save, push, project, state } = await app();
+    await save(await add(english(3)), { text0: "Deutsch 0" });
+    await db`INSERT INTO translation_jobs (id, project, locale, status, problem, failed_keys, finished_at) VALUES (${project}, ${project}, 'de-AT', 'error', 'ai_failed', 2, now())`;
+    await push({ fresh: "Fresh" }, { fresh: "Frisch" });
+    const { own, lately } = await state();
+    assert.deepEqual([own.languages[0].missing, own.languages[0].problem?.code, lately.filter((item: { what: string }) => item.what === "run").length], [2, "ai_failed", 2]);
   },
 
   async "a build that comes before its catalog has the texts of every merged branch, and main's wording"() {
@@ -212,6 +230,10 @@ const parts: Record<string, () => Promise<void>> = {
     await push({ ...english(5), b: "B" }, { b: "Beh" });
     await db`UPDATE drafts SET value = 'Nicht live' WHERE project = ${project} AND key = 'text0' AND catalog <> (SELECT catalog FROM catalog_commits WHERE project = ${project} AND NOT branch)`;
     assert.deepEqual(await build({ ...english(5), a: "A", b: "B", c: "C" }), { ...german(5), a: "Ah", b: "Beh" });
+    // While main has the text but not live, as during an agent's work, the branch's still counts.
+    await db`INSERT INTO drafts (project, catalog, locale, key, source_signature, value, reviewed, origin) SELECT d.project, c.catalog, d.locale, d.key, d.source_signature, 'Noch nicht live', true, 'ai'
+      FROM drafts d JOIN catalog_commits c ON c.project = d.project AND NOT c.branch WHERE d.project = ${project} AND d.key = 'a' LIMIT 1`;
+    assert.equal((await build({ ...english(5), a: "A", c: "C" })).a, "Ah");
     // Nobody ever published this one.
     await db`UPDATE drafts SET value = 'Nicht live' WHERE project = ${project} AND key = 'a'`;
     assert.deepEqual(await build({ ...english(5), a: "A", c: "C" }), german(5));

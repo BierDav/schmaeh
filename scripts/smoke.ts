@@ -188,6 +188,7 @@ try {
     ["GET", "/api/workspace"], ["GET", "/api/connections"], ["PUT", `/api/connections/${project}`, { repo: "another" }], ["POST", `/api/connections/${project}/sync`], ["DELETE", `/api/connections/${project}`],
     ["GET", "/api/account/settings"], ["GET", "/api/account/tokens"], ["POST", "/api/account/tokens", { name: "more" }], ["GET", "/api/git/repos?provider=github"], ["GET", "/api/presets"], ["GET", "/api/texts/search?query=Hi"],
   ] as const) await expectStatus(await asLimited(method, path, body), 403);
+  assert.equal((await (await expectStatus(await asLimited("GET", "/api/auth/config"), 200)).json()).user, null);
   await expectStatus(await asLimited("GET", `/api/projects/${project}%2F..%2Fother/latest`), 404);
   await db`DELETE FROM api_tokens WHERE subject = ${subject} AND name = 'ci'`;
 

@@ -77,9 +77,11 @@ type Row = { key: string; value: string; origin: Origin | null; checked_at: Date
 
 async function run(tx: SQL, { project, locale, catalog, commit, messages, main, dryRun, replace, allowMissing }: Push): Promise<Pushed> {
   const channel = await channelOf(tx, project), voice = await loadVoice(tx, project, locale);
-  const mainId = await mainCatalogId(tx, project);
+  const before = await mainCatalogId(tx, project);
   const id = await importCatalog(tx, project, catalog, commit, !main);
   await lockLanguage(tx, project, locale);
+  // Another main version may have come in while this waited.
+  const mainId = main ? before : await mainCatalogId(tx, project);
   await carryOver(tx, project, channel, catalog, id, locale);
   const read = async (digest: string) => new Map((await tx`SELECT key, value, origin, checked_at FROM drafts
     WHERE project = ${project} AND catalog = ${digest} AND locale = ${locale}
@@ -111,8 +113,8 @@ async function run(tx: SQL, { project, locale, catalog, commit, messages, main, 
     }
     texts[key] = { value, reviewed: true, concern: concernAbout(key, entry, value, voice, catalog.sourceLocale) };
     // A correction of a text that did not change is one for every version. Otherwise the merge would bring back the old one.
-    const alsoOnMain = mainCatalog !== undefined && !main && shared(key);
-    if (alsoOnMain) corrected[key] = texts[key]!;
+    const alsoOnMain = !main && shared(key);
+    if (alsoOnMain && mainCatalog) corrected[key] = texts[key]!;
     if (current) report.changed.push({ key, before: current.value, now: value, alsoOnMain });
   }
 
@@ -138,8 +140,8 @@ async function run(tx: SQL, { project, locale, catalog, commit, messages, main, 
 
   if (report.written) {
     report.job = crypto.randomUUID();
-    await tx`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, message, finished_at)
-      VALUES (${report.job}, ${project}, ${locale}, ${voice.name}, 'completed', ${report.written}, ${report.written}, ${`An agent published ${report.written.toLocaleString("en")} texts${main ? "" : " for a branch"}`}, now())`;
+    await tx`INSERT INTO translation_jobs (id, project, locale, locale_name, status, total_keys, completed_keys, message, finished_at, pushed)
+      VALUES (${report.job}, ${project}, ${locale}, ${voice.name}, 'completed', ${report.written}, ${report.written}, ${`An agent published ${report.written.toLocaleString("en")} texts${main ? "" : " for a branch"}`}, now(), true)`;
     await markReplaced(tx, project, locale, texts);
     const by = { origin: "ai" as const, author: null, jobId: report.job, voice: await currentVoice(tx, project, locale) };
     await writeTexts(tx, { project, catalogId: id, catalog, locale }, texts, by);
